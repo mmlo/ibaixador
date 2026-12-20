@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>MediaVault — Galeria &amp; Favoritos</title>
+  <link rel="stylesheet" href="gallery.css" />
+</head>
+<body class="mode-popup">
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="8" height="8" rx="1.5"></rect>
+          <rect x="13" y="3" width="8" height="8" rx="1.5"></rect>
+          <rect x="3" y="13" width="8" height="8" rx="1.5"></rect>
+          <path d="M17 13v7m0 0-3-3m3 3 3-3"></path>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1 class="brand-title">MediaVault</h1>
+        <p id="source-label" class="source-label">Carregando página...</p>
+      </div>
+    </div>
+
+    <div class="view-switcher" role="tablist" aria-label="Modo de visualização">
+      <button id="view-tab-gallery" class="view-tab is-active" role="tab" aria-selected="true" data-view="gallery" type="button">
+        Página atual <span id="view-count-gallery" class="tab-count">0</span>
+      </button>
+      <button id="view-tab-favorites" class="view-tab" role="tab" aria-selected="false" data-view="favorites" type="button">
+        Favoritos <span id="view-count-favorites" class="tab-count">0</span>
+      </button>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="btn-rescan" class="icon-btn" type="button" title="Reescanear mídias da página">Reescanear</button>
+      <button id="btn-sidepanel" class="icon-btn" type="button" title="Abrir no painel lateral">Painel lateral</button>
+      <button id="btn-fulltab" class="icon-btn" type="button" title="Abrir galeria em tela cheia">Tela cheia</button>
+      <button id="btn-settings" class="icon-btn" type="button" aria-expanded="false" aria-controls="settings-popover" title="Configurações">Configurações</button>
+    </div>
+
+    <section id="settings-popover" class="settings-popover" hidden aria-label="Configurações de download e favoritos">
+      <h2 class="settings-title">Salvamento e Pastas</h2>
+      <div class="dir-box">
+        <div id="dir-status" class="dir-status">Pasta padrão: Downloads/MediaVault/&lt;site&gt;/</div>
+        <div class="dir-actions">
+          <button id="btn-pick-dir" class="ghost-btn" type="button">Escolher pasta no PC</button>
+          <button id="btn-reset-dir" class="ghost-btn" type="button" hidden>Usar Downloads</button>
+        </div>
+      </div>
+
+      <label class="setting-field">
+        <span>Pasta base em Downloads</span>
+        <input id="opt-base-subfolder" class="text-control" type="text" placeholder="Vazio = raiz (ex.: x/arquivo.mp4)" value="MediaVault" />
+      </label>
+
+      <label class="setting-row">
+        <input id="opt-organize-site" type="checkbox" checked />
+        <span>Separar por site (<code>x/</code>, <code>youtube/</code>, <code>reddit/</code>)</span>
+      </label>
+      <label class="setting-row">
+        <input id="opt-organize-author" type="checkbox" />
+        <span>Subpasta por autor dentro do site</span>
+      </label>
+      <label class="setting-row">
+        <input id="opt-save-as" type="checkbox" />
+        <span>Perguntar onde salvar cada arquivo</span>
+      </label>
+
+      <hr class="settings-sep" />
+      <h2 class="settings-title">Motor Local (yt-dlp + ffmpeg)</h2>
+      <div class="dir-box">
+        <div class="helper-status-row">
+          <span id="helper-status-dot" class="status-dot is-offline" aria-hidden="true"></span>
+          <span id="helper-status-text" class="dir-status" style="margin-bottom:0">Verificando motor local...</span>
+        </div>
+        <div class="dir-actions" style="margin-top:8px">
+          <button id="btn-check-helper" class="ghost-btn" type="button">Testar conexão</button>
+        </div>
+      </div>
+      <label class="setting-row">
+        <input id="opt-use-browser-cookies" type="checkbox" />
+        <span>Usar cookies do Chrome se vídeo exigir login/idade</span>
+      </label>
+
+      <hr class="settings-sep" />
+      <h2 class="settings-title">Favoritos</h2>
+      <label class="setting-field">
+        <span>Download automático ao favoritar</span>
+        <select id="opt-fav-auto-dl" class="select-control">
+          <option value="demand">Apenas link + thumb offline (sob demanda)</option>
+          <option value="images-gifs">Auto-baixar imagens, GIFs e capturas</option>
+          <option value="always">Sempre baixar todas as mídias</option>
+        </select>
+      </label>
+
+      <hr class="settings-sep" />
+      <h2 class="settings-title">Filtros, X.com e Interface</h2>
+      <label class="setting-field">
+        <span>Ignorar imagens menores que</span>
+        <select id="opt-min-image-size" class="select-control">
+          <option value="0">Sem limite (mostrar todas)</option>
+          <option value="100">100 px</option>
+          <option value="150" selected>150 px (Recomendado)</option>
+          <option value="200">200 px</option>
+          <option value="300">300 px (apenas grandes)</option>
+        </select>
+      </label>
+      <label class="setting-row">
+        <input id="opt-x-capture-btn" type="checkbox" checked />
+        <span>Botão "Capturar post" nos posts do X.com</span>
+      </label>
+      <label class="setting-row">
+        <input id="opt-x-capture-autodl" type="checkbox" />
+        <span>Baixar PNG automaticamente ao capturar post</span>
+      </label>
+    </section>
+  </header>
+
+  <div id="gallery-view">
+    <section class="toolbar" aria-label="Filtros e ações em lote">
+      <div class="tabs-row">
+        <div class="segmented-tabs" role="tablist" aria-label="Categorias de mídia">
+          <button class="seg-tab is-active" role="tab" aria-selected="true" data-tab="all" type="button">
+            Todos <span id="count-all" class="tab-count">0</span>
+          </button>
+          <button class="seg-tab" role="tab" aria-selected="false" data-tab="video" type="button">
+            Vídeos <span id="count-video" class="tab-count">0</span>
+          </button>
+          <button class="seg-tab" role="tab" aria-selected="false" data-tab="gif" type="button">
+            GIFs <span id="count-gif" class="tab-count">0</span>
+          </button>
+          <button class="seg-tab" role="tab" aria-selected="false" data-tab="image" type="button">
+            Imagens <span id="count-image" class="tab-count">0</span>
+          </button>
+        </div>
+
+        <div class="primary-actions">
+          <button id="btn-fav-page" class="ghost-btn" type="button" title="Salvar página atual nos Favoritos">★ Favoritar página</button>
+          <button id="btn-capture-x-top" class="ghost-btn" type="button" hidden title="Capturar o post visível do X.com como PNG">Capturar post (X)</button>
+          <button id="btn-download-all" class="primary-btn" type="button" disabled>Baixar todos (0)</button>
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <input id="search-input" class="search-input" type="search" placeholder="Filtrar por autor, texto ou arquivo..." aria-label="Filtrar mídias" />
+
+        <select id="sort-select" class="select-control" aria-label="Ordenar mídias">
+          <option value="order">Ordem da página</option>
+          <option value="resolution">Maior resolução</option>
+          <option value="duration">Maior duração</option>
+        </select>
+
+        <label class="toggle-chip">
+          <input id="opt-hide-downloaded" type="checkbox" />
+          <span>Ocultar baixados</span>
+        </label>
+
+        <label class="toggle-chip">
+          <input id="opt-auxiliary" type="checkbox" />
+          <span>Avatares e ícones</span>
+        </label>
+
+        <label class="toggle-chip">
+          <input id="opt-select-mode" type="checkbox" />
+          <span>Selecionar</span>
+        </label>
+
+        <button id="btn-clear-downloaded" class="ghost-btn" type="button" hidden title="Remover da galeria os itens já baixados">Limpar baixados</button>
+        <button id="btn-clear-captures" class="ghost-btn" type="button" hidden title="Remover da galeria as capturas de post">Limpar capturas</button>
+      </div>
+
+      <div id="batch-bar" class="batch-bar" hidden>
+        <span id="selection-summary" class="batch-summary">0 selecionados</span>
+        <div class="batch-buttons">
+          <button id="btn-select-tab" class="ghost-btn" type="button">Selecionar aba</button>
+          <button id="btn-clear-selection" class="ghost-btn" type="button">Limpar</button>
+          <button id="btn-fav-selected" class="ghost-btn" type="button" disabled>★ Favoritar selecionados</button>
+          <button id="btn-delete-selected" class="danger-btn" type="button" disabled>Remover selecionados (0)</button>
+          <button id="btn-download-selected" class="primary-btn" type="button" disabled>Baixar selecionados (0)</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="context-banner" class="context-banner" hidden></section>
+
+    <section id="progress-bar-wrap" class="progress-wrap" hidden>
+      <div class="progress-info">
+        <span id="progress-text">Baixando 0 de 0...</span>
+        <button id="btn-cancel-batch" class="ghost-btn" type="button">Cancelar</button>
+      </div>
+      <div class="progress-track">
+        <div id="progress-fill" class="progress-fill"></div>
+      </div>
+    </section>
+
+    <main class="gallery-main">
+      <div id="media-grid" class="media-grid" role="list"></div>
+
+      <section id="empty-state" class="empty-state" hidden>
+        <h2 id="empty-title" class="empty-title">Nenhuma mídia encontrada</h2>
+        <p id="empty-desc" class="empty-desc">Role a página para carregar mais conteúdo e clique em Reescanear.</p>
+        <button id="btn-empty-rescan" class="primary-btn" type="button">Reescanear página</button>
+      </section>
+    </main>
+  </div>
+
+  <div id="favorites-view" hidden>
+    <section class="toolbar" aria-label="Filtros dos Favoritos">
+      <div id="fav-site-bar" class="fav-site-bar" aria-label="Filtrar por site"></div>
+
+      <div class="tabs-row">
+        <div class="segmented-tabs" role="tablist" aria-label="Tipo nos Favoritos">
+          <button class="fav-type-tab seg-tab is-active" data-fav-kind="all" type="button">Todos <span id="fav-count-all" class="tab-count">0</span></button>
+          <button class="fav-type-tab seg-tab" data-fav-kind="video" type="button">Vídeos <span id="fav-count-video" class="tab-count">0</span></button>
+          <button class="fav-type-tab seg-tab" data-fav-kind="gif" type="button">GIFs <span id="fav-count-gif" class="tab-count">0</span></button>
+          <button class="fav-type-tab seg-tab" data-fav-kind="image" type="button">Imagens <span id="fav-count-image" class="tab-count">0</span></button>
+          <button class="fav-type-tab seg-tab" data-fav-kind="post-capture" type="button">Capturas <span id="fav-count-capture" class="tab-count">0</span></button>
+        </div>
+
+        <div class="primary-actions">
+          <button id="btn-export-favs" class="ghost-btn" type="button">Exportar JSON</button>
+          <button id="btn-import-favs" class="ghost-btn" type="button">Importar JSON</button>
+          <input id="input-import-favs" type="file" accept="application/json,.json" hidden />
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <input id="fav-search-input" class="search-input" type="search" placeholder="Buscar por título, @autor, #tag, anotação ou site..." aria-label="Buscar nos favoritos" />
+        <select id="fav-collection-select" class="select-control" aria-label="Coleção">
+          <option value="">Todas as coleções</option>
+        </select>
+        <select id="fav-status-select" class="select-control" aria-label="Status local">
+          <option value="all">Todos os status</option>
+          <option value="downloaded">Baixados no disco</option>
+          <option value="link-only">Apenas link + thumb</option>
+        </select>
+      </div>
+
+      <div id="fav-tags-bar" class="fav-tags-bar" hidden></div>
+    </section>
+
+    <main class="gallery-main">
+      <div id="fav-grid" class="media-grid" role="list"></div>
+      <section id="fav-empty-state" class="empty-state" hidden>
+        <h2 class="empty-title">Nenhum favorito salvo ainda</h2>
+        <p class="empty-desc">Clique no ícone ★ em qualquer mídia da página ou em "★ Favoritar página" para guardar link, miniatura offline e tags.</p>
+      </section>
+    </main>
+  </div>
+
+  <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Visualizador de mídia">
+    <div class="lightbox-backdrop"></div>
+    <div class="lightbox-panel">
+      <div class="lightbox-header">
+        <div class="lightbox-meta-head">
+          <span id="lb-kind" class="lb-kind">Mídia</span>
+          <span id="lb-title" class="lb-title"></span>
+        </div>
+        <button id="lb-close" class="icon-btn" type="button" aria-label="Fechar visualizador">Fechar (Esc)</button>
+      </div>
+
+      <div class="lightbox-stage">
+        <button id="lb-prev" class="lb-nav lb-prev" type="button" aria-label="Mídia anterior">‹</button>
+        <div id="lb-media-host" class="lb-media-host"></div>
+        <button id="lb-next" class="lb-nav lb-next" type="button" aria-label="Próxima mídia">›</button>
+      </div>
+
+      <div class="lightbox-footer">
+        <div class="lb-details">
+          <span id="lb-specs" class="lb-specs"></span>
+          <a id="lb-post-link" class="lb-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Abrir página original</a>
+        </div>
+        <div class="lb-actions">
+          <select id="lb-quality" class="select-control" aria-label="Qualidade para download" hidden></select>
+          <button id="lb-capture-post" class="ghost-btn" type="button" hidden>Capturar post</button>
+          <button id="lb-delete" class="ghost-btn" type="button" hidden>Remover</button>
+          <button id="lb-fav" class="ghost-btn" type="button">★ Favoritar</button>
+          <button id="lb-copy-url" class="ghost-btn" type="button">Copiar URL</button>
+          <button id="lb-download" class="primary-btn" type="button">Baixar (D)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="fav-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="fav-modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="fav-modal-title" class="modal-title">Editar favorito</h2>
+        <button id="fav-modal-close" class="icon-btn" type="button">Fechar</button>
+      </div>
+      <form id="fav-modal-form" class="modal-body">
+        <label class="setting-field">
+          <span>Título / descrição</span>
+          <input id="fav-edit-title" class="text-control" type="text" />
+        </label>
+        <label class="setting-field">
+          <span>Coleção</span>
+          <input id="fav-edit-collection" class="text-control" type="text" list="fav-collections-datalist" placeholder="Geral, Tech, Referências..." />
+          <datalist id="fav-collections-datalist"></datalist>
+        </label>
+        <label class="setting-field">
+          <span>Tags (separadas por vírgula)</span>
+          <input id="fav-edit-tags" class="text-control" type="text" placeholder="esp32, tutorial, meme..." />
+        </label>
+        <div id="fav-tag-suggestions" class="tag-suggestions"></div>
+        <label class="setting-field">
+          <span>Anotação pessoal</span>
+          <textarea id="fav-edit-note" class="textarea-control" rows="3" placeholder="Por que salvou este item..."></textarea>
+        </label>
+        <div class="modal-footer">
+          <button id="fav-modal-cancel" class="ghost-btn" type="button">Cancelar</button>
+          <button class="primary-btn" type="submit">Salvar alterações</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="confirm-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h2 id="confirm-modal-title" class="modal-title">Confirmar remoção</h2>
+        <button id="confirm-modal-close" class="icon-btn" type="button">Fechar</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-modal-desc" class="confirm-desc"></p>
+        <label id="confirm-clear-dl-wrap" class="setting-row" hidden>
+          <input id="confirm-clear-dl" type="checkbox" />
+          <span>Também desmarcar do histórico de baixados</span>
+        </label>
+        <div class="modal-footer">
+          <button id="confirm-modal-cancel" class="ghost-btn" type="button">Cancelar</button>
+          <button id="confirm-modal-ok" class="danger-btn" type="button">Confirmar remoção</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="../vendor/hls.min.js"></script>
+  <script type="module" src="gallery.js"></script>
+</body>
+</html>
