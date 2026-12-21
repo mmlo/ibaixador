@@ -337,13 +337,17 @@ function mergeWithWebRequest(tabId, contentPayload) {
           }
           continue;
         }
-        // Never spawn standalone blank posterless X.com .m3u8 orphan cards
+        // Never spawn standalone blank posterless X.com .m3u8 or Instagram raw CDN orphan video cards
         const isOrphanXHls =
           netItem.site === 'x.com' &&
           netItem.ext === 'm3u8' &&
           !netItem.posterUrl &&
           (!netItem.variants || netItem.variants.length === 0);
-        if (!isOrphanXHls) {
+        const isOrphanIgVideo =
+          U.isInstagramHostname(U.safeParseUrl(payload.pageUrl)?.hostname || '') &&
+          netItem.kind === 'video' &&
+          !netItem.posterUrl;
+        if (!isOrphanXHls && !isOrphanIgVideo) {
           mergedMap.set(id, netItem);
         }
       }
@@ -394,12 +398,29 @@ chrome.webRequest.onHeadersReceived.addListener(
       ct === 'video/quicktime' ||
       ct === 'image/gif' ||
       ct === 'application/x-mpegurl' ||
-      ct === 'application/vnd.apple.mpegurl';
+      ct === 'application/vnd.apple.mpegurl' ||
+      ct === 'audio/mpeg' ||
+      ct === 'audio/mp3' ||
+      ct === 'audio/mp4' ||
+      ct === 'audio/x-m4a' ||
+      ct === 'audio/m4a' ||
+      ct === 'audio/aac' ||
+      ct === 'audio/aacp' ||
+      ct === 'audio/ogg' ||
+      ct === 'application/ogg' ||
+      ct === 'audio/opus' ||
+      ct === 'audio/wav' ||
+      ct === 'audio/x-wav' ||
+      ct === 'audio/wave' ||
+      ct === 'audio/flac' ||
+      ct === 'audio/x-flac' ||
+      ct === 'audio/webm';
 
-    const isInterestingUrl = /\.(mp4|webm|mov|m4v|m3u8|gif)(?:[?#]|$)/i.test(url);
+    const isInterestingUrl = /\.(mp4|webm|mov|m4v|m3u8|gif|mp3|m4a|wav|ogg|opus|flac|aac|weba)(?:[?#]|$)/i.test(url);
     if (!isInterestingMime && !isInterestingUrl) return;
+    if (ct === 'application/octet-stream') return;
 
-    // Filter tiny video init chunks (< 8KB) unless it's a GIF or HLS playlist
+    // Filter tiny video/audio init chunks (< 8KB) unless it's a GIF or HLS playlist
     const isHls = ct.includes('mpegurl') || /\.m3u8(?:[?#]|$)/i.test(url);
     const isGifMime = ct === 'image/gif' || url.includes('/tweet_video/');
     if (!isHls && !isGifMime && byteSize > 0 && byteSize < 8192) return;
@@ -409,7 +430,9 @@ chrome.webRequest.onHeadersReceived.addListener(
     if (!kind) return;
 
     const id = xKey ? xKey.dedupId : U.normalizeUrlKey(url);
-    const ext = U.getExtensionFromUrlOrMime(url, ct) || (isHls ? 'm3u8' : kind === 'gif' ? 'gif' : 'mp4');
+    const ext =
+      U.getExtensionFromUrlOrMime(url, ct) ||
+      (isHls ? 'm3u8' : kind === 'gif' ? 'gif' : kind === 'audio' ? 'mp3' : 'mp4');
     const dims = U.parseDimensionsFromUrl(url);
     const u = U.safeParseUrl(url);
     const site = xKey ? 'x.com' : (u ? u.hostname : '');
@@ -418,7 +441,7 @@ chrome.webRequest.onHeadersReceived.addListener(
       id,
       kind,
       url,
-      previewUrl: isHls ? '' : url,
+      previewUrl: kind === 'gif' && !isHls ? url : '',
       posterUrl: '',
       hlsUrl: isHls ? url : '',
       mimeType: ct,
@@ -502,6 +525,8 @@ async function ensureContentScripts(tabId) {
         'content/adapters/x-adapter.js',
         'content/adapters/youtube-adapter.js',
         'content/adapters/xvideos-adapter.js',
+        'content/adapters/instagram-adapter.js',
+        'content/adapters/suno-adapter.js',
         'content/adapters/universal-video-adapter.js',
         'content/adapters/generic-adapter.js',
         'content/x-post-capture.js',

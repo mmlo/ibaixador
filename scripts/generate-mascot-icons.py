@@ -24,7 +24,7 @@ def make_squircle_mask(size: int, radius_ratio: float = 0.22) -> Image.Image:
     return mask.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def center_crop_square(im: Image.Image, trim_margin_ratio: float = 0.06) -> Image.Image:
+def center_crop_square(im: Image.Image, trim_margin_ratio: float = 0.01) -> Image.Image:
     w, h = im.size
     side = min(w, h)
     left = (w - side) // 2
@@ -36,11 +36,13 @@ def center_crop_square(im: Image.Image, trim_margin_ratio: float = 0.06) -> Imag
     return sq
 
 
-def render_squircle_icon(base_sq: Image.Image, size: int, sharpen: bool = False) -> Image.Image:
+def render_squircle_icon(base_sq: Image.Image, size: int, sharpen_level: str = "none") -> Image.Image:
     resized = base_sq.resize((size, size), Image.Resampling.LANCZOS).convert("RGBA")
-    if sharpen:
-        resized = resized.filter(ImageFilter.UnsharpMask(radius=0.8, percent=95, threshold=2))
-    mask = make_squircle_mask(size)
+    if sharpen_level == "small":
+        resized = resized.filter(ImageFilter.UnsharpMask(radius=0.7, percent=110, threshold=2))
+    elif sharpen_level == "medium":
+        resized = resized.filter(ImageFilter.UnsharpMask(radius=0.8, percent=70, threshold=2))
+    mask = make_squircle_mask(size, radius_ratio=0.20)
     out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     out.paste(resized, (0, 0), mask)
     return out
@@ -56,18 +58,18 @@ def main() -> None:
         raise FileNotFoundError(f"Source image not found: {src_path}")
 
     with Image.open(src_path) as raw:
-        base_sq = center_crop_square(raw.convert("RGBA"), trim_margin_ratio=0.06)
+        base_sq = center_crop_square(raw.convert("RGBA"), trim_margin_ratio=0.01)
 
     ICONS_DIR.mkdir(parents=True, exist_ok=True)
     STORE_AVATAR.parent.mkdir(parents=True, exist_ok=True)
     WIZARD_BMP.parent.mkdir(parents=True, exist_ok=True)
 
-    avatar_512 = render_squircle_icon(base_sq, 512, sharpen=False)
+    avatar_512 = render_squircle_icon(base_sq, 512, sharpen_level="none")
     avatar_512.save(STORE_AVATAR, "PNG", optimize=True)
     print(f"Saved {STORE_AVATAR} ({avatar_512.size}, {avatar_512.mode})")
 
-    for size, do_sharpen in [(128, False), (48, False), (32, True), (16, True)]:
-        icon_im = render_squircle_icon(base_sq, size, sharpen=do_sharpen)
+    for size, sharp in [(128, "none"), (48, "none"), (32, "medium"), (16, "small")]:
+        icon_im = render_squircle_icon(base_sq, size, sharpen_level=sharp)
         out_path = ICONS_DIR / f"icon{size}.png"
         icon_im.save(out_path, "PNG", optimize=True)
         print(f"Saved {out_path} ({icon_im.size}, {icon_im.mode})")
@@ -75,7 +77,7 @@ def main() -> None:
     # Inno Setup WizardSmallImageFile (110x116 24-bit RGB BMP on crisp white header background)
     bmp_w, bmp_h = 110, 116
     badge_size = 96
-    badge = render_squircle_icon(base_sq, badge_size, sharpen=False)
+    badge = render_squircle_icon(base_sq, badge_size, sharpen_level="none")
     canvas = Image.new("RGB", (bmp_w, bmp_h), (255, 255, 255))
     canvas.paste(badge, ((bmp_w - badge_size) // 2, (bmp_h - badge_size) // 2), badge)
     canvas.save(WIZARD_BMP, "BMP")

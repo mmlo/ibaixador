@@ -331,7 +331,7 @@
         id: U.normalizeUrlKey(primaryUrl),
         kind,
         url: primaryUrl,
-        previewUrl: posterUrl || (!primaryUrl.startsWith('blob:') ? primaryUrl : ''),
+        previewUrl: posterUrl || (kind !== 'video' && !primaryUrl.startsWith('blob:') ? primaryUrl : ''),
         posterUrl,
         hlsUrl: primaryUrl.includes('.m3u8') ? primaryUrl : '',
         mimeType: best?.mimeType || '',
@@ -355,6 +355,66 @@
       });
     }
 
+    // 2b. <audio> and <source> elements
+    const ogPosterAudio = document.querySelector?.('meta[property="og:image"]')?.getAttribute('content') || '';
+    const validOgAudioPoster = ogPosterAudio && !U.isIgnoredMediaUrl(ogPosterAudio) ? ogPosterAudio : '';
+    const audios = U.querySelectorAllDeep ? U.querySelectorAllDeep(document, 'audio') : (document.querySelectorAll?.('audio') || []);
+    for (const audio of audios) {
+      const sourceEls = Array.from(audio.querySelectorAll?.('source') || []);
+      const candidates = [];
+      for (const s of sourceEls) {
+        const sUrl = s.getAttribute?.('src') || s.src;
+        const parsed = U.safeParseUrl(sUrl, baseUrl);
+        if (parsed && !U.isIgnoredMediaUrl(parsed.href)) {
+          candidates.push({ url: parsed.href, mimeType: s.getAttribute?.('type') || '' });
+        }
+      }
+      const directSrc = audio.currentSrc || audio.getAttribute?.('src') || '';
+      if (directSrc) {
+        const parsed = U.safeParseUrl(directSrc, baseUrl);
+        if (parsed && !U.isIgnoredMediaUrl(parsed.href)) {
+          candidates.unshift({ url: parsed.href, mimeType: '' });
+        }
+      }
+      const nonBlob = candidates.filter((c) => !c.url.startsWith('blob:'));
+      const bestAudio = nonBlob[0] || null;
+      if (!bestAudio) continue;
+
+      const ext = U.getExtensionFromUrlOrMime(bestAudio.url, bestAudio.mimeType) || 'mp3';
+      const durMs = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.duration * 1000) : 0;
+      const audioTitle = audio.getAttribute?.('title') || audio.getAttribute?.('aria-label') || '';
+      items.push({
+        id: U.normalizeUrlKey(bestAudio.url),
+        kind: 'audio',
+        url: bestAudio.url,
+        previewUrl: validOgAudioPoster,
+        posterUrl: validOgAudioPoster,
+        hlsUrl: '',
+        mimeType: bestAudio.mimeType || (ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg'),
+        ext,
+        width: 0,
+        height: 0,
+        durationMs: durMs,
+        variants: nonBlob.map((c) => ({
+          url: c.url,
+          label: (U.getExtensionFromUrlOrMime(c.url, c.mimeType) || ext).toUpperCase(),
+          mimeType: c.mimeType || 'audio/mpeg',
+        })),
+        source: 'dom-audio',
+        site,
+        author: '',
+        authorName: '',
+        postId: '',
+        postUrl: baseUrl || '',
+        caption: audioTitle,
+        filename: makeFilenameFromUrl(bestAudio.url, 'audio', ext),
+        needsResolve: false,
+        isAuxiliary: false,
+        orderIndex: getOrder(),
+        discoveredAt: Date.now(),
+      });
+    }
+
     // 3. Direct media links <a href="...">
     const links = document.querySelectorAll('a[href]');
     let linkCount = 0;
@@ -362,17 +422,17 @@
       if (linkCount > 400) break;
       linkCount++;
       const href = a.getAttribute('href') || '';
-      if (!/\.(mp4|webm|mov|gif|jpe?g|png|webp|avif)(?:[?#]|$)/i.test(href)) continue;
+      if (!/\.(mp4|webm|mov|gif|mp3|m4a|wav|ogg|opus|flac|aac|jpe?g|png|webp|avif)(?:[?#]|$)/i.test(href)) continue;
       const parsed = U.safeParseUrl(href, baseUrl);
       if (!parsed || U.isIgnoredMediaUrl(parsed.href)) continue;
       const kind = U.classifyMediaUrl(parsed.href);
       if (!kind) continue;
-      const ext = U.getExtensionFromUrlOrMime(parsed.href) || 'jpg';
+      const ext = U.getExtensionFromUrlOrMime(parsed.href) || (kind === 'audio' ? 'mp3' : 'jpg');
       items.push({
         id: U.normalizeUrlKey(parsed.href),
         kind,
         url: parsed.href,
-        previewUrl: parsed.href,
+        previewUrl: (kind === 'video' || kind === 'audio') ? '' : parsed.href,
         posterUrl: '',
         hlsUrl: '',
         mimeType: '',
@@ -502,7 +562,7 @@
           id: U.normalizeUrlKey(url),
           kind,
           url,
-          previewUrl: url,
+          previewUrl: kind === 'gif' ? url : '',
           posterUrl: '',
           hlsUrl: url.includes('.m3u8') ? url : '',
           mimeType: '',

@@ -7,6 +7,7 @@ endpoints restricted to chrome-extension:// origins (plus local CLI requests).
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import os
@@ -28,7 +29,7 @@ from typing import Any
 
 HOST = "127.0.0.1"
 PORT = 47891
-VERSION = "1.6.1"
+VERSION = "1.6.2"
 DOWNLOAD_ROOT = Path.home() / "Downloads"
 PROBE_CACHE_TTL_SEC = 600
 STREAM_TOKEN_TTL_SEC = 1800
@@ -367,32 +368,44 @@ def build_presets_from_info(info: dict[str, Any]) -> tuple[list[dict[str, Any]],
         if is_video_format(f) and int(f.get("height") or 0) > 0
     ]
 
-    heights_present = sorted({int(f["height"]) for f in video_formats}, reverse=True)
-    max_height = heights_present[0] if heights_present else int(info.get("height") or 0)
+    quality_map: dict[int, int] = {}
     max_width = 0
+    max_height = 0
     for f in video_formats:
         w = int(f.get("width") or 0)
+        h = int(f.get("height") or 0)
         if w > max_width:
             max_width = w
+        if h > max_height:
+            max_height = h
+        if h > 0:
+            q = min(w, h) if (w > 0 and h > 0) else h
+            if h > quality_map.get(q, 0):
+                quality_map[q] = h
+
     if max_width == 0:
         max_width = int(info.get("width") or 0)
+    if max_height == 0:
+        max_height = int(info.get("height") or 0)
 
-    chosen_heights = [h for h in STANDARD_HEIGHTS if h in heights_present]
-    if not chosen_heights and heights_present:
-        chosen_heights = heights_present[:4]
+    qualities_present = sorted(quality_map.keys(), reverse=True)
+    chosen_qualities = [q for q in STANDARD_HEIGHTS if q in qualities_present]
+    if not chosen_qualities and qualities_present:
+        chosen_qualities = qualities_present[:4]
 
     presets: list[dict[str, Any]] = []
-    if chosen_heights:
-        for idx, h in enumerate(chosen_heights):
+    if chosen_qualities:
+        for idx, q in enumerate(chosen_qualities):
             is_best = idx == 0
+            target_h = quality_map[q]
             presets.append({
-                "key": f"h{h}",
-                "preset": f"h{h}",
-                "label": format_preset_label(h, is_best),
-                "height": h,
+                "key": f"h{target_h}",
+                "preset": f"h{target_h}",
+                "label": format_preset_label(q, is_best),
+                "height": target_h,
                 "ext": "mp4",
                 "audioOnly": False,
-                "filesizeApprox": estimate_format_size(formats, h, duration_sec),
+                "filesizeApprox": estimate_format_size(formats, target_h, duration_sec),
                 "url": webpage_url,
                 "engine": "yt-dlp",
             })
@@ -769,6 +782,24 @@ def run_probe(url: str, use_cookies: bool = False, force_refresh: bool = False, 
         for p in presets:
             p["url"] = effective_url
         duration_sec = float(info.get("duration") or 0)
+        if duration_sec <= 0:
+            for fmt in info.get("formats") or []:
+                raw_u = str(fmt.get("url") or "") if isinstance(fmt, dict) else ""
+                if "efg=" not in raw_u:
+                    continue
+                try:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(raw_u).query)
+                    efg_raw = (qs.get("efg") or [""])[0]
+                    if efg_raw:
+                        b64 = efg_raw.replace("-", "+").replace("_", "/")
+                        b64 += "=" * (-len(b64) % 4)
+                        efg_obj = json.loads(base64.b64decode(b64).decode("utf-8", errors="ignore"))
+                        d_s = float(efg_obj.get("duration_s") or 0)
+                        if d_s > 0:
+                            duration_sec = d_s
+                            break
+                except Exception:
+                    continue
         result = {
             "ok": True,
             "id": str(info.get("id") or ""),

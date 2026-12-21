@@ -10,6 +10,8 @@ import '../shared/media-utils.js';
 import '../content/adapters/x-adapter.js';
 import '../content/adapters/youtube-adapter.js';
 import '../content/adapters/xvideos-adapter.js';
+import '../content/adapters/instagram-adapter.js';
+import '../content/adapters/suno-adapter.js';
 import '../content/adapters/universal-video-adapter.js';
 import '../content/adapters/generic-adapter.js';
 import { parseMasterPlaylist, parseMediaPlaylist } from '../shared/hls-downloader.js';
@@ -21,6 +23,8 @@ const U = globalThis.IBaixadorUtils;
 const XAdapter = globalThis.IBaixadorXAdapter;
 const YTAdapter = globalThis.IBaixadorYouTubeAdapter;
 const XVAdapter = globalThis.IBaixadorXVideosAdapter;
+const IGAdapter = globalThis.IBaixadorInstagramAdapter;
+const SunoAdapter = globalThis.IBaixadorSunoAdapter;
 const UniAdapter = globalThis.IBaixadorUniversalVideoAdapter;
 const GenericAdapter = globalThis.IBaixadorGenericAdapter;
 
@@ -1709,4 +1713,604 @@ test('page-hook does NOT wrap window.fetch on Reddit/generic hosts, while hookin
 
   assert.equal(runHookOnHost('www.reddit.com').unchanged, true);
   assert.equal(runHookOnHost('x.com').unchanged, false);
+  assert.equal(runHookOnHost('www.instagram.com').unchanged, false);
+});
+
+test('Instagram URL routing, contextKey, and matchVideoPageUrl support /p/, /reel/, /<user>/reel/, /<user>/p/, and /stories/', () => {
+  const reelUser = U.extractInstagramPostInfo('https://www.instagram.com/cazetv/reel/DhMdeJDFX4Q/');
+  assert.deepEqual(reelUser, {
+    routeKind: 'reel',
+    shortcode: 'DhMdeJDFX4Q',
+    author: 'cazetv',
+    canonicalUrl: 'https://www.instagram.com/reel/DhMdeJDFX4Q/',
+  });
+
+  const postUser = U.extractInstagramPostInfo('https://www.instagram.com/erichshibata/p/DgrvTlllhKi/?img_index=2');
+  assert.deepEqual(postUser, {
+    routeKind: 'post',
+    shortcode: 'DgrvTlllhKi',
+    author: 'erichshibata',
+    canonicalUrl: 'https://www.instagram.com/p/DgrvTlllhKi/',
+  });
+
+  const storyInfo = U.extractInstagramPostInfo('https://www.instagram.com/stories/cazetv/3599999999/');
+  assert.equal(storyInfo.routeKind, 'story');
+  assert.equal(storyInfo.author, 'cazetv');
+  assert.equal(storyInfo.shortcode, '3599999999');
+
+  const mv = U.matchVideoPageUrl('https://www.instagram.com/cazetv/reel/DhMdeJDFX4Q/');
+  assert.equal(mv.siteKey, 'instagram');
+  assert.equal(mv.videoId, 'DhMdeJDFX4Q');
+  assert.equal(mv.confidence, 'known');
+
+  assert.equal(U.getContextKey('https://www.instagram.com/'), 'ig:feed');
+  assert.equal(U.getContextKey('https://www.instagram.com/reels/DerlVFhR5XD/'), 'ig:reels');
+  assert.equal(U.getContextKey('https://www.instagram.com/reels/DbjdTbzxIg3/'), 'ig:reels');
+  assert.equal(U.getContextKey('https://www.instagram.com/p/DgrvTlllhKi/'), 'ig:post:DgrvTlllhKi');
+  assert.equal(U.getContextKey('https://www.instagram.com/cazetv/reels/'), 'ig:profile:cazetv');
+  assert.equal(U.getContextKey('https://www.instagram.com/cazetv/'), 'ig:profile:cazetv');
+});
+
+test('Meta/Instagram DASH chunks, bytestart/byteend, m78/m367 tracks, and -19 avatars are filtered while xpv_progressive MP4 is kept', () => {
+  const dash540Efg = Buffer.from(JSON.stringify({
+    vencode_tag: 'ig-xpvds.clips.c2-C3.dash_vp9-basic-gen2_540p',
+    xpv_asset_id: 30199250552992886,
+    duration_s: 64,
+  })).toString('base64');
+  const prog720Efg = Buffer.from(JSON.stringify({
+    vencode_tag: 'xpv_progressive.INSTAGRAM.CLIPS.C3.720.dash_baseline_1_v1',
+    xpv_asset_id: 30199250552992886,
+    duration_s: 64,
+  })).toString('base64');
+
+  assert.equal(
+    U.isIgnoredMediaUrl('https://instagram.fsod2-1.fna.fbcdn.net/o1/v/t2/f2/m367/AQN7Ao.mp4?bytestart=0&byteend=817'),
+    true
+  );
+  assert.equal(
+    U.isIgnoredMediaUrl(`https://instagram.fsod2-1.fna.fbcdn.net/o1/v/t2/f2/m999/AQTrack.mp4?efg=${encodeURIComponent(dash540Efg)}`),
+    true
+  );
+  assert.equal(
+    U.isIgnoredMediaUrl('https://instagram.fsod2-1.fna.fbcdn.net/o1/v/t2/f2/m78/AQO1eM.mp4'),
+    true
+  );
+  assert.equal(
+    U.isIgnoredMediaUrl(`https://instagram.fsod2-1.fna.fbcdn.net/o1/v/t2/f2/m86/AQMuxed.mp4?efg=${encodeURIComponent(prog720Efg)}`),
+    false
+  );
+
+  assert.equal(
+    U.isInstagramAuxiliaryImageUrl('https://instagram.fsod2-1.fna.fbcdn.net/v/t51.82787-19/555_n.jpg?stp=dst-jpg_s150x150_tt6'),
+    true
+  );
+  assert.equal(
+    U.isInstagramAuxiliaryImageUrl('https://instagram.fsod2-1.fna.fbcdn.net/v/t51.82787-15/958218111_18070878077835544_7440185584993541026_n.jpg?stp=dst-jpegr_e35_p1080x1080_tt6'),
+    false
+  );
+  assert.equal(
+    U.extractInstagramImageStem('https://instagram.fsod2-1.fna.fbcdn.net/v/t51.82787-15/958218111_18070878077835544_7440185584993541026_n.jpg?stp=dst-jpg_s640x640'),
+    '958218111_18070878077835544_7440185584993541026_n'
+  );
+});
+
+test('mergeMediaItems never sets previewUrl to .mp4 on videos and upgrades yt-dlp placeholder to direct GraphQL MP4', () => {
+  const placeholder = {
+    id: 'ig:video:DhMdeJDFX4Q',
+    kind: 'video',
+    engine: 'yt-dlp',
+    url: 'https://www.instagram.com/reel/DhMdeJDFX4Q/',
+    previewUrl: '',
+    posterUrl: '',
+    ext: 'mp4',
+    site: 'instagram.com',
+    variants: [{ key: 'h1920', preset: 'h1920', engine: 'yt-dlp', url: 'https://www.instagram.com/reel/DhMdeJDFX4Q/', height: 1920 }],
+  };
+  const direct = {
+    id: 'ig:video:DhMdeJDFX4Q',
+    kind: 'video',
+    engine: '',
+    url: 'https://instagram.fsod2-1.fna.fbcdn.net/o1/v/t2/f2/m86/AQMuxed.mp4',
+    previewUrl: 'https://instagram.fsod2-1.fna.fbcdn.net/v/t51.82787-15/cover_n.jpg',
+    posterUrl: 'https://instagram.fsod2-1.fna.fbcdn.net/v/t51.82787-15/cover_n.jpg',
+    ext: 'mp4',
+    site: 'instagram.com',
+    author: 'cazetv',
+    variants: [{ url: 'https://instagram.fsod2-1.fna.fbcdn.net/o1/v/t2/f2/m86/AQMuxed.mp4', label: '720×1280 · MP4 (Direto)', width: 720, height: 1280 }],
+  };
+  const merged = U.mergeMediaItems(placeholder, direct);
+  assert.equal(merged.engine, '');
+  assert.equal(merged.url, direct.url);
+  assert.equal(merged.posterUrl, direct.posterUrl);
+  assert.equal(merged.previewUrl, direct.previewUrl);
+
+  const posterlessMerge = U.mergeMediaItems(
+    { id: 'v1', kind: 'video', url: 'https://cdn.example.com/clip.mp4', previewUrl: '', posterUrl: '', ext: 'mp4' },
+    { id: 'v1', kind: 'video', url: 'https://cdn.example.com/clip.mp4', previewUrl: 'https://cdn.example.com/clip.mp4', posterUrl: '', ext: 'mp4' }
+  );
+  assert.equal(posterlessMerge.previewUrl, '');
+});
+
+test('page-hook extracts Instagram GraphQL Reels/Profile/Post payloads and filters injected ads', async () => {
+  const graphqlReelsResponse = 'for (;;);' + JSON.stringify({
+    data: {
+      xdt_api__v1__clips__home__connection_v2: {
+        edges: [
+          {
+            node: {
+              media: {
+                __typename: 'XDTMediaDict',
+                code: 'DerlVFhR5XD',
+                pk: '405001',
+                media_type: 2,
+                product_type: 'clips',
+                original_width: 1080,
+                original_height: 1920,
+                user: { username: 'brendhiinha_', full_name: 'Brenda' },
+                caption: { text: 'kkkk faz o randandan' },
+                image_versions2: {
+                  candidates: [{ url: 'https://scontent.cdninstagram.com/v/t51.82787-15/reel_cover_n.jpg', width: 1080, height: 1920 }],
+                },
+                video_versions: [
+                  { url: 'https://instagram.fsod2-1.fna.fbcdn.net/o1/v/t2/f2/m86/AQReel.mp4', width: 720, height: 1280, type: 101 },
+                ],
+                video_dash_manifest: '<MPD mediaPresentationDuration="PT32.5S"><Period></Period></MPD>',
+              },
+            },
+          },
+        ],
+      },
+      xdt_injected_reels_units: {
+        ad_media_items: [
+          {
+            code: 'AdFake12345',
+            pk: '999999',
+            is_ad: true,
+            image_versions2: { candidates: [{ url: 'https://scontent.cdninstagram.com/v/t51.82787-15/ad_n.jpg', width: 1080, height: 1920 }] },
+          },
+        ],
+      },
+    },
+  });
+
+  const ssrCarouselScript = JSON.stringify({
+    data: {
+      xdt_api__v1__media__shortcode__web_info: {
+        items: [
+          {
+            code: 'DgrvTlllhKi',
+            pk: '500100',
+            media_type: 8,
+            user: { username: 'erichshibata', full_name: 'Erich Shibata' },
+            caption: { text: 'Toyota GR Corolla' },
+            carousel_media: [
+              {
+                pk: '500101',
+                media_type: 1,
+                image_versions2: { candidates: [{ url: 'https://scontent.cdninstagram.com/v/t51.82787-15/slide1_n.jpg', width: 1080, height: 1350 }] },
+              },
+              {
+                pk: '500102',
+                media_type: 2,
+                image_versions2: { candidates: [{ url: 'https://scontent.cdninstagram.com/v/t51.82787-15/slide2_cover_n.jpg', width: 1080, height: 1350 }] },
+                video_versions: [{ url: 'https://instagram.fsod2-1.fna.fbcdn.net/o1/v/t2/f2/m86/AQSlide2.mp4', width: 720, height: 900 }],
+              },
+              {
+                pk: '500103',
+                media_type: 1,
+                image_versions2: { candidates: [{ url: 'https://scontent.cdninstagram.com/v/t51.82787-15/slide3_n.jpg', width: 1080, height: 1350 }] },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  const { emitted } = loadPageHookWithCapture(
+    'www.instagram.com',
+    [ssrCarouselScript],
+    null,
+    (sel) => (sel.includes('data-sjs') ? [{ textContent: ssrCarouselScript }] : null),
+    'https://www.instagram.com/reels/DerlVFhR5XD/',
+    {
+      winProps: {
+        fetch: async () => ({
+          ok: true,
+          url: 'https://www.instagram.com/graphql/query',
+          headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'text/javascript; charset=utf-8' : '') },
+          clone() {
+            return { text: async () => graphqlReelsResponse };
+          },
+        }),
+      },
+    }
+  );
+
+  // Trigger a fetch on Instagram endpoint as well
+  const allSsr = emitted.flatMap((e) => (e.type === 'IG_MEDIA_BATCH' ? e.payload : []));
+  assert.ok(allSsr.some((p) => p.shortcode === 'DgrvTlllhKi' && p.carousel.length === 3));
+
+  // Verify InstagramAdapter normalizes both Carousel (filtering unrelated posts on /p/<id>/) and Reels with real posters
+  let order = 0;
+  const postRoute = IGAdapter.getActiveRouteContext('https://www.instagram.com/p/DgrvTlllhKi/');
+  const carouselRecord = allSsr.find((p) => p.shortcode === 'DgrvTlllhKi');
+  const slideItems = IGAdapter.normalizePostRecord(carouselRecord, () => order++, postRoute);
+  assert.equal(slideItems.length, 3);
+  assert.equal(slideItems[0].kind, 'image');
+  assert.equal(slideItems[0].postUrl, 'https://www.instagram.com/p/DgrvTlllhKi/?img_index=1');
+  assert.equal(slideItems[1].kind, 'video');
+  assert.equal(slideItems[1].posterUrl, 'https://scontent.cdninstagram.com/v/t51.82787-15/slide2_cover_n.jpg');
+  assert.equal(slideItems[2].url, 'https://scontent.cdninstagram.com/v/t51.82787-15/slide3_n.jpg');
+
+  // Unrelated reel must NOT leak onto /p/DgrvTlllhKi/
+  const leaked = IGAdapter.normalizePostRecord({
+    shortcode: 'Other999',
+    mediaType: 1,
+    images: [{ url: 'https://scontent.cdninstagram.com/v/t51.82787-15/other_n.jpg', width: 1080, height: 1080 }],
+  }, () => order++, postRoute);
+  assert.equal(leaked.length, 0);
+
+  // Verify vertical preset labeling (1080x1920 -> 1080p MP4 (Melhor), NOT 1920p 2K)
+  const presets = IGAdapter.buildIgYtDlpPresets('https://www.instagram.com/reel/DerlVFhR5XD/', 1080, 1920);
+  assert.equal(presets[0].label, '1080p MP4 (Melhor)');
+  assert.equal(presets[0].height, 1920);
+
+  // Check ad filtering directly on extractIgMediaFromPayload via sandbox script
+  const adScript = JSON.stringify({
+    xdt_injected_reels_units: {
+      ad_media_items: [{ code: 'AdLeak999', pk: '99', is_ad: true, image_versions2: { candidates: [{ url: 'https://scontent.cdninstagram.com/v/t51.82787-15/ad_n.jpg', width: 500, height: 500 }] } }],
+    },
+  });
+  const adCheck = loadPageHookWithCapture(
+    'www.instagram.com',
+    [adScript],
+    null,
+    (sel) => (sel.includes('data-sjs') ? [{ textContent: adScript }] : null),
+    'https://www.instagram.com/'
+  );
+  assert.equal(adCheck.emitted.length, 0);
+});
+
+test('InstagramAdapter.scanDom pairs video with cover img without duplicating cover and extracts profile grid links', () => {
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+
+  const makeEl = ({ tagName = 'DIV', attrs = {}, qsMap = {}, qsaMap = {}, closestMap = {}, parentElement = null } = {}) => ({
+    tagName,
+    style: {},
+    parentElement,
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+    querySelector(sel) { return qsMap[sel] || null; },
+    querySelectorAll(sel) { return qsaMap[sel] || []; },
+    closest(sel) {
+      for (const [k, v] of Object.entries(closestMap)) {
+        if (sel.includes(k)) return v;
+      }
+      return null;
+    },
+    getBoundingClientRect() { return { width: 640, height: 800 }; },
+  });
+
+  try {
+    // Case 1: Feed article with blob <video> + sibling cover <img> + avatar <img>
+    const coverImg = makeEl({
+      tagName: 'IMG',
+      attrs: { src: 'https://scontent.cdninstagram.com/v/t51.82787-15/vid_cover_n.jpg', alt: 'Gol do jogo' },
+      closestMap: {},
+    });
+    const avatarImg = makeEl({
+      tagName: 'IMG',
+      attrs: { src: 'https://scontent.cdninstagram.com/v/t51.82787-19/cazetv_avatar_n.jpg?stp=dst-jpg_s150x150' },
+    });
+    const postLink = makeEl({ tagName: 'A', attrs: { href: '/cazetv/reel/DhLqFjtD4Tc/' } });
+    const article = makeEl({
+      tagName: 'ARTICLE',
+      qsaMap: { 'a[href]': [postLink], img: [coverImg, avatarImg] },
+    });
+    const mediaWrapper = makeEl({
+      tagName: 'DIV',
+      parentElement: article,
+      qsaMap: { img: [coverImg], video: [{}] },
+      closestMap: { article },
+    });
+    const blobVideo = makeEl({
+      tagName: 'VIDEO',
+      attrs: { src: 'blob:https://www.instagram.com/1111-2222' },
+      parentElement: mediaWrapper,
+      closestMap: { article },
+    });
+    coverImg.closest = (sel) => (sel.includes('article') ? article : null);
+
+    globalThis.location = { hostname: 'www.instagram.com', href: 'https://www.instagram.com/', pathname: '/' };
+    globalThis.document = {
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === 'video') return [blobVideo];
+        if (sel === 'img') return [coverImg, avatarImg];
+        return [];
+      },
+    };
+
+    const feedItems = IGAdapter.scanDom();
+    assert.equal(feedItems.length, 1);
+    assert.equal(feedItems[0].id, 'ig:video:DhLqFjtD4Tc');
+    assert.equal(feedItems[0].kind, 'video');
+    assert.equal(feedItems[0].author, 'cazetv');
+    assert.equal(feedItems[0].postUrl, 'https://www.instagram.com/reel/DhLqFjtD4Tc/');
+    assert.equal(feedItems[0].posterUrl, 'https://scontent.cdninstagram.com/v/t51.82787-15/vid_cover_n.jpg');
+
+    // Case 2: Profile grid (/cazetv/) with /cazetv/reel/ and /cazetv/p/ cards
+    const reelThumb = makeEl({
+      tagName: 'IMG',
+      attrs: { src: 'https://scontent.cdninstagram.com/v/t51.82787-15/grid_reel_n.jpg', alt: 'Reel grid' },
+    });
+    const photoThumb = makeEl({
+      tagName: 'IMG',
+      attrs: { src: 'https://scontent.cdninstagram.com/v/t51.82787-15/grid_post_n.jpg', alt: 'Post grid' },
+    });
+    const reelAnchor = makeEl({ tagName: 'A', attrs: { href: '/cazetv/reel/DhMdeJDFX4Q/' }, qsaMap: { img: [reelThumb] } });
+    const photoAnchor = makeEl({ tagName: 'A', attrs: { href: '/cazetv/p/DhMTpR9lpAh/' }, qsaMap: { img: [photoThumb] } });
+
+    globalThis.location = { hostname: 'www.instagram.com', href: 'https://www.instagram.com/cazetv/', pathname: '/cazetv/' };
+    globalThis.document = {
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === 'a[href]') return [reelAnchor, photoAnchor];
+        if (sel === 'img') return [reelThumb, photoThumb];
+        return [];
+      },
+    };
+
+    const gridItems = IGAdapter.scanDom();
+    assert.equal(gridItems.length, 2);
+    assert.equal(gridItems[0].id, 'ig:video:DhMdeJDFX4Q');
+    assert.equal(gridItems[0].kind, 'video');
+    assert.equal(gridItems[0].author, 'cazetv');
+    assert.equal(gridItems[1].id, 'ig:img:DhMTpR9lpAh');
+    assert.equal(gridItems[1].kind, 'image');
+    assert.equal(gridItems[1].author, 'cazetv');
+
+    // Case 3: /reels/DhGH0K1hQN1/ rejects /reels/audio/..., ignores Audio image 150x150, picks viewport video, and skips loose covers
+    assert.equal(U.extractInstagramPostInfo('https://www.instagram.com/reels/audio/27992407793766278/'), null);
+    assert.equal(U.matchVideoPageUrl('https://www.instagram.com/reels/audio/27992407793766278/'), null);
+
+    const prevWin = globalThis.window;
+    globalThis.window = { innerHeight: 900 };
+    try {
+      const audioImg = makeEl({
+        tagName: 'IMG',
+        attrs: { src: 'https://scontent.cdninstagram.com/v/t51.82787-15/audio_thumb_n.jpg', alt: 'Audio image' },
+        closestMap: { '/audio/': {} },
+      });
+      const reelCover1 = makeEl({
+        tagName: 'IMG',
+        attrs: { src: 'https://scontent.cdninstagram.com/v/t51.82787-15/reel1_cover_n.jpg', alt: 'Reel 1 cover' },
+      });
+      const reelCover2 = makeEl({
+        tagName: 'IMG',
+        attrs: { src: 'https://scontent.cdninstagram.com/v/t51.82787-15/reel2_cover_n.jpg', alt: 'Reel 2 offscreen cover' },
+      });
+      const slide1Wrap = makeEl({ tagName: 'DIV', qsaMap: { img: [audioImg, reelCover1], video: [{}] } });
+      const slide2Wrap = makeEl({ tagName: 'DIV', qsaMap: { img: [reelCover2], video: [{}] } });
+      const vid1 = makeEl({
+        tagName: 'VIDEO',
+        attrs: { src: 'blob:https://www.instagram.com/active-reel' },
+        parentElement: slide1Wrap,
+      });
+      vid1.getBoundingClientRect = () => ({ top: 40, bottom: 860, height: 820 });
+      const vid2 = makeEl({
+        tagName: 'VIDEO',
+        attrs: { src: 'blob:https://www.instagram.com/next-reel' },
+        parentElement: slide2Wrap,
+      });
+      vid2.getBoundingClientRect = () => ({ top: 1050, bottom: 1870, height: 820 });
+
+      globalThis.location = {
+        hostname: 'www.instagram.com',
+        href: 'https://www.instagram.com/reels/DhGH0K1hQN1/',
+        pathname: '/reels/DhGH0K1hQN1/',
+      };
+      globalThis.document = {
+        querySelector: () => null,
+        querySelectorAll: (sel) => {
+          if (sel === 'video') return [vid1, vid2];
+          if (sel === 'img') return [audioImg, reelCover1, reelCover2];
+          return [];
+        },
+      };
+
+      const reelsItems = IGAdapter.scanDom();
+      assert.equal(reelsItems.length, 1);
+      assert.equal(reelsItems[0].id, 'ig:video:DhGH0K1hQN1');
+      assert.equal(reelsItems[0].kind, 'video');
+      assert.equal(reelsItems[0].posterUrl, 'https://scontent.cdninstagram.com/v/t51.82787-15/reel1_cover_n.jpg');
+    } finally {
+      globalThis.window = prevWin;
+    }
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.location = prevLoc;
+  }
+});
+
+test('Audio classification, Suno context keys, and encrypted stream filtering work cleanly', () => {
+  assert.equal(U.isAudioUrlLike('https://cdn1.suno.ai/song.mp3'), true);
+  assert.equal(U.isAudioUrlLike('https://cdn.example.com/track', 'audio/mp4'), true);
+  assert.equal(U.isAudioUrlLike('https://cdn.example.com/clip.mp4', 'video/mp4'), false);
+  assert.equal(U.classifyMediaUrl('https://cdn1.suno.ai/abc.mp3'), 'audio');
+  assert.equal(U.classifyMediaUrl('https://cdn.example.com/stream', { mimeType: 'audio/ogg' }), 'audio');
+  assert.equal(U.getExtensionFromUrlOrMime('https://cdn.example.com/x', 'audio/mpeg'), 'mp3');
+  assert.equal(U.getExtensionFromUrlOrMime('https://cdn.example.com/x', 'audio/mp4'), 'm4a');
+
+  // Protected Suno URLs are ignored
+  assert.equal(U.isIgnoredMediaUrl('https://studio-api.prod.suno.com/api/forbidden'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://d2lwuy8qc234o3.cloudfront.net/1/clip/ca64bb85-1111.m4a'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn1.suno.ai/ca64bb85-1111.mp3'), false);
+
+  assert.equal(U.getContextKey('https://suno.com/create?wid=default'), 'suno:workspace:default');
+  assert.equal(U.getContextKey('https://suno.com/song/ca64bb85-1111'), 'suno:song:ca64bb85-1111');
+
+  const seg = U.buildDownloadSegments({
+    kind: 'audio',
+    url: 'https://cdn1.suno.ai/track.mp3',
+    site: 'suno.com',
+    author: 'artist',
+    filename: 'Minha Musica.mp3',
+  }, { baseSubfolder: 'iBaixador', organizeBySite: true });
+  assert.equal(seg.relativePath, 'iBaixador/suno/Minha_Musica.mp3');
+});
+
+test('SunoAdapter handles unencrypted audio tracks and flags mango-protected streams without emitting blobs', () => {
+  let order = 0;
+  const openRes = SunoAdapter.normalizeClipRecord({
+    id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    title: 'Neon Sunrise',
+    author: 'djtest',
+    authorName: 'DJ Test',
+    tags: 'synthwave, upbeat',
+    durationMs: 142000,
+    audioUrl: 'https://cdn1.suno.ai/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.mp3',
+    imageLargeUrl: 'https://cdn2.suno.ai/image_large_aaaaaaaa.jpeg',
+    mediaUrls: [],
+  }, () => order++);
+  assert.equal(openRes.protectedDetected, false);
+  assert.equal(openRes.items.length, 1);
+  assert.equal(openRes.items[0].kind, 'audio');
+  assert.equal(openRes.items[0].posterUrl, 'https://cdn2.suno.ai/image_large_aaaaaaaa.jpeg');
+  assert.equal(openRes.items[0].durationMs, 142000);
+  assert.equal(openRes.items[0].filename, 'Neon_Sunrise_aaaaaaaa-bbb.mp3');
+
+  const protectedRes = SunoAdapter.normalizeClipRecord({
+    id: 'ca64bb85-1111-2222-3333-444455556666',
+    title: 'Protected Song',
+    audioUrl: 'https://studio-api.prod.suno.com/api/forbidden',
+    mediaUrls: [
+      {
+        url: 'https://d2lwuy8qc234o3.cloudfront.net/1/clip/ca64bb85-1111-2222-3333-444455556666.m4a',
+        contentType: 'm4a-opus',
+        encoding: '1.0.0',
+      },
+    ],
+    imageUrl: 'https://cdn2.suno.ai/image_ca64bb85.jpeg',
+  }, () => order++);
+  assert.equal(protectedRes.protectedDetected, true);
+  assert.equal(protectedRes.items.length, 0);
+});
+
+test('GenericAdapter scans HTML5 <audio> and direct .mp3 links cleanly', () => {
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+  const prevPerf = globalThis.performance;
+  try {
+    const audioEl = {
+      currentSrc: 'https://cdn.example.com/podcast-ep1.mp3',
+      duration: 95,
+      getAttribute: (k) => (k === 'title' ? 'Episódio 1' : ''),
+      querySelectorAll: () => [],
+    };
+    const linkEl = {
+      getAttribute: (k) => (k === 'href' ? 'https://cdn.example.com/bonus.m4a' : ''),
+      textContent: 'Bônus Track',
+    };
+    globalThis.performance = { getEntriesByType: () => [] };
+    globalThis.location = { hostname: 'example.com', href: 'https://example.com/music' };
+    globalThis.document = {
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === 'audio') return [audioEl];
+        if (sel === 'a[href]') return [linkEl];
+        return [];
+      },
+    };
+    const items = GenericAdapter.scanDom();
+    const audios = items.filter((i) => i.kind === 'audio');
+    assert.equal(audios.length, 2);
+    assert.equal(audios[0].url, 'https://cdn.example.com/podcast-ep1.mp3');
+    assert.equal(audios[0].durationMs, 95000);
+    assert.equal(audios[0].caption, 'Episódio 1');
+    assert.equal(audios[1].url, 'https://cdn.example.com/bonus.m4a');
+    assert.equal(audios[1].ext, 'm4a');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.location = prevLoc;
+    globalThis.performance = prevPerf;
+  }
+});
+
+test('page-hook extracts Suno catalog API metadata while ignoring /a/api/mango/rights', async () => {
+  const emitted = [];
+  let fetchWrapped = false;
+  const sunoFeedResp = JSON.stringify({
+    clips: [
+      {
+        id: '11223344-5566-7788-99aa-bbccddeeff00',
+        entity_type: 'song_schema',
+        title: 'Midnight Groove',
+        handle: 'creator',
+        display_name: 'Creator',
+        audio_url: 'https://cdn1.suno.ai/11223344-5566-7788-99aa-bbccddeeff00.mp3',
+        image_large_url: 'https://cdn2.suno.ai/image_large_11223344.jpeg',
+        metadata: { duration: 185.4, tags: 'funk, jazz' },
+      },
+    ],
+  });
+  const mangoResp = JSON.stringify({ key: 'SECRET_KEY', iv: 'SECRET_IV' });
+
+  const origFetch = async (url) => {
+    if (String(url).includes('/mango/rights')) {
+      return {
+        ok: true,
+        url,
+        headers: { get: () => 'application/json' },
+        clone() { return { text: async () => mangoResp }; },
+      };
+    }
+    return {
+      ok: true,
+      url,
+      headers: { get: () => 'application/json' },
+      clone() { return { text: async () => sunoFeedResp }; },
+    };
+  };
+
+  const sandbox = {
+    window: null,
+    document: {
+      readyState: 'complete',
+      dispatchEvent(ev) {
+        if (ev.type === '__ibx_page_to_ext__') emitted.push(JSON.parse(ev.detail));
+      },
+      addEventListener() {},
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    },
+    location: { hostname: 'suno.com', href: 'https://suno.com/create?wid=default', pathname: '/create' },
+    history: { pushState() {}, replaceState() {} },
+    URL,
+    CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    addEventListener() {},
+    fetch: origFetch,
+    XMLHttpRequest: function XMLHttpRequest() {},
+    setTimeout() { return 0; },
+    clearTimeout() {},
+    WeakSet, Set, Map, Object, Array, JSON, String, Number, Boolean, Math,
+  };
+  sandbox.XMLHttpRequest.prototype = { open() {}, send() {} };
+  sandbox.window = sandbox;
+
+  const code = fs.readFileSync(path.join(rootDir, 'content/page-hook.js'), 'utf8');
+  vm.runInNewContext(code, sandbox);
+  fetchWrapped = sandbox.fetch !== origFetch;
+  assert.equal(fetchWrapped, true);
+
+  await sandbox.fetch('https://suno.com/a/api/mango/rights');
+  await sandbox.fetch('https://suno.com/a/api/feed/v3');
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(emitted.length, 1);
+  assert.equal(emitted[0].type, 'SUNO_MEDIA_BATCH');
+  assert.equal(emitted[0].payload[0].title, 'Midnight Groove');
+  assert.equal(emitted[0].payload[0].durationMs, 185400);
 });

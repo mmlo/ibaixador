@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-  #define MyAppVersion "1.6.1"
+  #define MyAppVersion "1.6.2"
 #endif
 #ifndef StagingExtDir
   #define StagingExtDir "..\..\dist\_exe_staging\extension"

@@ -8,6 +8,8 @@
   const XAdapter = globalThis.IBaixadorXAdapter;
   const YTAdapter = globalThis.IBaixadorYouTubeAdapter;
   const XVAdapter = globalThis.IBaixadorXVideosAdapter;
+  const IGAdapter = globalThis.IBaixadorInstagramAdapter;
+  const SunoAdapter = globalThis.IBaixadorSunoAdapter;
   const GenericAdapter = globalThis.IBaixadorGenericAdapter;
 
   if (!U || !XAdapter || !GenericAdapter) return;
@@ -17,6 +19,7 @@
 
   const mediaMap = new Map();
   const dismissedIds = new Set();
+  const sunoProtectedIds = new Set();
   let orderCounter = 0;
   let contextKey = U.getContextKey(location.href);
   let notifyTimer = null;
@@ -104,13 +107,19 @@
     const onX = XAdapter.isXHost(location.hostname);
     const onYouTube = Boolean(YTAdapter && YTAdapter.isYouTubeHost(location.hostname));
     const onXVideos = Boolean(XVAdapter && XVAdapter.isXVideosHost(location.hostname));
+    const onInstagram = Boolean(IGAdapter && IGAdapter.isInstagramHost(location.hostname));
+    const onSuno = Boolean(SunoAdapter && SunoAdapter.isSunoHost(location.hostname));
     const items = onX
       ? XAdapter.scanDom(nextOrder)
       : onYouTube
         ? YTAdapter.scanDom(nextOrder)
         : onXVideos
           ? XVAdapter.scanDom(nextOrder)
-          : GenericAdapter.scanDom(nextOrder);
+          : onInstagram
+            ? IGAdapter.scanDom(nextOrder, mediaMap)
+            : onSuno
+              ? SunoAdapter.scanDom(nextOrder)
+              : GenericAdapter.scanDom(nextOrder);
     if (onX) {
       // Also pick up any external embeds/videos on X via generic video/link checks if needed
       const genericItems = GenericAdapter.scanDom(nextOrder).filter(
@@ -129,6 +138,7 @@
       pageTitle: document.title || location.hostname,
       site: location.hostname || 'page',
       contextKey,
+      sunoProtectedCount: sunoProtectedIds.size,
       items: [...mediaMap.values()].sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0)),
     };
   }
@@ -139,6 +149,7 @@
       contextKey = nextCtx;
       mediaMap.clear();
       dismissedIds.clear();
+      sunoProtectedIds.clear();
       orderCounter = 0;
       safeSendMessage({
         type: 'TAB_CONTEXT_RESET',
@@ -171,6 +182,44 @@
       } else if (msg.type === 'YT_PLAYER_DATA' && msg.payload && YTAdapter) {
         const items = YTAdapter.buildItemsFromPlayerData(msg.payload, nextOrder);
         upsertItems(items);
+      } else if (msg.type === 'IG_MEDIA_BATCH' && Array.isArray(msg.payload) && IGAdapter) {
+        const routeCtx = IGAdapter.getActiveRouteContext(location.href);
+        const normalized = [];
+        let changedStems = false;
+        for (const raw of msg.payload) {
+          const items = IGAdapter.normalizePostRecord(raw, nextOrder, routeCtx);
+          for (const it of items) {
+            if (it.kind === 'image' && U.extractInstagramImageStem) {
+              const stem = U.extractInstagramImageStem(it.url) || U.extractInstagramImageStem(it.previewUrl);
+              if (stem) {
+                const stemId = `ig:img:stem:${stem}`;
+                const stale = mediaMap.get(stemId);
+                if (stale) {
+                  it.orderIndex = stale.orderIndex ?? it.orderIndex;
+                  mediaMap.delete(stemId);
+                  changedStems = true;
+                }
+              }
+            }
+            normalized.push(it);
+          }
+        }
+        const upserted = upsertItems(normalized);
+        if (changedStems && !upserted) scheduleBackgroundSync();
+      } else if (msg.type === 'SUNO_MEDIA_BATCH' && Array.isArray(msg.payload) && SunoAdapter) {
+        const normalized = [];
+        const prevProtectedSize = sunoProtectedIds.size;
+        for (const clip of msg.payload) {
+          const res = SunoAdapter.normalizeClipRecord(clip, nextOrder);
+          if (res.protectedDetected && clip.id) {
+            sunoProtectedIds.add(String(clip.id));
+          }
+          for (const it of res.items) normalized.push(it);
+        }
+        const upserted = upsertItems(normalized);
+        if (sunoProtectedIds.size !== prevProtectedSize && !upserted) {
+          scheduleBackgroundSync();
+        }
       } else if (msg.type === 'PAGE_MEDIA_URL' && msg.payload?.url) {
         const url = msg.payload.url;
         if (U.isIgnoredMediaUrl(url)) return;

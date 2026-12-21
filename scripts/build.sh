@@ -94,7 +94,6 @@ rm -f \
   "$BUNDLE_PATH" \
   dist/install-windows.ps1 \
   dist/install-unix.sh \
-  dist/TELEGRAM-POST.txt \
   dist/SHA256SUMS.txt
 
 zip -r "$ZIP_PATH" \
@@ -161,7 +160,7 @@ PYEOF
   zip -r "${ROOT_DIR}/${BUNDLE_PATH}" "iBaixador-v${VERSION}" >/dev/null
 )
 
-echo "==> Generating SHA256SUMS.txt and TELEGRAM-POST.txt..."
+echo "==> Generating SHA256SUMS.txt..."
 (
   cd dist
   DIST_TARGETS=("$ZIP_NAME" "$BUNDLE_NAME" "install-windows.ps1" "install-unix.sh")
@@ -174,25 +173,6 @@ echo "==> Generating SHA256SUMS.txt and TELEGRAM-POST.txt..."
   sha256sum "${DIST_TARGETS[@]}" > SHA256SUMS.txt
   sha256sum -c SHA256SUMS.txt
 )
-
-python3 - "$VERSION" "$BUNDLE_NAME" "$ZIP_NAME" "$PKG_NAME" "$EXE_NAME" <<'PYEOF'
-import sys
-from pathlib import Path
-
-version, bundle_name, zip_name, pkg_name, exe_name = sys.argv[1:6]
-checksums = Path("dist/SHA256SUMS.txt").read_text(encoding="utf-8").strip()
-tpl = Path("installer/telegram-post-template.txt").read_text(encoding="utf-8")
-post = (
-    tpl.replace("__IBX_VERSION__", version)
-    .replace("__IBX_BUNDLE_NAME__", bundle_name)
-    .replace("__IBX_ZIP_NAME__", zip_name)
-    .replace("__IBX_PKG_NAME__", pkg_name)
-    .replace("__IBX_EXE_NAME__", exe_name)
-    .replace("__IBX_CHECKSUMS__", checksums)
-)
-assert "__IBX_" not in post, "Unreplaced placeholder in dist/TELEGRAM-POST.txt"
-Path("dist/TELEGRAM-POST.txt").write_text(post, encoding="utf-8")
-PYEOF
 
 echo "==> Build ready:"
 ls -lh dist/

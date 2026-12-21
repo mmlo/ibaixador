@@ -36,6 +36,14 @@
 
 ---
 
+## Video Demo / Demonstração em Vídeo
+
+[![Watch iBaixador Demo Video](store-assets/demo-youtube-poster.png)](store-assets/demo-youtube-ibaixador.mp4)
+
+> **[Assistir / Baixar Vídeo Demonstrativo (MP4 — 1080p)](store-assets/demo-youtube-ibaixador.mp4)** — demonstração completa da extensão no YouTube, Painel Lateral, Galeria em Tela Cheia, Player Integrado com **Recorte de Trechos**, **Favoritos Multi-site** e **Motor Local (`yt-dlp` + `ffmpeg`)**.
+
+---
+
 ## Showcase (X.com & Multi-Site)
 
 | Media Gallery & Batch Selection | Built-in Lightbox Player & Clip Trimmer |
@@ -50,10 +58,11 @@
 
 ## Key Features
 
-- **Organized Media Gallery (`Popup`, `Side Panel`, `Full Tab`):** Automatically separates detected page media into **Videos**, **GIFs**, and **Images** with resolution, duration, and downloaded indicators.
+- **Organized Media Gallery (`Popup`, `Side Panel`, `Full Tab`):** Automatically separates detected page media into **Videos**, **Audio**, **GIFs**, and **Images** with resolution, duration, and downloaded indicators.
 - **Smart Noise Filtering:** Filters out small avatars, icons, and decorative UI assets (configurable minimum size threshold, default `150 px`).
 - **1-Click X.com Post Capture (`PNG`):** Capture clean screenshots of X.com posts without overlapping sticky headers — directly from the inline post button or inside the gallery.
-- **Built-in Lightbox & Pro Video Player:** Preview images, animated GIFs (`<img>` + `.mp4` loops), and adaptive HLS/MP4 videos right inside the gallery with timeline scrubbing, skip forward/backward, playback speed, quality selector, and visual **Clip Trimmer (`Start : End`)**.
+- **Built-in Music & Video Lightbox Players:** Preview images, animated GIFs (`<img>` + `.mp4` loops), dedicated **Music Player** for **Audio** tracks (album art, equalizer, playback speed, timeline scrubbing, and MP3 clip trimmer), and adaptive HLS/MP4 **Video Player** with **Clip Trimmer (`Start : End`)**.
+- **Dedicated Adapters (`X.com`, `Instagram`, `YouTube`, `XVideos`, `Suno` & Universal):** GraphQL/SSR extraction on X.com and Instagram (Reels, Carousels, Posts, Profiles without DASH noise), adaptive streams on YouTube/1000+ sites, and clean **Audio** catalog/player support on Suno & HTML5 audio pages.
 - **Batch Download & Site-Organized Folders:** Select individual media or download an entire tab at once, automatically saving into per-site folders (e.g., `Downloads/iBaixador/x/`, `reddit/`, etc.) or a custom local folder on your PC.
 - **Multi-Site Favorites Manager:** Save favorite media and page links from any site in local IndexedDB with offline WebP thumbnails, site icons, collections, custom tags, personal notes, and **JSON export/import** backup.
 - **100% Local & Private:** Zero accounts, zero tracking, zero analytics.
@@ -103,7 +112,7 @@ For streams requiring local muxing, HLS proxying, or video segment trimming (`St
 
 ## Development & Automated Build
 
-Run linting, locale checks, unit tests, and build the clean extension `.zip`, standalone installers (`dist/install-windows.ps1`, `dist/install-unix.sh`), Telegram multiplatform bundle (`dist/iBaixador-vX.Y.Z-bundle.zip`), ready-to-post Telegram message (`dist/TELEGRAM-POST.txt`), and `dist/SHA256SUMS.txt` locally:
+Run linting, locale checks, unit tests, and build the clean extension `.zip`, standalone installers (`dist/install-windows.ps1`, `dist/install-unix.sh`), multiplatform bundle (`dist/iBaixador-vX.Y.Z-bundle.zip`), and `dist/SHA256SUMS.txt` locally:
 
 ```bash
 chmod +x scripts/build.sh
@@ -135,7 +144,7 @@ Every push to `main` runs the [`Build and Release`](.github/workflows/release.ym
 
 ## Visão Geral (Português)
 
-O **iBaixador** organiza todas as mídias da página atual em uma galeria separada por **Vídeos**, **GIFs** e **Imagens**, com suporte especial ao **X.com** (captura de posts em PNG + extração completa de vídeos/GIFs/fotos), player integrado com recorte de trechos, favoritos multi-site com miniaturas offline em WebP e downloads em lote separados por pastas de cada site.
+O **iBaixador** organiza todas as mídias da página atual em uma galeria separada por **Vídeos**, **Áudio**, **GIFs** e **Imagens**, com suporte dedicado para **Instagram** (Reels, carrosséis e perfis sem ruído DASH), **X.com** (captura de posts em PNG + extração completa), **YouTube** (`yt-dlp` + `ffmpeg`), **Player de Música e Vídeo integrado com recorte de trechos**, favoritos multi-site com miniaturas offline em WebP e downloads em lote separados por pastas de cada site.
 
 - **Canal oficial (Desenvolvedor):** [https://t.me/iBaixadorBOT](https://t.me/iBaixadorBOT)
 - **Grupo oficial para dúvidas e suporte:** [https://t.me/iBaixador](https://t.me/iBaixador)

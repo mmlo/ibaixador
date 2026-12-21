@@ -57,6 +57,8 @@
     'facebook.com': { siteKey: 'facebook', siteName: 'Facebook', dashboardIconSlug: 'facebook', engineSupport: 'yt-dlp' },
     'fb.watch': { siteKey: 'facebook', siteName: 'Facebook', dashboardIconSlug: 'facebook', engineSupport: 'yt-dlp' },
     'bilibili.com': { siteKey: 'bilibili', siteName: 'Bilibili', dashboardIconSlug: null, engineSupport: 'yt-dlp' },
+    'suno.com': { siteKey: 'suno', siteName: 'Suno', dashboardIconSlug: null },
+    'suno.ai': { siteKey: 'suno', siteName: 'Suno', dashboardIconSlug: null },
   };
 
   function extractDomain(urlOrHost) {
