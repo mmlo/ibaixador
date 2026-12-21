@@ -1,8 +1,8 @@
 import '../shared/site-registry.js';
 import '../shared/media-utils.js';
-import { putFavorite, recordDownload, generateOfflineThumbnail } from '../shared/vault-db.js';
+import { putFavorite, recordDownload, generateOfflineThumbnail } from '../shared/favorites-db.js';
 
-const U = globalThis.MediaVaultUtils;
+const U = globalThis.IBaixadorUtils;
 const HELPER_BASE = 'http://127.0.0.1:47891';
 
 // --- Dynamic DNR Referer Session Rules (hotlink protection bypass for thumbnails & images) ---
@@ -235,7 +235,7 @@ async function fetchHelperJson(path, options = {}, timeoutMs = 4000) {
     return {
       ok: false,
       offline: true,
-      error: err?.name === 'AbortError' ? 'Tempo esgotado ao conectar ao motor local.' : 'Motor local MediaVault (yt-dlp) offline.',
+      error: err?.name === 'AbortError' ? 'Tempo esgotado ao conectar ao motor local.' : 'Motor local iBaixador (yt-dlp) offline.',
     };
   } finally {
     clearTimeout(tid);
@@ -570,7 +570,7 @@ async function openGalleryForTab(tabId, opts = {}) {
 
 async function getDownloadSettings(override) {
   const stored = await chrome.storage.local.get({
-    baseSubfolder: 'MediaVault',
+    baseSubfolder: 'iBaixador',
     organizeBySite: true,
     organizeByAuthor: false,
     saveAs: false,
@@ -982,7 +982,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         preset: msg.preset || 'best',
         height: Number(msg.height) || 0,
         audioOnly: Boolean(msg.audioOnly),
-        baseSubfolder: settings.baseSubfolder ?? 'MediaVault',
+        baseSubfolder: settings.baseSubfolder ?? 'iBaixador',
         organizeBySite: settings.organizeBySite !== false,
         organizeByAuthor: Boolean(settings.organizeByAuthor),
         siteKey: msg.siteKey || 'site',

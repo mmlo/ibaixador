@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MediaVault Local Companion Helper (yt-dlp + ffmpeg).
+"""iBaixador Local Companion Helper (yt-dlp + ffmpeg).
 
 Binds strictly to 127.0.0.1:47891 and exposes probe/download/job/open-file
 endpoints restricted to chrome-extension:// origins (plus local CLI requests).
@@ -14,6 +14,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -27,7 +28,7 @@ from typing import Any
 
 HOST = "127.0.0.1"
 PORT = 47891
-VERSION = "1.5.3"
+VERSION = "1.6.0"
 DOWNLOAD_ROOT = Path.home() / "Downloads"
 PROBE_CACHE_TTL_SEC = 600
 STREAM_TOKEN_TTL_SEC = 1800
@@ -50,19 +51,57 @@ HLS_SESSIONS_LOCK = threading.Lock()
 JOBS: dict[str, dict[str, Any]] = {}
 JOBS_LOCK = threading.Lock()
 JOB_PROCS: dict[str, subprocess.Popen[str]] = {}
+_WIN_SUBPROCESS_KWARGS: dict[str, Any] = (
+    {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    if sys.platform == "win32"
+    else {}
+)
 
 
 def find_executable(name: str) -> str:
+    portable_bin = Path(__file__).resolve().parent.parent / "bin"
+    if sys.platform == "win32":
+        exts = ("", ".exe", ".cmd", ".bat") if not name.lower().endswith((".exe", ".cmd", ".bat")) else ("",)
+        for ext in exts:
+            cand = portable_bin / f"{name}{ext}"
+            if cand.is_file():
+                return str(cand)
+    else:
+        cand = portable_bin / name
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+
     found = shutil.which(name)
     if found:
         return found
-    candidates = [
-        Path.home() / ".local" / "bin" / name,
-        Path("/usr/local/bin") / name,
-        Path("/usr/bin") / name,
-    ]
+
+    if sys.platform == "darwin":
+        candidates = [
+            Path("/opt/homebrew/bin") / name,
+            Path("/usr/local/bin") / name,
+            Path.home() / ".local" / "bin" / name,
+            Path("/usr/bin") / name,
+        ]
+    elif sys.platform == "win32":
+        local_appdata = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+        user_profile = Path(os.environ.get("USERPROFILE", str(Path.home())))
+        win_dirs = [
+            local_appdata / "iBaixador" / "bin",
+            local_appdata / "Microsoft" / "WinGet" / "Links",
+            user_profile / "scoop" / "shims",
+            Path("C:/ProgramData/chocolatey/bin"),
+        ]
+        exts = ("", ".exe", ".cmd", ".bat") if not name.lower().endswith((".exe", ".cmd", ".bat")) else ("",)
+        candidates = [d / f"{name}{ext}" for d in win_dirs for ext in exts]
+    else:
+        candidates = [
+            Path.home() / ".local" / "bin" / name,
+            Path("/usr/local/bin") / name,
+            Path("/usr/bin") / name,
+        ]
+
     for c in candidates:
-        if c.is_file() and os.access(c, os.X_OK):
+        if c.is_file() and (sys.platform == "win32" or os.access(c, os.X_OK)):
             return str(c)
     return ""
 
@@ -87,6 +126,7 @@ def detect_ytdlp_version() -> str:
             text=True,
             timeout=5,
             check=False,
+            **_WIN_SUBPROCESS_KWARGS,
         )
         YTDLP_VERSION = (res.stdout or "").strip()
     except Exception:
@@ -169,7 +209,7 @@ def sanitize_segment(seg: str, max_len: int = 64) -> str:
 
 
 def resolve_output_dir(
-    base_subfolder: str = "MediaVault",
+    base_subfolder: str = "iBaixador",
     organize_by_site: bool = True,
     organize_by_author: bool = False,
     site_key: str = "site",
@@ -710,10 +750,10 @@ def run_probe(url: str, use_cookies: bool = False, force_refresh: bool = False, 
 
         effective_url = url
         cmd = [YTDLP_BIN, *build_base_ytdlp_flags(use_cookies), "--skip-download", "-J", "--", url]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=28, check=False)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=28, check=False, **_WIN_SUBPROCESS_KWARGS)
         if proc.returncode != 0 and fb_clean:
             fb_cmd = [YTDLP_BIN, *build_base_ytdlp_flags(False), "--skip-download", "-J", "--", fb_clean]
-            fb_proc = subprocess.run(fb_cmd, capture_output=True, text=True, timeout=28, check=False)
+            fb_proc = subprocess.run(fb_cmd, capture_output=True, text=True, timeout=28, check=False, **_WIN_SUBPROCESS_KWARGS)
             if fb_proc.returncode == 0:
                 proc = fb_proc
                 effective_url = fb_clean
@@ -812,6 +852,7 @@ def run_download_worker(
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            **_WIN_SUBPROCESS_KWARGS,
         )
         with JOBS_LOCK:
             if JOBS.get(job_id, {}).get("status") == "cancelled":
@@ -838,7 +879,7 @@ def run_download_worker(
                     proc.terminate()
                     break
 
-                if line.startswith("MV_PROG|"):
+                if line.startswith("IBX_PROG|"):
                     parts = line.split("|", 4)
                     prog_status = parts[1] if len(parts) > 1 else ""
                     pct_str = parts[2] if len(parts) > 2 else ""
@@ -853,7 +894,7 @@ def run_download_worker(
                     job["status"] = "downloading"
                     job["stageLabel"] = f"{int(round(pct))}%"
                     job["updatedAt"] = time.time()
-                elif line.startswith("MV_FINAL|"):
+                elif line.startswith("IBX_FINAL|"):
                     final_path = line.split("|", 1)[1].strip()
                 elif "[Merger]" in line or "[ExtractAudio]" in line or "[Fixup" in line:
                     job["status"] = "merging"
@@ -950,7 +991,7 @@ def start_download_job(body: dict[str, Any]) -> str:
         clip_duration = clip_end - clip_start
 
     dest_dir = resolve_output_dir(
-        base_subfolder=str(body.get("baseSubfolder") if body.get("baseSubfolder") is not None else "MediaVault"),
+        base_subfolder=str(body.get("baseSubfolder") if body.get("baseSubfolder") is not None else "iBaixador"),
         organize_by_site=body.get("organizeBySite") is not False,
         organize_by_author=bool(body.get("organizeByAuthor")),
         site_key=str(body.get("siteKey") or "site"),
@@ -1034,9 +1075,9 @@ def start_download_job(body: dict[str, Any]) -> str:
             "--newline",
             "--progress",
             "--progress-template",
-            "download:MV_PROG|%(progress.status)s|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+            "download:IBX_PROG|%(progress.status)s|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
             "--print",
-            "after_move:MV_FINAL|%(filepath)s",
+            "after_move:IBX_FINAL|%(filepath)s",
             "-o",
             output_tpl,
             "--",
@@ -1083,6 +1124,16 @@ def open_local_file_in_manager(raw_path: str) -> None:
     if not target.exists():
         raise FileNotFoundError("Arquivo não encontrado no disco.")
 
+    if sys.platform == "darwin":
+        cmd = ["open", str(target)] if target.is_dir() else ["open", "-R", str(target)]
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+
+    if sys.platform == "win32":
+        cmd = ["explorer", str(target)] if target.is_dir() else ["explorer", f"/select,{target}"]
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+
     try:
         subprocess.Popen(
             [
@@ -1108,7 +1159,7 @@ def open_local_file_in_manager(raw_path: str) -> None:
 
 
 class HelperHandler(BaseHTTPRequestHandler):
-    server_version = f"MediaVaultHelper/{VERSION}"
+    server_version = f"iBaixadorHelper/{VERSION}"
 
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -1499,7 +1550,7 @@ class HelperHandler(BaseHTTPRequestHandler):
                 active = sum(1 for j in JOBS.values() if j.get("status") in ("queued", "downloading", "merging"))
             self._send_json(200, {
                 "ok": True,
-                "service": "mediavault-helper",
+                "service": "ibaixador-helper",
                 "version": VERSION,
                 "ytdlp": detect_ytdlp_version(),
                 "ytdlpPath": YTDLP_BIN,

@@ -1,7 +1,7 @@
 (function initXVideosAdapter(root) {
   'use strict';
 
-  const U = root.MediaVaultUtils;
+  const U = root.IBaixadorUtils;
   const STANDARD_HEIGHTS = [2160, 1440, 1080, 720, 480, 360];
 
   function isXVideosHost(hostname) {
@@ -466,7 +466,7 @@
     return items;
   }
 
-  root.MediaVaultXVideosAdapter = {
+  root.IBaixadorXVideosAdapter = {
     isXVideosHost,
     cleanXVideosTitle,
     parseDurationText,

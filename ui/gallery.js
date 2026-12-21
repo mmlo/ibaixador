@@ -13,7 +13,7 @@ import {
   getSavedDirHandle,
   clearSavedDirHandle,
   generateOfflineThumbnail,
-} from '../shared/vault-db.js';
+} from '../shared/favorites-db.js';
 import {
   pickCustomDirectory,
   ensureDirPermission,
@@ -21,8 +21,8 @@ import {
   writeBlobToCustomDir,
 } from '../shared/folder-writer.js';
 
-const U = globalThis.MediaVaultUtils;
-const Sites = globalThis.MediaVaultSites;
+const U = globalThis.IBaixadorUtils;
+const Sites = globalThis.IBaixadorSites;
 
 const params = new URLSearchParams(location.search);
 const mode = ['popup', 'sidepanel', 'tab'].includes(params.get('mode')) ? params.get('mode') : 'popup';
@@ -82,7 +82,7 @@ const state = {
   activeLightboxVideoCtrl: null,
   batchAbortController: null,
   settings: {
-    baseSubfolder: 'MediaVault',
+    baseSubfolder: 'iBaixador',
     organizeBySite: true,
     organizeByAuthor: false,
     saveAs: false,
@@ -460,7 +460,7 @@ async function probePageViaLocalEngine() {
   if (!state.pageUrl) return;
   const online = state.helper.online || (await checkHelperHealth(true));
   if (!online) {
-    showToast('Motor local offline. Inicie helper/mediavault_helper.py.', 'error');
+    showToast('Motor local offline. Inicie helper/ibaixador_helper.py.', 'error');
     return;
   }
   showToast('Analisando vídeo da página via motor local...');
@@ -674,7 +674,7 @@ function renderContextBanner() {
   actionsDiv.className = 'banner-actions';
 
   if (needOfflineNotice) {
-    textSpan.textContent = 'Motor local MediaVault (yt-dlp + ffmpeg) offline. Inicie helper/install-service.sh para baixar em 1080p/720p/MP3.';
+    textSpan.textContent = 'Motor local iBaixador (yt-dlp + ffmpeg) offline. Inicie helper/install-service.sh para baixar em 1080p/720p/MP3.';
     const retryBtn = document.createElement('button');
     retryBtn.type = 'button';
     retryBtn.className = 'ghost-btn';
@@ -2903,7 +2903,7 @@ async function loadFavoritesAndDownloads() {
 
 async function loadSettings() {
   const stored = await chrome.storage.local.get({
-    baseSubfolder: 'MediaVault',
+    baseSubfolder: 'iBaixador',
     organizeBySite: true,
     organizeByAuthor: false,
     saveAs: false,
@@ -2915,7 +2915,7 @@ async function loadSettings() {
     xCaptureAutoDownload: false,
   });
   state.settings = stored;
-  optBaseSubfolder.value = stored.baseSubfolder ?? 'MediaVault';
+  optBaseSubfolder.value = stored.baseSubfolder ?? 'iBaixador';
   optOrganizeSite.checked = stored.organizeBySite !== false;
   optOrganizeAuthor.checked = Boolean(stored.organizeByAuthor);
   optSaveAs.checked = Boolean(stored.saveAs);
@@ -3288,7 +3288,7 @@ btnExportFavs.addEventListener('click', async () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `mediavault_favoritos_${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `ibaixador_favoritos_${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
   showToast('Favoritos exportados em JSON.', 'success');

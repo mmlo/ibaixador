@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>iBaixador v__IBX_VERSION__</title>
+    <organization>com.ibaixador</organization>
+    <domains enable_localSystem="true" enable_anywhere="false" enable_currentUserHome="false"/>
+    <options customize="allow" require-scripts="false" hostArchitectures="x86_64,arm64"/>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <choices-outline>
+        <line choice="choice-extension"/>
+        <line choice="choice-helper"/>
+    </choices-outline>
+    <choice id="choice-extension"
+            title="iBaixador — Extensão para Navegadores"
+            description="Instala a extensão iBaixador v__IBX_VERSION__ e o guia de ativação em /Applications/iBaixador/extension."
+            selected="true"
+            enabled="false">
+        <pkg-ref id="com.ibaixador.extension"/>
+    </choice>
+    <choice id="choice-helper"
+            title="Companion Helper Local (yt-dlp + ffmpeg) — Opcional"
+            description="Instala o serviço local (porta 47891) e ativa um LaunchAgent para cortes Início:Fim e sites com yt-dlp."
+            selected="false"
+            enabled="true">
+        <pkg-ref id="com.ibaixador.helper"/>
+    </choice>
+    <pkg-ref id="com.ibaixador.extension" version="__IBX_VERSION__" onConclusion="none">ibaixador-extension.pkg</pkg-ref>
+    <pkg-ref id="com.ibaixador.helper" version="__IBX_VERSION__" onConclusion="none">ibaixador-helper.pkg</pkg-ref>
+</installer-gui-script>

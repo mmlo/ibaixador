@@ -31,30 +31,261 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y zip unzip
 
-      - name: Build and verify extension archive
+      - name: Build and verify extension archive & bundle
         run: |
           chmod +x scripts/build.sh
           ./scripts/build.sh
 
-      - name: Upload build artifacts
+      - name: Smoke test Linux installer (install, update, uninstall)
+        run: |
+          mkdir -p /tmp/ibx-ci-bundle
+          unzip -oq dist/iBaixador-v*-bundle.zip -d /tmp/ibx-ci-bundle
+          BUNDLE_DIR="$(find /tmp/ibx-ci-bundle -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          bash "${BUNDLE_DIR}/install-unix.sh" --install-dir /tmp/ibx-ci-install --no-helper --no-open
+          test -f /tmp/ibx-ci-install/extension/manifest.json
+          test -f /tmp/ibx-ci-install/version.txt
+          test -f /tmp/ibx-ci-install/guia-instalacao.html
+          grep -q "/tmp/ibx-ci-install/extension" /tmp/ibx-ci-install/guia-instalacao.html
+          ! grep -q "__IBX_" /tmp/ibx-ci-install/guia-instalacao.html
+          bash "${BUNDLE_DIR}/install-unix.sh" --install-dir /tmp/ibx-ci-install --no-helper --no-open
+          bash /tmp/ibx-ci-install/uninstall.sh -y
+          test ! -d /tmp/ibx-ci-install
+          rm -rf /tmp/ibx-ci-bundle
+
+      - name: Upload Linux bundle artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mediavault-release-assets
+          name: ibaixador-linux-bundle
           path: |
-            dist/mediavault-v*.zip
+            dist/ibaixador-v*.zip
+            dist/iBaixador-v*-bundle.zip
+            dist/install-windows.ps1
+            dist/install-unix.sh
+            dist/TELEGRAM-POST.txt
+            dist/SHA256SUMS.txt
+
+  build-macos-pkg:
+    needs: build-and-verify
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Linux bundle artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ibaixador-linux-bundle
+          path: dist
+
+      - name: Build native macOS .pkg installer
+        run: |
+          chmod +x scripts/build-macos-pkg.sh
+          ./scripts/build-macos-pkg.sh
+
+      - name: Verify macOS .pkg contents
+        run: |
+          rm -rf /tmp/ibx-pkg-check
+          pkgutil --expand-full dist/iBaixador-v*-macOS.pkg /tmp/ibx-pkg-check
+          test -f /tmp/ibx-pkg-check/ibaixador-extension.pkg/Payload/Applications/iBaixador/extension/manifest.json
+          test -f /tmp/ibx-pkg-check/ibaixador-extension.pkg/Payload/Applications/iBaixador/guia-instalacao.html
+          test -f /tmp/ibx-pkg-check/ibaixador-helper.pkg/Payload/Applications/iBaixador/helper/ibaixador_helper.py
+          rm -rf /tmp/ibx-pkg-check
+
+      - name: Smoke test Unix installer on macOS
+        run: |
+          chmod +x dist/install-unix.sh
+          mkdir -p /tmp/ibx-macos-bundle
+          unzip -oq dist/iBaixador-v*-bundle.zip -d /tmp/ibx-macos-bundle
+          BUNDLE_DIR="$(find /tmp/ibx-macos-bundle -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          bash "${BUNDLE_DIR}/install-unix.sh" --install-dir /tmp/ibx-macos-install --no-helper --no-open
+          test -f /tmp/ibx-macos-install/extension/manifest.json
+          test -f /tmp/ibx-macos-install/guia-instalacao.html
+          ! grep -q "__IBX_" /tmp/ibx-macos-install/guia-instalacao.html
+          bash "${BUNDLE_DIR}/install-unix.sh" --install-dir /tmp/ibx-macos-install --no-helper --no-open
+          bash /tmp/ibx-macos-install/uninstall.sh -y
+          test ! -d /tmp/ibx-macos-install
+          rm -rf /tmp/ibx-macos-bundle
+
+      - name: Upload macOS .pkg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ibaixador-macos-pkg
+          path: dist/iBaixador-v*-macOS.pkg
+
+  build-and-test-windows:
+    needs: build-and-verify
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Linux bundle artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ibaixador-linux-bundle
+          path: dist
+
+      - name: Ensure Inno Setup 6 is available
+        shell: powershell
+        run: |
+          $iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") -and -not (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Windows Setup .exe (Inno Setup 6)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\build-windows-exe.ps1"
+
+      - name: Smoke test Windows Setup .exe (silent install & uninstall)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setupExe = Get-ChildItem -Path "dist" -Filter "iBaixador-v*-Setup.exe" | Select-Object -First 1
+          if (-not $setupExe) { throw "Setup .exe not found" }
+
+          $exeInstallDir = Join-Path $env:TEMP "ibx-exe-test"
+          if (Test-Path $exeInstallDir) { Remove-Item $exeInstallDir -Recurse -Force }
+
+          $proc = Start-Process -FilePath $setupExe.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/COMPONENTS=extension", "/DIR=$exeInstallDir" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Setup.exe failed with exit code $($proc.ExitCode)" }
+
+          foreach ($req in @("extension\manifest.json", "guia-instalacao.html", "version.txt", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $exeInstallDir $req))) {
+              throw "Missing .exe installed file: $req"
+            }
+          }
+          $guideText = Get-Content -LiteralPath (Join-Path $exeInstallDir "guia-instalacao.html") -Raw -Encoding UTF8
+          if ($guideText -match '__IBX_') { throw "Unreplaced placeholder in .exe guia-instalacao.html" }
+
+          $uninsProc = Start-Process -FilePath (Join-Path $exeInstallDir "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($uninsProc.ExitCode -ne 0) { throw "unins000.exe failed with exit code $($uninsProc.ExitCode)" }
+          Start-Sleep -Seconds 2
+          if (Test-Path $exeInstallDir) {
+            Remove-Item $exeInstallDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Smoke test Windows PowerShell installer (install, update, uninstall)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundleZip = Get-ChildItem -Path "dist" -Filter "iBaixador-v*-bundle.zip" | Select-Object -First 1
+          $bundleOut = Join-Path $env:TEMP "ibx-win-bundle"
+          $installOut = Join-Path $env:TEMP "ibx-win-install"
+          if (Test-Path $bundleOut) { Remove-Item $bundleOut -Recurse -Force }
+          if (Test-Path $installOut) { Remove-Item $installOut -Recurse -Force }
+
+          Expand-Archive -LiteralPath $bundleZip.FullName -DestinationPath $bundleOut -Force
+          $rootSub = Get-ChildItem -LiteralPath $bundleOut -Directory | Select-Object -First 1
+          $psScript = Join-Path $rootSub.FullName "install-windows.ps1"
+
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $psScript -InstallDir $installOut -NoHelper -NoOpen -Silent
+          if ($LASTEXITCODE -ne 0) { throw "Initial install failed with exit code $LASTEXITCODE" }
+
+          foreach ($req in @("extension\manifest.json", "guia-instalacao.html", "version.txt", "Desinstalar-iBaixador.bat")) {
+            if (-not (Test-Path (Join-Path $installOut $req))) {
+              throw "Missing installed file: $req"
+            }
+          }
+          $guideText = Get-Content -LiteralPath (Join-Path $installOut "guia-instalacao.html") -Raw -Encoding UTF8
+          if ($guideText -match '__IBX_') { throw "Unreplaced placeholder in guia-instalacao.html" }
+
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $psScript -InstallDir $installOut -NoHelper -NoOpen -Silent
+          if ($LASTEXITCODE -ne 0) { throw "In-place update failed with exit code $LASTEXITCODE" }
+
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installOut "install-windows.ps1") -InstallDir $installOut -Uninstall -Silent
+          if ($LASTEXITCODE -ne 0) { throw "Uninstall failed with exit code $LASTEXITCODE" }
+          if (Test-Path $installOut) { throw "Install directory still exists after uninstall" }
+          Remove-Item $bundleOut -Recurse -Force
+
+      - name: Upload Windows Setup .exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ibaixador-windows-exe
+          path: dist/iBaixador-v*-Setup.exe
+
+  assemble-release-assets:
+    needs: [build-and-verify, build-macos-pkg, build-and-test-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Linux bundle artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ibaixador-linux-bundle
+          path: dist
+
+      - name: Download macOS .pkg artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ibaixador-macos-pkg
+          path: dist
+
+      - name: Download Windows Setup .exe artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ibaixador-windows-exe
+          path: dist
+
+      - name: Rebuild SHA256SUMS.txt and TELEGRAM-POST.txt with .exe and .pkg included
+        run: |
+          VERSION="$(python3 -c 'import json; print(json.load(open("manifest.json", encoding="utf-8"))["version"].strip())')"
+          ZIP_NAME="ibaixador-v${VERSION}.zip"
+          BUNDLE_NAME="iBaixador-v${VERSION}-bundle.zip"
+          EXE_NAME="iBaixador-v${VERSION}-Setup.exe"
+          PKG_NAME="iBaixador-v${VERSION}-macOS.pkg"
+          (
+            cd dist
+            sha256sum "$ZIP_NAME" "$BUNDLE_NAME" "$EXE_NAME" "$PKG_NAME" "install-windows.ps1" "install-unix.sh" > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          python3 - "$VERSION" "$BUNDLE_NAME" "$ZIP_NAME" "$PKG_NAME" "$EXE_NAME" <<'PYEOF'
+          import sys
+          from pathlib import Path
+          version, bundle_name, zip_name, pkg_name, exe_name = sys.argv[1:6]
+          checksums = Path("dist/SHA256SUMS.txt").read_text(encoding="utf-8").strip()
+          tpl = Path("installer/telegram-post-template.txt").read_text(encoding="utf-8")
+          post = (
+              tpl.replace("__IBX_VERSION__", version)
+              .replace("__IBX_BUNDLE_NAME__", bundle_name)
+              .replace("__IBX_ZIP_NAME__", zip_name)
+              .replace("__IBX_PKG_NAME__", pkg_name)
+              .replace("__IBX_EXE_NAME__", exe_name)
+              .replace("__IBX_CHECKSUMS__", checksums)
+          )
+          assert "__IBX_" not in post
+          Path("dist/TELEGRAM-POST.txt").write_text(post, encoding="utf-8")
+          PYEOF
+
+      - name: Upload consolidated release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: ibaixador-release-assets
+          path: |
+            dist/ibaixador-v*.zip
+            dist/iBaixador-v*-bundle.zip
+            dist/iBaixador-v*-Setup.exe
+            dist/iBaixador-v*-macOS.pkg
+            dist/install-windows.ps1
+            dist/install-unix.sh
+            dist/TELEGRAM-POST.txt
             dist/SHA256SUMS.txt
 
   release:
-    needs: build-and-verify
+    needs: assemble-release-assets
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download build artifacts
+      - name: Download consolidated release assets
         uses: actions/download-artifact@v4
         with:
-          name: mediavault-release-assets
+          name: ibaixador-release-assets
           path: dist
 
       - name: Verify checksums
@@ -71,14 +302,26 @@ jobs:
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               --repo "$GH_REPO" \
-              dist/mediavault-v*.zip \
+              dist/ibaixador-v*.zip \
+              dist/iBaixador-v*-bundle.zip \
+              dist/iBaixador-v*-Setup.exe \
+              dist/iBaixador-v*-macOS.pkg \
+              dist/install-windows.ps1 \
+              dist/install-unix.sh \
+              dist/TELEGRAM-POST.txt \
               dist/SHA256SUMS.txt \
               --clobber
           else
             gh release create "$TAG" \
               --repo "$GH_REPO" \
-              dist/mediavault-v*.zip \
+              dist/ibaixador-v*.zip \
+              dist/iBaixador-v*-bundle.zip \
+              dist/iBaixador-v*-Setup.exe \
+              dist/iBaixador-v*-macOS.pkg \
+              dist/install-windows.ps1 \
+              dist/install-unix.sh \
+              dist/TELEGRAM-POST.txt \
               dist/SHA256SUMS.txt \
-              --title "MediaVault $TAG" \
+              --title "iBaixador $TAG" \
               --generate-notes
           fi

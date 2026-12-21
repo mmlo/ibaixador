@@ -1,4 +1,4 @@
-const DB_NAME = 'MediaVaultDB';
+const DB_NAME = 'iBaixadorDB';
 const DB_VERSION = 1;
 
 const STORE_FAVORITES = 'favorites';
@@ -119,7 +119,7 @@ export async function exportFavoritesJson() {
   const items = await getAllFavorites();
   return JSON.stringify(
     {
-      app: 'MediaVault',
+      app: 'iBaixador',
       version: 1,
       exportedAt: new Date().toISOString(),
       favorites: items,

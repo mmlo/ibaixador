@@ -16,13 +16,13 @@ import { parseMasterPlaylist, parseMediaPlaylist } from '../shared/hls-downloade
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const Sites = globalThis.MediaVaultSites;
-const U = globalThis.MediaVaultUtils;
-const XAdapter = globalThis.MediaVaultXAdapter;
-const YTAdapter = globalThis.MediaVaultYouTubeAdapter;
-const XVAdapter = globalThis.MediaVaultXVideosAdapter;
-const UniAdapter = globalThis.MediaVaultUniversalVideoAdapter;
-const GenericAdapter = globalThis.MediaVaultGenericAdapter;
+const Sites = globalThis.IBaixadorSites;
+const U = globalThis.IBaixadorUtils;
+const XAdapter = globalThis.IBaixadorXAdapter;
+const YTAdapter = globalThis.IBaixadorYouTubeAdapter;
+const XVAdapter = globalThis.IBaixadorXVideosAdapter;
+const UniAdapter = globalThis.IBaixadorUniversalVideoAdapter;
+const GenericAdapter = globalThis.IBaixadorGenericAdapter;
 
 function loadPageHookWithCapture(host = 'x.com', scripts = [], relayEnv = null, customQuery = null, pageUrl = null, extraGlobals = null) {
   const emitted = [];
@@ -33,7 +33,7 @@ function loadPageHookWithCapture(host = 'x.com', scripts = [], relayEnv = null, 
   const fakeDoc = {
     readyState: 'complete',
     dispatchEvent(ev) {
-      if (ev.type === '__mv_page_to_ext__') {
+      if (ev.type === '__ibx_page_to_ext__') {
         emitted.push(JSON.parse(ev.detail));
       }
       const handlers = docListeners[ev.type] || [];
@@ -363,9 +363,9 @@ test('Generic classification, srcset best resolution, and filename sanitization'
     url: 'https://pbs.twimg.com/media/abc?format=jpg&name=orig',
     ext: 'jpg',
     kind: 'image',
-  }, { baseSubfolder: 'MediaVault', organizeBySite: true, organizeByAuthor: true });
+  }, { baseSubfolder: 'iBaixador', organizeBySite: true, organizeByAuthor: true });
   assert.ok(!safePath.includes('..'));
-  assert.ok(safePath.startsWith('MediaVault/x/evil_user/'));
+  assert.ok(safePath.startsWith('iBaixador/x/evil_user/'));
   assert.ok(safePath.endsWith('.jpg'));
 });
 
@@ -443,7 +443,7 @@ test('Demuxed X.com HLS sub-playlists are ignored and master .m3u8 merge never o
   assert.equal(merged.variants.length, 1);
 
   const dlPath = U.buildDownloadPath(merged, true);
-  assert.equal(dlPath, 'MediaVault/x/AmiiraAyman_2134439818520125589_720x1280.mp4');
+  assert.equal(dlPath, 'iBaixador/x/AmiiraAyman_2134439818520125589_720x1280.mp4');
 });
 
 test('Site registry resolves dashboardicons.com slugs and skips known 404s', () => {
@@ -476,8 +476,8 @@ test('Site registry resolves dashboardicons.com slugs and skips known 404s', () 
 test('buildDownloadSegments separates folders cleanly by site, author, and custom root', () => {
   const xItem = { site: 'x.com', author: 'AmiiraAyman', filename: 'AmiiraAyman_123.mp4', ext: 'mp4', kind: 'video' };
   assert.equal(
-    U.buildDownloadSegments(xItem, { baseSubfolder: 'MediaVault', organizeBySite: true }).relativePath,
-    'MediaVault/x/AmiiraAyman_123.mp4'
+    U.buildDownloadSegments(xItem, { baseSubfolder: 'iBaixador', organizeBySite: true }).relativePath,
+    'iBaixador/x/AmiiraAyman_123.mp4'
   );
   assert.equal(
     U.buildDownloadSegments(xItem, { baseSubfolder: '', organizeBySite: true }).relativePath,
@@ -488,7 +488,7 @@ test('buildDownloadSegments separates folders cleanly by site, author, and custo
     'x/AmiiraAyman/AmiiraAyman_123.mp4'
   );
   assert.deepEqual(
-    U.buildDownloadSegments(xItem, { baseSubfolder: 'MediaVault', organizeBySite: true, useCustomRoot: true }).folders,
+    U.buildDownloadSegments(xItem, { baseSubfolder: 'iBaixador', organizeBySite: true, useCustomRoot: true }).folders,
     ['x']
   );
 

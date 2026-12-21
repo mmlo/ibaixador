@@ -1,19 +1,19 @@
-(function initMediaVaultDetector() {
+(function initIBaixadorDetector() {
   'use strict';
 
-  if (window.__MV_DETECTOR_INSTALLED__) return;
-  window.__MV_DETECTOR_INSTALLED__ = true;
+  if (window.__IBX_DETECTOR_INSTALLED__) return;
+  window.__IBX_DETECTOR_INSTALLED__ = true;
 
-  const U = globalThis.MediaVaultUtils;
-  const XAdapter = globalThis.MediaVaultXAdapter;
-  const YTAdapter = globalThis.MediaVaultYouTubeAdapter;
-  const XVAdapter = globalThis.MediaVaultXVideosAdapter;
-  const GenericAdapter = globalThis.MediaVaultGenericAdapter;
+  const U = globalThis.IBaixadorUtils;
+  const XAdapter = globalThis.IBaixadorXAdapter;
+  const YTAdapter = globalThis.IBaixadorYouTubeAdapter;
+  const XVAdapter = globalThis.IBaixadorXVideosAdapter;
+  const GenericAdapter = globalThis.IBaixadorGenericAdapter;
 
   if (!U || !XAdapter || !GenericAdapter) return;
 
-  const EVT_TO_EXT = '__mv_page_to_ext__';
-  const EVT_FROM_EXT = '__mv_ext_to_page__';
+  const EVT_TO_EXT = '__ibx_page_to_ext__';
+  const EVT_FROM_EXT = '__ibx_ext_to_page__';
 
   const mediaMap = new Map();
   const dismissedIds = new Set();
@@ -229,7 +229,7 @@
   }
 
   function initDomReady() {
-    const staleLauncher = document.getElementById('mediavault-launcher-host');
+    const staleLauncher = document.getElementById('ibaixador-launcher-host');
     if (staleLauncher) staleLauncher.remove();
 
     startObserver();
@@ -247,7 +247,7 @@
     initDomReady();
   }
 
-  globalThis.__MV_ADD_CAPTURED_POST__ = function addCapturedPost(captureRecord) {
+  globalThis.__IBX_ADD_CAPTURED_POST__ = function addCapturedPost(captureRecord) {
     if (!captureRecord || !captureRecord.id || !captureRecord.pngDataUrl) return;
     dismissedIds.delete(captureRecord.id);
     const prev = mediaMap.get(captureRecord.id);
@@ -341,13 +341,13 @@
     }
 
     if (msg.type === 'SET_X_CAPTURE_BUTTON') {
-      globalThis.MediaVaultXCapture?.setButtonEnabled?.(Boolean(msg.visible));
+      globalThis.IBaixadorXCapture?.setButtonEnabled?.(Boolean(msg.visible));
       sendResponse({ ok: true });
       return false;
     }
 
     if (msg.type === 'CAPTURE_X_POST') {
-      const capturer = globalThis.MediaVaultXCapture;
+      const capturer = globalThis.IBaixadorXCapture;
       if (!capturer || typeof capturer.capturePostById !== 'function') {
         sendResponse({ ok: false, error: 'Captura de post disponível apenas em páginas do X.com.' });
         return false;

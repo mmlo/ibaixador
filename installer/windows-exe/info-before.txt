@@ -1,0 +1,19 @@
+﻿iBaixador — Instalação Local no Windows
+
+O que este instalador faz:
+1. Instala a extensão iBaixador em uma pasta fixa (%LOCALAPPDATA%\iBaixador\extension), evitando que a extensão quebre caso você limpe a pasta Downloads.
+2. Nas próximas atualizações, basta rodar o novo instalador na mesma pasta e clicar em Recarregar (↻) em chrome://extensions — seus Favoritos (IndexedDB) e configurações são preservados.
+
+Escolha de aplicativos opcionais (próxima tela):
+Você poderá escolher quais ferramentas instalar junto com a extensão:
+• Companion Helper Local — ponte na porta 47891 para downloads avançados e cortes de vídeo.
+• Python 3 (Portátil) — motor que executa o Companion Helper em segundo plano.
+• yt-dlp — baixa vídeos do YouTube, Reddit, Vimeo e mais de 1000 sites.
+• FFmpeg — une vídeo+áudio 1080p/4K em MP4, converte para MP3 e faz cortes Início:Fim.
+• Deno (Runtime JS) — resolve proteções anti-bot do YouTube usadas pelo yt-dlp.
+
+Observação sobre o navegador (apenas na 1ª instalação):
+Por segurança do Chrome/Brave/Edge, nenhum instalador fora da Chrome Web Store pode ativar extensões sozinho. Ao final da instalação, o caminho já estará copiado no seu Ctrl+V e o Guia Visual abrirá com os 3 cliques rápidos em chrome://extensions.
+
+Desenvolvedor / Canal oficial no Telegram: https://t.me/iBaixadorBOT
+Grupo oficial para dúvidas e suporte: https://t.me/iBaixador

@@ -1,4 +1,4 @@
-(function initMediaVaultUtils(root) {
+(function initIBaixadorUtils(root) {
   'use strict';
 
   const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'avif', 'bmp', 'ico', 'svg']);
@@ -166,7 +166,7 @@
 
     if (EXCLUDED_VIDEO_PATH_RE.test(p)) return null;
 
-    const Sites = root.MediaVaultSites;
+    const Sites = root.IBaixadorSites;
     const siteInfo = Sites && typeof Sites.resolveSiteInfo === 'function'
       ? Sites.resolveSiteInfo(host)
       : { siteKey: fallbackSiteKey(host) };
@@ -833,7 +833,7 @@
 
   function buildDownloadSegments(item, options) {
     const opts = options && typeof options === 'object' ? options : {};
-    const baseSubfolder = opts.baseSubfolder !== undefined ? String(opts.baseSubfolder) : 'MediaVault';
+    const baseSubfolder = opts.baseSubfolder !== undefined ? String(opts.baseSubfolder) : 'iBaixador';
     const organizeBySite = opts.organizeBySite !== false;
     const organizeByAuthor = Boolean(opts.organizeByAuthor);
     const useCustomRoot = Boolean(opts.useCustomRoot);
@@ -849,8 +849,8 @@
     );
 
     const siteSource = item.site || item.postUrl || item.pageUrl || item.url || '';
-    const siteInfo = root.MediaVaultSites && typeof root.MediaVaultSites.resolveSiteInfo === 'function'
-      ? root.MediaVaultSites.resolveSiteInfo(siteSource)
+    const siteInfo = root.IBaixadorSites && typeof root.IBaixadorSites.resolveSiteInfo === 'function'
+      ? root.IBaixadorSites.resolveSiteInfo(siteSource)
       : null;
     const siteKey = (siteInfo && siteInfo.siteKey) || fallbackSiteKey(siteSource);
 
@@ -883,7 +883,7 @@
     }
     const useSubfolder = Boolean(useSubfolderOrOptions);
     return buildDownloadSegments(item, {
-      baseSubfolder: useSubfolder ? 'MediaVault' : '',
+      baseSubfolder: useSubfolder ? 'iBaixador' : '',
       organizeBySite: useSubfolder,
       organizeByAuthor: false,
       useCustomRoot: false,
@@ -1191,7 +1191,7 @@
     return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
 
-  root.MediaVaultUtils = {
+  root.IBaixadorUtils = {
     safeParseUrl,
     isXHostname,
     isYouTubeHostname,

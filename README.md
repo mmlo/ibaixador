@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="icons/icon128.png" width="96" height="96" alt="MediaVault Icon" />
+  <img src="icons/icon128.png" width="96" height="96" alt="iBaixador Icon" />
 </p>
 
-<h1 align="center">MediaVault</h1>
+<h1 align="center">iBaixador</h1>
 
 <p align="center">
   <strong>Universal Chrome MV3 Media Gallery, Batch Downloader, X.com Post Capture, Lightbox Player & Multi-Site Favorites</strong><br/>
@@ -10,16 +10,29 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mmlo/mediavault/actions/workflows/release.yml">
-    <img src="https://github.com/mmlo/mediavault/actions/workflows/release.yml/badge.svg" alt="Build and Release" />
+  <a href="https://t.me/iBaixadorBOT">
+    <img src="https://img.shields.io/badge/Telegram-Canal%20Oficial%20(@iBaixadorBOT)-26A5E4?logo=telegram&logoColor=white" alt="Canal Oficial Telegram" />
   </a>
-  <a href="https://github.com/mmlo/mediavault/releases/latest">
-    <img src="https://img.shields.io/github/v/release/mmlo/mediavault" alt="Latest Release" />
+  <a href="https://t.me/iBaixador">
+    <img src="https://img.shields.io/badge/Telegram-Grupo%20de%20D%C3%BAvidas%20(@iBaixador)-229ED9?logo=telegram&logoColor=white" alt="Grupo de Dúvidas Telegram" />
+  </a>
+  <a href="https://github.com/mmlo/ibaixador/actions/workflows/release.yml">
+    <img src="https://github.com/mmlo/ibaixador/actions/workflows/release.yml/badge.svg" alt="Build and Release" />
+  </a>
+  <a href="https://github.com/mmlo/ibaixador/releases/latest">
+    <img src="https://img.shields.io/github/v/release/mmlo/ibaixador" alt="Latest Release" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" />
   </a>
 </p>
+
+---
+
+## Developer & Support / Desenvolvedor e Suporte
+
+- **Developer / Official Telegram Channel:** [https://t.me/iBaixadorBOT](https://t.me/iBaixadorBOT)
+- **Questions & Support Group:** [https://t.me/iBaixador](https://t.me/iBaixador)
 
 ---
 
@@ -41,7 +54,7 @@
 - **Smart Noise Filtering:** Filters out small avatars, icons, and decorative UI assets (configurable minimum size threshold, default `150 px`).
 - **1-Click X.com Post Capture (`PNG`):** Capture clean screenshots of X.com posts without overlapping sticky headers — directly from the inline post button or inside the gallery.
 - **Built-in Lightbox & Pro Video Player:** Preview images, animated GIFs (`<img>` + `.mp4` loops), and adaptive HLS/MP4 videos right inside the gallery with timeline scrubbing, skip forward/backward, playback speed, quality selector, and visual **Clip Trimmer (`Start : End`)**.
-- **Batch Download & Site-Organized Folders:** Select individual media or download an entire tab at once, automatically saving into per-site folders (e.g., `Downloads/MediaVault/x/`, `reddit/`, etc.) or a custom local folder on your PC.
+- **Batch Download & Site-Organized Folders:** Select individual media or download an entire tab at once, automatically saving into per-site folders (e.g., `Downloads/iBaixador/x/`, `reddit/`, etc.) or a custom local folder on your PC.
 - **Multi-Site Favorites Manager:** Save favorite media and page links from any site in local IndexedDB with offline WebP thumbnails, site icons, collections, custom tags, personal notes, and **JSON export/import** backup.
 - **100% Local & Private:** Zero accounts, zero tracking, zero analytics.
 
@@ -49,23 +62,40 @@
 
 ## Installation
 
-### Option 1 — Download from GitHub Releases (Recommended for Manual Install)
-1. Download the latest `mediavault-vX.Y.Z.zip` from [**GitHub Releases**](https://github.com/mmlo/mediavault/releases/latest).
-2. Extract the `.zip` archive into a local folder.
-3. Open `chrome://extensions` in Google Chrome / Chromium.
+### Option 1 — Local Multiplatform Distribution (Telegram / Direct Download, No Store Required)
+Ideal for distributing directly in the official Telegram channel ([t.me/iBaixadorBOT](https://t.me/iBaixadorBOT)) or via [**GitHub Releases**](https://github.com/mmlo/ibaixador/releases/latest) without relying on the Chrome Web Store:
+
+- **Windows Graphical Installer (`iBaixador-vX.Y.Z-Setup.exe`):** Classic *Next → Next → Finish* wizard built with Inno Setup 6. Installs to `%LOCALAPPDATA%\iBaixador\extension`, copies the path to clipboard, opens the visual setup guide, and lets the user pick optional apps with clear **reasons ("Motivos")** for each one:
+  - **Companion Helper (`127.0.0.1:47891`):** Bridge between the browser and local tools.
+  - **Python 3 (Portable):** Runtime that executes the Companion Helper without touching system Python.
+  - **yt-dlp:** Downloads adaptive streams from YouTube, Reddit, Vimeo, Twitch, and 1000+ sites.
+  - **FFmpeg:** Merges 1080p/4K video+audio into MP4, extracts MP3 audio, and trims clips (`Start:End`).
+  - **Deno (JS Runtime):** Solves modern YouTube anti-bot challenges used by `yt-dlp`.
+- **All-in-one bundle (`iBaixador-vX.Y.Z-bundle.zip`):** Includes the clean extension `.zip`, script installers for Windows/Linux/macOS, the optional Companion Helper, and an offline visual guide (`guia-instalacao.html`).
+  - **Windows:** Extract and double-click `Instalar-Windows.bat` (or run `install-windows.ps1` directly alongside `ibaixador-vX.Y.Z.zip`), which also prompts interactively with the reason for each optional tool.
+  - **macOS (`.pkg` or `.command`):** Open `iBaixador-vX.Y.Z-macOS.pkg` (right-click → *Open*) to install into `/Applications/iBaixador/extension` (you can opt in to the Companion Helper under *Customize*), or double-click `Instalar-macOS.command` inside the bundle.
+  - **Linux:** Run `chmod +x install-unix.sh && ./install-unix.sh` to install into `~/.local/share/ibaixador/extension`.
+- **Updating without losing data:** Run the new installer in the same fixed folder and click **↻ (Reload)** on the iBaixador card in `chrome://extensions`. Your **Favorites (IndexedDB)** and settings remain intact.
+
+### Option 2 — Manual Install from Extension Archive
+1. Download `ibaixador-vX.Y.Z.zip` from [**GitHub Releases**](https://github.com/mmlo/ibaixador/releases/latest) (or [t.me/iBaixadorBOT](https://t.me/iBaixadorBOT)).
+2. Extract the `.zip` archive into a permanent local folder.
+3. Open `chrome://extensions` in Google Chrome / Chromium / Brave / Edge.
 4. Enable **Developer mode** (top-right toggle).
 5. Click **Load unpacked** and select the extracted folder.
 
-### Option 2 — Chrome Web Store
-- Available on the Chrome Web Store ([MediaVault — `omnhhjpikolmkjkineepggcepfkcboba`](https://chromewebstore.google.com/detail/omnhhjpikolmkjkineepggcepfkcboba)) *(currently submitted / pending Google compliance review)*.
+### Option 3 — Chrome Web Store
+- Chrome Web Store item: [**iBaixador — `omnhhjpikolmkjkineepggcepfkcboba`**](https://chromewebstore.google.com/detail/omnhhjpikolmkjkineepggcepfkcboba).
 
-### Option 3 — Optional Local Companion Helper (Linux `systemd`)
-For streams requiring local muxing, HLS proxying, or video segment trimming (`Start:End`) via `yt-dlp` + `ffmpeg`, install the optional local helper service (`127.0.0.1:47891`):
+### Option 4 — Optional Local Companion Helper (Windows, macOS & Linux)
+For streams requiring local muxing, HLS proxying, or video segment trimming (`Start:End`) via `yt-dlp` + `ffmpeg` (`127.0.0.1:47891`):
 
-```bash
-chmod +x helper/install-service.sh
-./helper/install-service.sh
-```
+- **Via local installers:** Choose components in `iBaixador-vX.Y.Z-Setup.exe`, pass `-WithHelper` / `-InstallAllDeps` (`install-windows.ps1`) or `--with-helper` (`install-unix.sh`), or enable it in *Customize* inside `iBaixador-vX.Y.Z-macOS.pkg` (sets up portable `bin/` + Startup `.vbs` on Windows, `LaunchAgent` on macOS, and `systemd --user` on Linux).
+- **Manual Linux (`systemd`):**
+  ```bash
+  chmod +x helper/install-service.sh
+  ./helper/install-service.sh
+  ```
 
 *(The Chrome extension works standalone without the companion helper for direct images, GIFs, MP4s, X.com post capture, and favorites.)*
 
@@ -73,11 +103,24 @@ chmod +x helper/install-service.sh
 
 ## Development & Automated Build
 
-Run linting, locale checks, unit tests, and build a verified Chrome extension `.zip` + `SHA256SUMS.txt` locally:
+Run linting, locale checks, unit tests, and build the clean extension `.zip`, standalone installers (`dist/install-windows.ps1`, `dist/install-unix.sh`), Telegram multiplatform bundle (`dist/iBaixador-vX.Y.Z-bundle.zip`), ready-to-post Telegram message (`dist/TELEGRAM-POST.txt`), and `dist/SHA256SUMS.txt` locally:
 
 ```bash
 chmod +x scripts/build.sh
 ./scripts/build.sh
+```
+
+To build the native Windows installer (`dist/iBaixador-vX.Y.Z-Setup.exe`) on Windows with Inno Setup 6:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows-exe.ps1
+```
+
+To build the native macOS installer (`dist/iBaixador-vX.Y.Z-macOS.pkg`) on a Mac:
+
+```bash
+chmod +x scripts/build-macos-pkg.sh
+./scripts/build-macos-pkg.sh
 ```
 
 Run unit tests directly:
@@ -86,13 +129,16 @@ Run unit tests directly:
 node --test tests/media-utils.test.mjs
 ```
 
-Every push to `main` runs the [`Build and Release`](.github/workflows/release.yml) GitHub Actions workflow (`ubuntu-latest`), and pushing a version tag (`v*`) automatically builds, verifies checksums, and publishes the `.zip` release asset.
+Every push to `main` runs the [`Build and Release`](.github/workflows/release.yml) GitHub Actions workflow (`ubuntu-latest`, `macos-latest`, and `windows-latest`), building the bundle + native `.exe` + native `.pkg`, smoke-testing all installers, and publishing all release assets automatically when a version tag (`v*`) is pushed.
 
 ---
 
 ## Visão Geral (Português)
 
-O **MediaVault** organiza todas as mídias da página atual em uma galeria separada por **Vídeos**, **GIFs** e **Imagens**, com suporte especial ao **X.com** (captura de posts em PNG + extração completa de vídeos/GIFs/fotos), player integrado com recorte de trechos, favoritos multi-site com miniaturas offline em WebP e downloads em lote separados por pastas de cada site.
+O **iBaixador** organiza todas as mídias da página atual em uma galeria separada por **Vídeos**, **GIFs** e **Imagens**, com suporte especial ao **X.com** (captura de posts em PNG + extração completa de vídeos/GIFs/fotos), player integrado com recorte de trechos, favoritos multi-site com miniaturas offline em WebP e downloads em lote separados por pastas de cada site.
 
-- **Instalação manual:** Baixe `mediavault-vX.Y.Z.zip` em [Releases](https://github.com/mmlo/mediavault/releases/latest), extraia, abra `chrome://extensions`, ative o **Modo do desenvolvedor** e clique em **Carregar sem compactação**.
+- **Canal oficial (Desenvolvedor):** [https://t.me/iBaixadorBOT](https://t.me/iBaixadorBOT)
+- **Grupo oficial para dúvidas e suporte:** [https://t.me/iBaixador](https://t.me/iBaixador)
+- **Distribuição direta (Telegram / sem loja):** No Windows, execute `iBaixador-vX.Y.Z-Setup.exe` (assistente gráfico com seleção de `Python 3`, `yt-dlp`, `FFmpeg` e `Deno` e explicação do motivo de cada um) ou use `iBaixador-vX.Y.Z-bundle.zip` (`Instalar-Windows.bat`, `Instalar-macOS.command`, `./install-unix.sh` ou `iBaixador-vX.Y.Z-macOS.pkg`).
+- **Instalação manual:** Baixe `ibaixador-vX.Y.Z.zip`, extraia em uma pasta fixa, abra `chrome://extensions`, ative o **Modo do desenvolvedor** e clique em **Carregar sem compactação**.
 - **Atalhos:** `Alt+Shift+M` abre a galeria em tela cheia; dentro do Lightbox, use `Setas`, `D` (baixar) e `Esc` (fechar).

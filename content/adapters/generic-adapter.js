@@ -1,7 +1,7 @@
 (function initGenericAdapter(root) {
   'use strict';
 
-  const U = root.MediaVaultUtils;
+  const U = root.IBaixadorUtils;
 
   const AUXILIARY_HINT_RE = /\b(avatar|logo|icon|favicon|emoji|badge|sprite|thumb-sm|userpic|profile-pic|award|flair|achievement|trophy|medal|snoovatar|community-icon|subreddit-icon|author-avatar|comment-avatar|user-icon)\b/i;
 
@@ -94,7 +94,7 @@
     const site = (typeof location !== 'undefined' && location.hostname) ? location.hostname : 'page';
     const baseUrl = (typeof location !== 'undefined' && location.href) ? location.href : undefined;
 
-    const UniAdapter = root.MediaVaultUniversalVideoAdapter;
+    const UniAdapter = root.IBaixadorUniversalVideoAdapter;
     const uniResult = UniAdapter && typeof UniAdapter.scanDom === 'function'
       ? UniAdapter.scanDom(getOrder)
       : { items: [], seenThumbUrlKeys: new Set(), seenVideoKeys: new Set(), hasPrimaryVideo: false, cardElements: [] };
@@ -260,7 +260,7 @@
       const durationMs = Number.isFinite(video.duration) && video.duration > 0 ? Math.round(video.duration * 1000) : 0;
       const ext = U.getExtensionFromUrlOrMime(primaryUrl, best?.mimeType) || 'mp4';
 
-      const Sites = root.MediaVaultSites;
+      const Sites = root.IBaixadorSites;
       const pageUrl = baseUrl || '';
       const isStreamOrBlob = !best || primaryUrl.startsWith('blob:') || primaryUrl.includes('.m3u8');
       const canUseYtDlp =
@@ -532,7 +532,7 @@
     return items;
   }
 
-  root.MediaVaultGenericAdapter = {
+  root.IBaixadorGenericAdapter = {
     scanDom,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

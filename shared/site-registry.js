@@ -1,4 +1,4 @@
-(function initMediaVaultSites(root) {
+(function initIBaixadorSites(root) {
   'use strict';
 
   const DASHBOARD_ICONS_BASE = 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/';
@@ -156,7 +156,7 @@
     return info.engineSupport === 'yt-dlp';
   }
 
-  root.MediaVaultSites = {
+  root.IBaixadorSites = {
     DASHBOARD_ICONS_BASE,
     KNOWN_SITES,
     resolveSiteInfo,

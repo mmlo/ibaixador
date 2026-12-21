@@ -1,11 +1,11 @@
-(function installMediaVaultPageHook() {
+(function installIBaixadorPageHook() {
   'use strict';
 
-  if (window.__MV_PAGE_HOOK_INSTALLED__) return;
-  window.__MV_PAGE_HOOK_INSTALLED__ = true;
+  if (window.__IBX_PAGE_HOOK_INSTALLED__) return;
+  window.__IBX_PAGE_HOOK_INSTALLED__ = true;
 
-  const EVT_TO_EXT = '__mv_page_to_ext__';
-  const EVT_FROM_EXT = '__mv_ext_to_page__';
+  const EVT_TO_EXT = '__ibx_page_to_ext__';
+  const EVT_FROM_EXT = '__ibx_ext_to_page__';
 
   function isXHost() {
     const h = (location.hostname || '').toLowerCase();

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DIR="/Applications/iBaixador"
+HELPER_PATH="${APP_DIR}/helper/ibaixador_helper.py"
+
+if [ -f "$HELPER_PATH" ]; then
+  chmod +x "$HELPER_PATH" || true
+fi
+
+CONSOLE_USER="$(stat -f "%Su" /dev/console 2>/dev/null || true)"
+if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ]; then
+  USER_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
+  USER_HOME="$(dscl . -read "/Users/${CONSOLE_USER}" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
+  PY3_BIN="$(command -v python3 || echo "/usr/bin/python3")"
+
+  if [ -n "$USER_HOME" ] && [ -d "$USER_HOME" ]; then
+    PLIST_DIR="${USER_HOME}/Library/LaunchAgents"
+    LOG_DIR="${USER_HOME}/Library/Logs"
+    PLIST_FILE="${PLIST_DIR}/com.ibaixador.helper.plist"
+
+    mkdir -p "$PLIST_DIR" "$LOG_DIR"
+    cat > "$PLIST_FILE" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.ibaixador.helper</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${PY3_BIN}</string>
+    <string>${HELPER_PATH}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>${LOG_DIR}/ibaixador-helper.log</string>
+  <key>StandardErrorPath</key>
+  <string>${LOG_DIR}/ibaixador-helper.log</string>
+</dict>
+</plist>
+EOF
+
+    chown "${CONSOLE_USER}:staff" "$PLIST_DIR" "$LOG_DIR" "$PLIST_FILE" >/dev/null 2>&1 || true
+    chmod 644 "$PLIST_FILE" || true
+
+    if [ -n "$USER_UID" ]; then
+      launchctl bootout "gui/${USER_UID}" "$PLIST_FILE" >/dev/null 2>&1 || true
+      launchctl bootstrap "gui/${USER_UID}" "$PLIST_FILE" >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+
+exit 0

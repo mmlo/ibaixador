@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DIR="/Applications/iBaixador"
+EXT_DIR="${APP_DIR}/extension"
+GUIDE_HTML="${APP_DIR}/guia-instalacao.html"
+
+if [ -d "$APP_DIR" ]; then
+  chmod -R a+rX "$APP_DIR" || true
+  chmod +x "${APP_DIR}/"*.command >/dev/null 2>&1 || true
+fi
+
+CONSOLE_USER="$(stat -f "%Su" /dev/console 2>/dev/null || true)"
+if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ] && [ -z "${COMMAND_LINE_INSTALL:-}" ]; then
+  printf '%s' "$EXT_DIR" | sudo -u "$CONSOLE_USER" pbcopy >/dev/null 2>&1 || true
+  if [ -f "$GUIDE_HTML" ]; then
+    sudo -u "$CONSOLE_USER" open "$GUIDE_HTML" >/dev/null 2>&1 || true
+  fi
+fi
+
+exit 0

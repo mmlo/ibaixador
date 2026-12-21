@@ -1,11 +1,11 @@
 (function initXPostCapture() {
   'use strict';
 
-  if (window.__MV_X_CAPTURE_INSTALLED__) return;
-  window.__MV_X_CAPTURE_INSTALLED__ = true;
+  if (window.__IBX_X_CAPTURE_INSTALLED__) return;
+  window.__IBX_X_CAPTURE_INSTALLED__ = true;
 
-  const U = globalThis.MediaVaultUtils;
-  const Sites = globalThis.MediaVaultSites;
+  const U = globalThis.IBaixadorUtils;
+  const Sites = globalThis.IBaixadorSites;
   if (!U || !U.isXHostname(location.hostname)) return;
 
   let buttonEnabled = true;
@@ -85,9 +85,9 @@
   function createCaptureButton(article) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.setAttribute('data-mv-capture-btn', '1');
-    btn.setAttribute('aria-label', 'MediaVault: Capturar post como PNG');
-    btn.title = 'Capturar post (MediaVault)';
+    btn.setAttribute('data-ibx-capture-btn', '1');
+    btn.setAttribute('aria-label', 'iBaixador: Capturar post como PNG');
+    btn.title = 'Capturar post (iBaixador)';
     btn.style.cssText = [
       'display:inline-flex',
       'align-items:center',
@@ -146,9 +146,9 @@
     if (!buttonEnabled || !document.body) return;
     const articles = document.querySelectorAll('main [role="article"], main article');
     for (const article of articles) {
-      if (article.getAttribute('data-mv-capture-attached') === '1') continue;
-      if (article.querySelector('[data-mv-capture-btn="1"]')) {
-        article.setAttribute('data-mv-capture-attached', '1');
+      if (article.getAttribute('data-ibx-capture-attached') === '1') continue;
+      if (article.querySelector('[data-ibx-capture-btn="1"]')) {
+        article.setAttribute('data-ibx-capture-attached', '1');
         continue;
       }
       const found = findActionRow(article);
@@ -156,13 +156,13 @@
 
       const btn = createCaptureButton(article);
       found.row.appendChild(btn);
-      article.setAttribute('data-mv-capture-attached', '1');
+      article.setAttribute('data-ibx-capture-attached', '1');
     }
   }
 
   function removeCaptureButtons() {
-    document.querySelectorAll('[data-mv-capture-btn="1"]').forEach((el) => el.remove());
-    document.querySelectorAll('[data-mv-capture-attached="1"]').forEach((el) => el.removeAttribute('data-mv-capture-attached'));
+    document.querySelectorAll('[data-ibx-capture-btn="1"]').forEach((el) => el.remove());
+    document.querySelectorAll('[data-ibx-capture-attached="1"]').forEach((el) => el.removeAttribute('data-ibx-capture-attached'));
   }
 
   function waitFrames() {
@@ -277,7 +277,7 @@
 
     try {
       if (previewHost) hideElementForCapture(previewHost, hiddenSet, restoredStyles);
-      for (const btn of document.querySelectorAll('[data-mv-capture-btn="1"]')) {
+      for (const btn of document.querySelectorAll('[data-ibx-capture-btn="1"]')) {
         hideElementForCapture(btn, hiddenSet, restoredStyles);
       }
 
@@ -380,8 +380,8 @@
         site: 'x.com',
       };
 
-      if (typeof globalThis.__MV_ADD_CAPTURED_POST__ === 'function') {
-        globalThis.__MV_ADD_CAPTURED_POST__(captureRecord);
+      if (typeof globalThis.__IBX_ADD_CAPTURED_POST__ === 'function') {
+        globalThis.__IBX_ADD_CAPTURED_POST__(captureRecord);
       }
 
       return captureRecord;
@@ -409,7 +409,7 @@
     if (!document.body) return;
 
     previewHost = document.createElement('div');
-    previewHost.id = 'mediavault-capture-preview-host';
+    previewHost.id = 'ibaixador-capture-preview-host';
     previewHost.style.cssText = 'position:fixed;bottom:24px;right:20px;z-index:2147483645;display:block;';
 
     const shadow = previewHost.attachShadow({ mode: 'open' });
@@ -601,7 +601,7 @@
 
   async function triggerCaptureDownload(captureRecord) {
     const stored = await chrome.storage.local.get({
-      baseSubfolder: 'MediaVault',
+      baseSubfolder: 'iBaixador',
       organizeBySite: true,
       organizeByAuthor: false,
       saveAs: false,
@@ -625,15 +625,15 @@
 
   function showErrorToast(message) {
     if (!document.body) return;
-    const prev = document.getElementById('mediavault-capture-error-host');
+    const prev = document.getElementById('ibaixador-capture-error-host');
     if (prev) prev.remove();
     const host = document.createElement('div');
-    host.id = 'mediavault-capture-error-host';
+    host.id = 'ibaixador-capture-error-host';
     host.style.cssText = 'position:fixed;bottom:24px;right:20px;z-index:2147483645;display:block;';
     const shadow = host.attachShadow({ mode: 'open' });
     const box = document.createElement('div');
     box.style.cssText = 'max-width:320px;padding:10px 14px;border-radius:10px;background:rgba(15,20,27,0.96);color:#f3f5f8;border:1px solid #ef4444;font:500 13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,0.55);';
-    box.textContent = `MediaVault: ${message}`;
+    box.textContent = `iBaixador: ${message}`;
     shadow.appendChild(box);
     document.body.appendChild(host);
     setTimeout(() => host.remove(), 4000);
@@ -651,7 +651,7 @@
       showPreviewCard(cap, status);
     } catch (err) {
       const msg = String(err?.message || err || 'Erro ao capturar post.');
-      console.warn('[MediaVault] Falha na captura do post:', err);
+      console.warn('[iBaixador] Falha na captura do post:', err);
       showErrorToast(msg);
     } finally {
       if (btn) btn.disabled = false;
@@ -723,7 +723,7 @@
     init();
   }
 
-  globalThis.MediaVaultXCapture = {
+  globalThis.IBaixadorXCapture = {
     captureArticleElement,
     capturePostById,
     setButtonEnabled,

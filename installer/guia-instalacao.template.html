@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>iBaixador v__IBX_VERSION__ — Guia de Instalação Local</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0e14;
+      --surface: #131823;
+      --surface-2: #192130;
+      --border: #263147;
+      --text: #eef2f8;
+      --muted: #9aa7bd;
+      --accent: #38bdf8;
+      --accent-2: #22c55e;
+      --warn: #f59e0b;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 18px 48px;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top right, #142238 0%, var(--bg) 52%);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    .hero {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(34, 197, 94, 0.08));
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px 26px;
+      margin-bottom: 20px;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+    .badge.ok { color: var(--accent-2); }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 15px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 22px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 17px;
+      color: #fff;
+    }
+    .path-box {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      background: #0a0d12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .path-box code {
+      flex: 1 1 320px;
+      font-family: var(--mono);
+      font-size: 13px;
+      color: #7dd3fc;
+      word-break: break-all;
+      user-select: all;
+    }
+    button.btn {
+      appearance: none;
+      border: 1px solid #2b4c6f;
+      background: #0ea5e9;
+      color: #06101b;
+      font-weight: 700;
+      font-size: 13px;
+      padding: 9px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease;
+    }
+    button.btn:hover { background: #38bdf8; }
+    button.btn:active { transform: scale(0.98); }
+    button.btn.secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border-color: var(--border);
+      font-weight: 600;
+    }
+    button.btn.secondary:hover {
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.btn.copied {
+      background: var(--accent-2);
+      border-color: var(--accent-2);
+      color: #051b0d;
+    }
+    .browser-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .steps {
+      margin: 0;
+      padding-left: 20px;
+    }
+    .steps li {
+      margin-bottom: 12px;
+      padding-left: 4px;
+    }
+    .steps li:last-child { margin-bottom: 0; }
+    kbd {
+      display: inline-block;
+      padding: 2px 7px;
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-bottom-width: 2px;
+      border-radius: 6px;
+      color: #fff;
+    }
+    .note {
+      margin-top: 12px;
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: rgba(245, 158, 11, 0.1);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      font-size: 13px;
+    }
+    .status-line {
+      font-size: 14px;
+      color: var(--muted);
+      margin: 0;
+    }
+    .status-line strong { color: var(--text); }
+    .footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 24px;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <section class="hero">
+      <div class="badges">
+        <span class="badge">iBaixador v__IBX_VERSION__</span>
+        <span class="badge">__IBX_OS_LABEL__</span>
+        <span class="badge ok">100% Local &amp; Offline</span>
+      </div>
+      <h1>__IBX_MODE_TITLE__</h1>
+      <p class="subtitle">__IBX_MODE_NOTE__</p>
+    </section>
+
+    <section class="card">
+      <h2>1. Pasta da extensão instalada</h2>
+      <div class="path-box">
+        <code id="install-path">__IBX_INSTALL_PATH__</code>
+        <button type="button" class="btn" data-copy-target="install-path">Copiar caminho</button>
+      </div>
+      <div class="note">
+        Não apague esta pasta após carregar no navegador: o Chrome/Brave/Edge lê os arquivos da extensão diretamente dela.
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Carregar no navegador (3 passos)</h2>
+      <ol class="steps">
+        <li>
+          <strong>Abra a página de extensões</strong> do seu navegador (por segurança, navegadores bloqueiam links diretos para <code>chrome://</code> — clique em um botão abaixo para copiar o endereço e cole na barra de endereços):
+          <div class="browser-row">
+            <button type="button" class="btn secondary" data-copy-text="chrome://extensions">Copiar chrome://extensions</button>
+            <button type="button" class="btn secondary" data-copy-text="brave://extensions">Copiar brave://extensions</button>
+            <button type="button" class="btn secondary" data-copy-text="edge://extensions">Copiar edge://extensions</button>
+            <button type="button" class="btn secondary" data-copy-text="opera://extensions">Copiar opera://extensions</button>
+            <button type="button" class="btn secondary" data-copy-text="vivaldi://extensions">Copiar vivaldi://extensions</button>
+          </div>
+        </li>
+        <li>
+          <strong>Ative o "Modo do desenvolvedor"</strong> (chave no canto superior direito da tela de extensões).
+        </li>
+        <li>
+          Clique em <strong>"Carregar sem compactação"</strong> (<em>Load unpacked</em>), cole o caminho copiado usando <kbd>__IBX_PASTE_SHORTCUT__</kbd> e confirme a seleção da pasta.
+        </li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>3. Atualizações futuras sem perder Favoritos</h2>
+      <p class="status-line">
+        Sempre que sair uma versão nova no canal, basta executar o novo instalador na mesma pasta. Depois abra <code>chrome://extensions</code> e clique no ícone <strong>↻ (Recarregar)</strong> no cartão do iBaixador. Seus <strong>Favoritos (IndexedDB)</strong> e configurações continuam intactos.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>4. Companion Helper Local (opcional)</h2>
+      <p class="status-line">
+        <strong>Status:</strong> __IBX_HELPER_STATUS__
+      </p>
+      <p class="status-line" style="margin-top: 8px;">
+        A extensão funciona sozinha para imagens, GIFs, MP4s diretos, captura de posts do X.com e Favoritos. O Companion Helper (<code>127.0.0.1:47891</code>) é opcional e ativa apenas recursos que exigem <code>yt-dlp</code> + <code>ffmpeg</code> (cortes <code>Início:Fim</code> e sites com muxing de vídeo/áudio).
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>5. Desenvolvedor &amp; Suporte no Telegram</h2>
+      <p class="status-line">
+        <strong>Canal oficial (Desenvolvedor):</strong> <a href="https://t.me/iBaixadorBOT" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">https://t.me/iBaixadorBOT</a>
+      </p>
+      <p class="status-line" style="margin-top: 6px;">
+        <strong>Grupo oficial para dúvidas e suporte:</strong> <a href="https://t.me/iBaixador" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">https://t.me/iBaixador</a>
+      </p>
+    </section>
+
+    <p class="footer">
+      Atalho rápido da galeria: <kbd>Alt+Shift+M</kbd> • iBaixador • <a href="https://t.me/iBaixadorBOT" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">t.me/iBaixadorBOT</a> • <a href="https://t.me/iBaixador" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">t.me/iBaixador</a>
+    </p>
+  </main>
+
+  <script>
+    (function () {
+      function fallbackCopy(text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        document.body.removeChild(ta);
+        return ok;
+      }
+
+      function copyText(text, btn) {
+        if (!text) return;
+        var original = btn.getAttribute('data-original-label') || btn.textContent;
+        btn.setAttribute('data-original-label', original);
+        var done = function () {
+          btn.textContent = 'Copiado!';
+          btn.classList.add('copied');
+          setTimeout(function () {
+            btn.textContent = original;
+            btn.classList.remove('copied');
+          }, 1800);
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(text).then(done).catch(function () {
+            if (fallbackCopy(text)) done();
+          });
+        } else if (fallbackCopy(text)) {
+          done();
+        }
+      }
+
+      var buttons = document.querySelectorAll('button[data-copy-target], button[data-copy-text]');
+      for (var i = 0; i < buttons.length; i++) {
+        buttons[i].addEventListener('click', function (ev) {
+          var btn = ev.currentTarget;
+          var targetId = btn.getAttribute('data-copy-target');
+          var text = targetId
+            ? (document.getElementById(targetId) || {}).textContent
+            : btn.getAttribute('data-copy-text');
+          copyText((text || '').trim(), btn);
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 (function initYouTubeAdapter(root) {
   'use strict';
 
-  const U = root.MediaVaultUtils;
+  const U = root.IBaixadorUtils;
   const STANDARD_HEIGHTS = [2160, 1440, 1080, 720, 480, 360];
   const CARD_SELECTOR = [
     'ytd-rich-item-renderer',
@@ -559,7 +559,7 @@
     return items;
   }
 
-  root.MediaVaultYouTubeAdapter = {
+  root.IBaixadorYouTubeAdapter = {
     isYouTubeHost,
     cleanYouTubeTitle,
     parseDurationText,

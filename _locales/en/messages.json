@@ -1,15 +1,15 @@
 {
   "extName": {
-    "message": "MediaVault — Media Gallery & Downloader"
+    "message": "iBaixador — Media Gallery & Downloader"
   },
   "extShortName": {
-    "message": "MediaVault"
+    "message": "iBaixador"
   },
   "extDescription": {
     "message": "Browse, preview, bookmark, and batch-download images, GIFs, and videos from web pages, with X.com post capture and site folders."
   },
   "actionTitle": {
-    "message": "MediaVault — Open Media Gallery"
+    "message": "iBaixador — Open Media Gallery"
   },
   "cmdOpenGallery": {
     "message": "Open media gallery in a new tab"

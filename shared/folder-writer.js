@@ -1,11 +1,11 @@
-import { setSavedDirHandle } from './vault-db.js';
+import { setSavedDirHandle } from './favorites-db.js';
 
 export async function pickCustomDirectory() {
   if (typeof window === 'undefined' || typeof window.showDirectoryPicker !== 'function') {
     throw new Error('Seletor de diretório indisponível neste contexto.');
   }
   const handle = await window.showDirectoryPicker({
-    id: 'mediavault-downloads',
+    id: 'ibaixador-downloads',
     mode: 'readwrite',
     startIn: 'downloads',
   });

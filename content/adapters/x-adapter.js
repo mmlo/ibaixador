@@ -1,7 +1,7 @@
 (function initXAdapter(root) {
   'use strict';
 
-  const U = root.MediaVaultUtils;
+  const U = root.IBaixadorUtils;
 
   function isXHost(hostname) {
     return U.isXHostname(hostname || (typeof location !== 'undefined' ? location.hostname : ''));
@@ -493,7 +493,7 @@
     return items;
   }
 
-  root.MediaVaultXAdapter = {
+  root.IBaixadorXAdapter = {
     isXHost,
     normalizeRawRecord,
     scanDom,

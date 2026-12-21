@@ -1,0 +1,55 @@
+====================================================================
+  iBaixador — Instalação Local (Sem Loja)
+====================================================================
+
+1) WINDOWS
+   - Opção A (Instalador gráfico .exe, se baixou separado):
+     Execute iBaixador-vX.Y.Z-Setup.exe (assistente Avançar -> Concluir
+     com seleção dos aplicativos auxiliares e explicação de cada um).
+   - Opção B (Neste pacote .zip):
+     Dê um clique duplo em: Instalar-Windows.bat
+     (Se o Windows SmartScreen aparecer: "Mais informações" ->
+     "Executar assim mesmo".)
+   - Ao final, o caminho da pasta será copiado automaticamente e o
+     guia passo a passo abrirá no navegador.
+
+2) macOS
+   - Opção A (Instalador .pkg, se baixou separado):
+     Clique com o botão direito em iBaixador-vX.Y.Z-macOS.pkg -> "Abrir".
+   - Opção B (Neste pacote .zip):
+     Dê um clique duplo em: Instalar-macOS.command
+     (Se o macOS bloquear no primeiro uso: clique com botão direito -> "Abrir".)
+
+3) LINUX
+   - No terminal, dentro desta pasta:
+     chmod +x install-unix.sh && ./install-unix.sh
+
+4) INSTALAÇÃO MANUAL (SEM SCRIPT / SEM .EXE)
+   - Extraia o arquivo ibaixador-vX.Y.Z.zip em uma pasta fixa do seu PC.
+   - Abra chrome://extensions (ou brave://extensions / edge://extensions).
+   - Ative "Modo do desenvolvedor" (canto superior direito).
+   - Clique em "Carregar sem compactação" e selecione a pasta extraída.
+
+5) COMO ATUALIZAR NO FUTURO
+   - Baixe a nova versão e rode o instalador novamente (ele atualiza a
+     mesma pasta fixa).
+   - Em chrome://extensions, clique no ícone Recarregar (↻) do iBaixador.
+   - Seus Favoritos (IndexedDB) e configurações permanecem intactos.
+
+====================================================================
+  Aplicativos Opcionais (Companion Helper — porta 47891)
+====================================================================
+A extensão já funciona sozinha para imagens, GIFs, MP4s diretos,
+captura de posts no X.com e Favoritos.
+Caso opte por instalar o suporte avançado, o instalador explica o
+motivo de cada item:
+  • Python 3 (Portátil): motor que executa o Companion Helper local.
+  • yt-dlp: baixa vídeos/áudios do YouTube, Reddit, Vimeo e 1000+ sites.
+  • FFmpeg: une vídeo+áudio 1080p/4K em MP4, extrai MP3 e recorta trechos.
+  • Deno (Runtime JS): resolve desafios anti-bot modernos do YouTube.
+
+====================================================================
+  Desenvolvedor & Suporte Oficial no Telegram
+====================================================================
+  • Canal oficial (Desenvolvedor): https://t.me/iBaixadorBOT
+  • Grupo para dúvidas e suporte:  https://t.me/iBaixador

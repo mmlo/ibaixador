@@ -1,8 +1,8 @@
 (function initUniversalVideoAdapter(root) {
   'use strict';
 
-  const U = root.MediaVaultUtils;
-  const Sites = root.MediaVaultSites;
+  const U = root.IBaixadorUtils;
+  const Sites = root.IBaixadorSites;
   const STANDARD_HEIGHTS = [2160, 1440, 1080, 720, 480, 360];
 
   const CARD_SELECTOR = [
@@ -708,7 +708,7 @@
     };
   }
 
-  root.MediaVaultUniversalVideoAdapter = {
+  root.IBaixadorUniversalVideoAdapter = {
     buildPresets,
     buildItemsForVideo,
     scanDom,

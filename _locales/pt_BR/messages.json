@@ -1,15 +1,15 @@
 {
   "extName": {
-    "message": "MediaVault — Galeria & Download de Mídias"
+    "message": "iBaixador — Galeria & Download de Mídias"
   },
   "extShortName": {
-    "message": "MediaVault"
+    "message": "iBaixador"
   },
   "extDescription": {
     "message": "Liste, visualize, favorite e baixe imagens, GIFs e vídeos de páginas web em lote, com captura de posts no X e pastas por site."
   },
   "actionTitle": {
-    "message": "MediaVault — Abrir Galeria de Mídias"
+    "message": "iBaixador — Abrir Galeria de Mídias"
   },
   "cmdOpenGallery": {
     "message": "Abrir galeria de mídias em nova aba"

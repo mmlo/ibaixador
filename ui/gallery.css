@@ -387,6 +387,24 @@ textarea {
   flex-wrap: wrap;
 }
 
+.support-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.support-link {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.support-link:hover {
+  text-decoration: underline;
+}
+
 .setting-field {
   display: flex;
   flex-direction: column;

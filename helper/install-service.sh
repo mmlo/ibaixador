@@ -2,16 +2,16 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HELPER_PATH="${SCRIPT_DIR}/mediavault_helper.py"
+HELPER_PATH="${SCRIPT_DIR}/ibaixador_helper.py"
 SERVICE_DIR="${HOME}/.config/systemd/user"
-SERVICE_FILE="${SERVICE_DIR}/mediavault-helper.service"
+SERVICE_FILE="${SERVICE_DIR}/ibaixador-helper.service"
 
 chmod +x "${HELPER_PATH}"
 mkdir -p "${SERVICE_DIR}"
 
 cat > "${SERVICE_FILE}" <<EOF
 [Unit]
-Description=MediaVault Local yt-dlp & ffmpeg Companion Helper
+Description=iBaixador Local yt-dlp & ffmpeg Companion Helper
 After=network-online.target
 
 [Service]
@@ -26,5 +26,5 @@ WantedBy=default.target
 EOF
 
 systemctl --user daemon-reload
-systemctl --user enable --now mediavault-helper.service
-systemctl --user is-active mediavault-helper.service
+systemctl --user enable --now ibaixador-helper.service
+systemctl --user is-active ibaixador-helper.service
