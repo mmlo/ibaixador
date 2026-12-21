@@ -737,6 +737,8 @@
     if (host === 'd2lwuy8qc234o3.cloudfront.net' && path.startsWith('/1/clip/')) {
       return true;
     }
+    // Suno keeps a looping silence track attached to its player
+    if (host.endsWith('suno.com') && /\/sil-\d+\.mp3$/i.test(path)) return true;
 
     // Common trackers, beacons, favicons
     if (path.endsWith('/favicon.ico') || path === '/favicon.ico') return true;

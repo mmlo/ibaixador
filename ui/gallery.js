@@ -241,6 +241,67 @@ function getKindLabel(kind) {
   return 'Imagem';
 }
 
+// --- Suno DRM (mango/rights) helpers ---
+// The service worker owns the fetch/decrypt (CORS-free there); results are
+// cached per clip so the player and the download button share one decryption.
+const SUNO_DECRYPT_CACHE_MAX = 6;
+const sunoDecryptCache = new Map(); // clipId -> { dataUrl, ext, mimeType }
+const sunoDecryptPending = new Map(); // clipId -> Promise
+
+function dataUrlToBlob(dataUrl) {
+  const match = /^data:([^;,]*)(;base64)?,(.*)$/s.exec(String(dataUrl || ''));
+  if (!match) throw new Error('Dados de áudio inválidos.');
+  const mimeType = match[1] || 'application/octet-stream';
+  const binary = match[2] ? atob(match[3]) : decodeURIComponent(match[3]);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mimeType });
+}
+
+function getSunoClipId(item) {
+  if (!item) return '';
+  return String(item.sunoClipId || (item.sunoEncrypted ? item.postId : '') || '');
+}
+
+function rememberSunoDecryption(clipId, value) {
+  sunoDecryptCache.set(clipId, value);
+  while (sunoDecryptCache.size > SUNO_DECRYPT_CACHE_MAX) {
+    const oldest = sunoDecryptCache.keys().next().value;
+    if (oldest === undefined) break;
+    sunoDecryptCache.delete(oldest);
+  }
+}
+
+async function decryptSunoItem(item, { force = false } = {}) {
+  const clipId = getSunoClipId(item);
+  if (!clipId) throw new Error('Faixa do Suno sem identificador.');
+  if (!force && sunoDecryptCache.has(clipId)) return sunoDecryptCache.get(clipId);
+
+  if (!force && sunoDecryptPending.has(clipId)) return sunoDecryptPending.get(clipId);
+
+  const url = getSelectedUrlForItem(item);
+  const task = (async () => {
+    const resp = await chrome.runtime.sendMessage({
+      type: 'DECRYPT_SUNO_AUDIO',
+      clipId,
+      url: /^https?:\/\//i.test(url) ? url : '',
+    });
+    if (!resp?.ok || !resp.dataUrl) {
+      throw new Error(resp?.error || 'Não foi possível carregar esta faixa do Suno.');
+    }
+    const value = { dataUrl: resp.dataUrl, ext: resp.ext || item.ext || 'm4a', mimeType: resp.mimeType || 'audio/mp4' };
+    rememberSunoDecryption(clipId, value);
+    return value;
+  })();
+
+  sunoDecryptPending.set(clipId, task);
+  try {
+    return await task;
+  } finally {
+    sunoDecryptPending.delete(clipId);
+  }
+}
+
 function createSiteIconImg(iconUrl, fallbackUrl, altText) {
   const src = iconUrl || fallbackUrl || '';
   if (!src) return null;
@@ -752,7 +813,7 @@ function renderContextBanner() {
     probeBtn.addEventListener('click', probePageViaLocalEngine);
     actionsDiv.appendChild(probeBtn);
   } else if (showSunoProtectedNotice) {
-    textSpan.textContent = 'Suno está usando streaming protegido/criptografado (mango/rights) neste workspace. Dê play em faixas com áudio direto público para capturá-las na aba Áudio.';
+    textSpan.textContent = 'Algumas faixas do Suno não puderam ser carregadas. Dê play nas faixas ou reescaneie a página.';
     const rescanBtn = document.createElement('button');
     rescanBtn.type = 'button';
     rescanBtn.className = 'ghost-btn';
@@ -1059,7 +1120,8 @@ function createMediaCard(item, visibleIndex) {
   const specsEl = document.createElement('span');
   specsEl.className = 'card-specs';
   specsEl.textContent = specsParts.join(' · ');
-  meta.append(kindEl, specsEl);
+  meta.append(kindEl);
+  meta.append(specsEl);
 
   const subEl = document.createElement('div');
   subEl.className = 'card-sub';
@@ -1349,10 +1411,12 @@ function createFavoriteCard(fav, visibleIndex) {
   const specsEl = document.createElement('span');
   specsEl.className = 'card-specs';
   specsEl.textContent = specsParts.join(' · ');
-  meta.append(kindEl, specsEl);
+  meta.append(kindEl);
+  meta.append(specsEl);
 
   const subEl = document.createElement('div');
   subEl.className = 'card-sub';
+
   subEl.textContent = fav.author ? `@${fav.author} — ${fav.title}` : fav.title;
 
   body.append(meta, subEl);
@@ -1423,6 +1487,8 @@ function createFavoriteCard(fav, visibleIndex) {
           postId: fav.postId,
           ext: fav.ext,
           filename: fav.filename,
+          sunoClipId: fav.sunoClipId || '',
+          sunoEncrypted: Boolean(fav.sunoEncrypted),
         },
         dlBtn
       );
@@ -1509,6 +1575,8 @@ async function buildFavoriteRecordFromGalleryItem(item) {
     durationMs: item.durationMs || 0,
     ext: item.ext || '',
     filename: item.filename || '',
+    sunoClipId: getSunoClipId(item),
+    sunoEncrypted: Boolean(item.sunoEncrypted),
     tags: [],
     collection: 'Geral',
     downloaded: Boolean(dlRecord),
@@ -1758,6 +1826,19 @@ async function downloadClipItem(item, clipStart, clipEnd, cutBtn) {
     cutBtn.textContent = 'Recortando...';
   }
 
+  if (item.sunoEncrypted) {
+    // Local engine can only read plain URLs, so hand the trimming to the full
+    // download instead of shipping the raw protected bytes to ffmpeg.
+    showToast('Recorte indisponível para esta faixa: baixando o áudio completo.', 'info');
+    const ok = await downloadSingleItem(item, cutBtn, null);
+    if (cutBtn && !ok) {
+      cutBtn.disabled = false;
+      cutBtn.classList.remove('is-progress');
+      cutBtn.textContent = origText;
+    }
+    return ok;
+  }
+
   try {
     const extOverride = selectedVariant?.ext || item.ext || 'mp4';
     const adjustedFilename = selectedVariant?.ext && item.filename
@@ -1830,7 +1911,7 @@ async function downloadSingleItem(item, btnEl, signal) {
       : item.filename;
 
     const useYtDlp = isYtDlpItem(item, selectedVariant);
-    const segs = U.buildDownloadSegments(
+    let segs = U.buildDownloadSegments(
       { ...item, url: chosenUrl, ext: extOverride, filename: adjustedFilename },
       {
         baseSubfolder: state.settings.baseSubfolder,
@@ -1848,6 +1929,37 @@ async function downloadSingleItem(item, btnEl, signal) {
       recordedPath = job.outputPath || job.relativePath || segs.relativePath;
       if (btnEl) btnEl.classList.remove('is-progress');
       showToast(`Salvo em Downloads/${job.relativePath || recordedPath}`, 'success');
+    } else if (item.sunoEncrypted) {
+      const decrypted = await decryptSunoItem(item);
+      const decryptedName = (segs.filename || 'audio').replace(/\.[a-z0-9]{2,5}$/i, `.${decrypted.ext}`);
+      segs = U.buildDownloadSegments(
+        { ...item, url: chosenUrl, ext: decrypted.ext, filename: decryptedName },
+        {
+          baseSubfolder: state.settings.baseSubfolder,
+          organizeBySite: state.settings.organizeBySite,
+          organizeByAuthor: state.settings.organizeByAuthor,
+          useCustomRoot: Boolean(state.customDirHandle),
+        }
+      );
+      recordedPath = segs.relativePath;
+      const blob = dataUrlToBlob(decrypted.dataUrl);
+      const customRes = await tryWriteToCustomFolder(segs, blob, signal);
+      if (customRes) {
+        recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+      } else {
+        const objUrl = URL.createObjectURL(blob);
+        const dlRes = await chrome.runtime.sendMessage({
+          type: 'DOWNLOAD_MEDIA',
+          url: objUrl,
+          item: { ...item, ext: decrypted.ext, filename: segs.filename, sunoClipId: '', sunoEncrypted: false },
+          settings: state.settings,
+          saveAs: state.settings.saveAs,
+        });
+        setTimeout(() => URL.revokeObjectURL(objUrl), 8000);
+        if (!dlRes?.ok) throw new Error(dlRes?.error || 'Falha no download.');
+        downloadId = dlRes.downloadId;
+        recordedPath = dlRes.filename;
+      }
     } else if (chosenUrl.startsWith('blob:')) {
       const resp = await chrome.tabs.sendMessage(state.tabId, {
         type: 'FETCH_BLOB_DATA_URL',
@@ -3187,6 +3299,42 @@ function renderLightboxMedia(item, opts = {}) {
     } else {
       renderPosterWithOverlay(item, 'Motor local offline — abra na página original', false);
     }
+    return;
+  }
+
+  if (item.sunoEncrypted && (item.kind === 'audio' || item.kind === 'video')) {
+    const itemId = item.id;
+    const cached = sunoDecryptCache.get(getSunoClipId(item));
+    if (cached) {
+      if (item.kind === 'audio') {
+        mountCustomAudioPlayer(item, cached.dataUrl);
+      } else {
+        mountCustomVideoPlayer(item, { videoSrc: cached.dataUrl, audioSrc: '', mode: 'direct' });
+      }
+      return;
+    }
+
+    // Nothing on screen mentions the protection: just the cover until the
+    // track is ready, then the player replaces it.
+    renderPosterWithOverlay(item, '', false);
+    decryptSunoItem(item)
+      .then((decrypted) => {
+        if (state.lightboxItemId !== itemId) return;
+        cleanupLightboxMedia();
+        if (item.kind === 'audio') {
+          mountCustomAudioPlayer(item, decrypted.dataUrl);
+        } else {
+          mountCustomVideoPlayer(item, { videoSrc: decrypted.dataUrl, audioSrc: '', mode: 'direct' });
+        }
+      })
+      .catch((err) => {
+        if (state.lightboxItemId !== itemId) return;
+        cleanupLightboxMedia();
+        renderPosterWithOverlay(item, 'Falha ao carregar o áudio — clique para tentar de novo', true, () => {
+          renderLightboxMedia(item);
+        });
+        showToast(String(err?.message || err), 'error');
+      });
     return;
   }
 

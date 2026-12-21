@@ -2194,8 +2194,20 @@ test('SunoAdapter handles unencrypted audio tracks and flags mango-protected str
     ],
     imageUrl: 'https://cdn2.suno.ai/image_ca64bb85.jpeg',
   }, () => order++);
-  assert.equal(protectedRes.protectedDetected, true);
-  assert.equal(protectedRes.items.length, 0);
+  assert.equal(protectedRes.protectedDetected, false);
+  assert.equal(protectedRes.items.length, 1);
+  assert.equal(protectedRes.items[0].kind, 'audio');
+  assert.equal(protectedRes.items[0].sunoEncrypted, true);
+  assert.equal(protectedRes.items[0].sunoClipId, 'ca64bb85-1111-2222-3333-444455556666');
+  assert.match(protectedRes.items[0].url, /d2lwuy8qc234o3\.cloudfront\.net\/1\/clip\//);
+  assert.deepEqual(protectedRes.items[0].variants.map((v) => v.label), ['M4A', 'MP3']);
+
+  const emptyProtectedRes = SunoAdapter.normalizeClipRecord({
+    id: 'ca64bb85-1111-2222-3333-444455556666',
+    title: 'Protected Song',
+  }, () => order++);
+  assert.equal(emptyProtectedRes.protectedDetected, false);
+  assert.equal(emptyProtectedRes.items.length, 0);
 });
 
 test('GenericAdapter scans HTML5 <audio> and direct .mp3 links cleanly', () => {
@@ -2235,6 +2247,34 @@ test('GenericAdapter scans HTML5 <audio> and direct .mp3 links cleanly', () => {
     globalThis.document = prevDoc;
     globalThis.location = prevLoc;
     globalThis.performance = prevPerf;
+  }
+});
+
+test('SunoAdapter scanDom falls back to a DRM audio item on protected song pages', () => {
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+  const clipId = 'ca64bb85-1111-2222-3333-444455556666';
+  try {
+    globalThis.location = { hostname: 'suno.com', href: `https://suno.com/song/${clipId}`, pathname: `/song/${clipId}` };
+    globalThis.document = {
+      title: 'Protected Song | Suno',
+      querySelector: () => null,
+      querySelectorAll: (sel) => (sel === 'audio' ? [{ currentSrc: 'blob:https://suno.com/abc', querySelectorAll: () => [] }] : []),
+    };
+
+    const items = SunoAdapter.scanDom(() => 0);
+    const audio = items.filter((i) => i.kind === 'audio');
+    assert.equal(audio.length, 1);
+    assert.equal(audio[0].sunoEncrypted, true);
+    assert.equal(audio[0].sunoClipId, clipId);
+    assert.match(audio[0].url, /d2lwuy8qc234o3\.cloudfront\.net\/1\/clip\//);
+
+    // Already captured from the catalog API: no duplicate fallback item.
+    const skipped = SunoAdapter.scanDom(() => 0, new Map([[`suno:audio:${clipId}`, {}]]));
+    assert.equal(skipped.filter((i) => i.kind === 'audio').length, 0);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.location = prevLoc;
   }
 });
 

@@ -80,6 +80,8 @@ function normalizeFavoriteRecord(record) {
     downloaded: Boolean(record.downloaded),
     downloadId: record.downloadId ? Number(record.downloadId) : null,
     localPath: String(record.localPath || ''),
+    sunoClipId: String(record.sunoClipId || ''),
+    sunoEncrypted: Boolean(record.sunoEncrypted),
     savedAt: Number(record.savedAt) || Date.now(),
     updatedAt: Date.now(),
   };

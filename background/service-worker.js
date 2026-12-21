@@ -1,6 +1,7 @@
 import '../shared/site-registry.js';
 import '../shared/media-utils.js';
 import { putFavorite, recordDownload, generateOfflineThumbnail } from '../shared/favorites-db.js';
+import { downloadSunoDecryptedDataUrl } from '../shared/suno-decrypt.js';
 
 const U = globalThis.IBaixadorUtils;
 const HELPER_BASE = 'http://127.0.0.1:47891';
@@ -766,6 +767,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           : U.sanitizeFilename(msg.filename || 'media', U.getExtensionFromUrlOrMime(url));
 
         let downloadTargetUrl = url;
+        const sunoClipId = String(msg.sunoClipId || item.sunoClipId || '');
+        if (sunoClipId) {
+          const decrypted = await downloadSunoDecryptedDataUrl({
+            clipId: sunoClipId,
+            url: /^https?:\/\//i.test(url) ? url : '',
+          });
+          downloadTargetUrl = decrypted.dataUrl;
+          if (decrypted.ext && item.ext && decrypted.ext !== item.ext) {
+            item.ext = decrypted.ext;
+            item.filename = String(item.filename || segs.filename || 'audio').replace(
+              /\.[a-z0-9]{2,5}$/i,
+              `.${decrypted.ext}`
+            );
+          }
+        }
+
         const isHttpImage =
           /^https?:\/\//i.test(url) &&
           (item.kind === 'image' ||
@@ -804,6 +821,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
 
         sendResponse({ ok: true, downloadId, filename });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err?.message || err) });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'DECRYPT_SUNO_AUDIO') {
+    (async () => {
+      try {
+        const decrypted = await downloadSunoDecryptedDataUrl({
+          clipId: msg.clipId || '',
+          url: msg.url || '',
+        });
+        sendResponse({
+          ok: true,
+          dataUrl: decrypted.dataUrl,
+          mimeType: decrypted.mimeType,
+          ext: decrypted.ext,
+          sourceUrl: decrypted.sourceUrl,
+          byteLength: decrypted.byteLength,
+        });
       } catch (err) {
         sendResponse({ ok: false, error: String(err?.message || err) });
       }
@@ -892,8 +931,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             useCustomRoot: false,
           });
           try {
+            let targetUrl = saved.mediaUrl;
+            if (saved.sunoClipId) {
+              const decrypted = await downloadSunoDecryptedDataUrl({
+                clipId: saved.sunoClipId,
+                url: saved.mediaUrl,
+              });
+              targetUrl = decrypted.dataUrl;
+              if (decrypted.ext) {
+                segs.filename = segs.filename.replace(/\.[a-z0-9]{2,5}$/i, `.${decrypted.ext}`);
+                segs.relativePath = segs.relativePath.replace(/\.[a-z0-9]{2,5}$/i, `.${decrypted.ext}`);
+              }
+            }
             const downloadId = await chrome.downloads.download({
-              url: saved.mediaUrl,
+              url: targetUrl,
               filename: segs.relativePath,
               conflictAction: 'uniquify',
               saveAs: false,

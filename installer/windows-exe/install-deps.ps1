@@ -427,7 +427,7 @@ if ($RenderGuide) {
             }
         }
     }
-    if (-not $AppVersion) { $AppVersion = "1.6.2" }
+    if (-not $AppVersion) { $AppVersion = "1.6.3" }
 
     $TemplateHtml = $null
     $tplCandidate = Join-Path $InstallDir "scripts\guia-instalacao.template.html"

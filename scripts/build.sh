@@ -78,7 +78,7 @@ print("    Windows BOM/CRLF, Inno Setup .iss, icon, and Distribution.xml.tmpl: O
 '
 
 echo "==> Running unit tests..."
-node --test tests/media-utils.test.mjs
+node --test tests/media-utils.test.mjs tests/suno-decrypt.test.mjs
 
 echo "==> Building clean extension archive..."
 mkdir -p dist

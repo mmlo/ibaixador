@@ -19,6 +19,61 @@
     return true;
   }
 
+  function isProtectedSunoAudioUrl(urlString) {
+    const u = U.safeParseUrl(urlString || '');
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return false;
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    if (host.endsWith('suno.com') && path.includes('/api/forbidden')) return true;
+    return host === 'd2lwuy8qc234o3.cloudfront.net' && path.startsWith('/1/clip/');
+  }
+
+  // Suno ships AES-CTR encrypted m4a/mp3 for most clips; the player unwraps the
+  // per-clip key via /api/mango/rights. Collect those sources so the download
+  // pipeline can decrypt them (see shared/suno-decrypt.js).
+  function collectProtectedAudioSources(clip, id) {
+    const sources = [];
+    const seen = new Set();
+    const push = (url, trusted = false) => {
+      const value = typeof url === 'string' ? url : '';
+      if (!value || seen.has(value)) return;
+      // /api/forbidden has no extension and answers 403 without session cookies;
+      // the downloader already retries it on its own as a last resort.
+      if (value.includes('/api/forbidden')) return;
+      if (!trusted && !isProtectedSunoAudioUrl(value)) return;
+      seen.add(value);
+      sources.push(value);
+    };
+
+    for (const media of Array.isArray(clip.mediaUrls) ? clip.mediaUrls : []) {
+      if (media && typeof media === 'object') push(media.url);
+    }
+    if (id) {
+      // Same CDN candidates the player falls back to; harmless when the clip
+      // turns out to be public (the bytes are sniffed before any decrypting).
+      push(`https://d2lwuy8qc234o3.cloudfront.net/1/clip/${id}.m4a`, true);
+      push(`https://cdn1.suno.ai/${id}.mp3`, true);
+    }
+    push(clip.audioUrl);
+    return sources;
+  }
+
+  function describeMediaSource(url) {
+    const path = (() => {
+      try {
+        return new URL(url).pathname.toLowerCase();
+      } catch {
+        return '';
+      }
+    })();
+    if (path.endsWith('.mp3')) return { ext: 'mp3', mimeType: 'audio/mpeg' };
+    if (path.endsWith('.wav')) return { ext: 'wav', mimeType: 'audio/wav' };
+    if (path.endsWith('.ogg')) return { ext: 'ogg', mimeType: 'audio/ogg' };
+    if (path.endsWith('.flac')) return { ext: 'flac', mimeType: 'audio/flac' };
+    if (path.endsWith('.mp4')) return { ext: 'mp4', mimeType: 'video/mp4' };
+    return { ext: 'm4a', mimeType: 'audio/mp4' };
+  }
+
   function buildSunoFilename(title, id, ext) {
     const cleanTitle = U.sanitizeSegment(title || 'suno_song') || 'suno_song';
     const cleanId = U.sanitizeSegment(String(id || Date.now())).slice(0, 12);
@@ -95,6 +150,50 @@
         orderIndex: getOrder(),
         discoveredAt: Date.now(),
       });
+    } else if (protectedDetected) {
+      // Only DRM/encrypted audio available: expose the track anyway and let the
+      // service worker decrypt it through /api/mango/rights on demand.
+      const sources = collectProtectedAudioSources(clip, id);
+      if (sources.length > 0) {
+        const primary = sources[0];
+        const { ext, mimeType } = describeMediaSource(primary);
+        items.push({
+          id: `suno:audio:${id}`,
+          kind: 'audio',
+          url: primary,
+          previewUrl: posterUrl,
+          posterUrl,
+          hlsUrl: '',
+          mimeType,
+          ext,
+          width: 0,
+          height: 0,
+          durationMs,
+          variants: sources.map((sourceUrl) => {
+            const described = describeMediaSource(sourceUrl);
+            return {
+              url: sourceUrl,
+              label: described.ext.toUpperCase(),
+              mimeType: described.mimeType,
+            };
+          }),
+          source: clip.source || 'suno-api',
+          site: 'suno.com',
+          author,
+          authorName,
+          tags,
+          postId: id,
+          postUrl,
+          caption: title,
+          filename: buildSunoFilename(title, id, ext),
+          needsResolve: false,
+          isAuxiliary: false,
+          sunoClipId: id,
+          sunoEncrypted: true,
+          orderIndex: getOrder(),
+          discoveredAt: Date.now(),
+        });
+      }
     }
 
     if (clip.videoUrl && isUnencryptedSunoAudioUrl(clip.videoUrl)) {
@@ -126,12 +225,43 @@
         orderIndex: getOrder(),
         discoveredAt: Date.now(),
       });
+    } else if (clip.videoUrl && isProtectedSunoAudioUrl(clip.videoUrl)) {
+      const vExt = U.getExtensionFromUrlOrMime(clip.videoUrl) || 'mp4';
+      items.push({
+        id: `suno:video:${id}`,
+        kind: 'video',
+        url: String(clip.videoUrl),
+        previewUrl: posterUrl,
+        posterUrl,
+        hlsUrl: '',
+        mimeType: 'video/mp4',
+        ext: vExt,
+        width: 0,
+        height: 0,
+        durationMs,
+        variants: [{ url: String(clip.videoUrl), label: 'MP4', mimeType: 'video/mp4' }],
+        source: clip.source || 'suno-api',
+        site: 'suno.com',
+        author,
+        authorName,
+        tags,
+        postId: id,
+        postUrl,
+        caption: title,
+        filename: buildSunoFilename(title, id, vExt),
+        needsResolve: false,
+        isAuxiliary: false,
+        sunoClipId: id,
+        sunoEncrypted: true,
+        orderIndex: getOrder(),
+        discoveredAt: Date.now(),
+      });
     }
 
-    return { items, protectedDetected: !audioUrl && protectedDetected };
+    return { items, protectedDetected: protectedDetected && !items.some((it) => it.kind === 'audio') };
   }
 
-  function scanDom(nextOrderFn) {
+  function scanDom(nextOrderFn, existingIds) {
     const items = [];
     const getOrder = typeof nextOrderFn === 'function' ? nextOrderFn : (() => items.length);
     const pageUrl = typeof location !== 'undefined' ? location.href : 'https://suno.com/';
@@ -160,6 +290,9 @@
 
       for (const c of candidates) {
         if (!c.url || c.url.startsWith('blob:') || !isUnencryptedSunoAudioUrl(c.url)) continue;
+        // Suno's player keeps a looping silence track attached to <audio>: it is
+        // not an audible source and must not shadow the real clip.
+        if (c.url.includes('sil-100.mp3')) continue;
         const ext = U.getExtensionFromUrlOrMime(c.url, c.mimeType) || 'mp3';
         const durMs = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.duration * 1000) : 0;
         const title = audio.getAttribute?.('title') || audio.getAttribute?.('aria-label') || document.title || 'Suno Track';
@@ -192,6 +325,46 @@
         });
         break;
       }
+    }
+
+    // 1b. Song page whose player streams encrypted audio (blob: src or no src).
+    // Metadata capture normally already produced this item; this fallback keeps
+    // tracks downloadable when the catalog API payload was not intercepted.
+    if (pageSongId && items.length === 0 && !existingIds?.has?.(`suno:audio:${pageSongId}`)) {
+      const title = document.title || `Suno ${pageSongId.slice(0, 8)}`;
+      const sourceUrl = `https://d2lwuy8qc234o3.cloudfront.net/1/clip/${pageSongId}.m4a`;
+      items.push({
+        id: `suno:audio:${pageSongId}`,
+        kind: 'audio',
+        url: sourceUrl,
+        previewUrl: pagePoster,
+        posterUrl: pagePoster,
+        hlsUrl: '',
+        mimeType: 'audio/mp4',
+        ext: 'm4a',
+        width: 0,
+        height: 0,
+        durationMs: 0,
+        variants: [
+          { url: sourceUrl, label: 'M4A', mimeType: 'audio/mp4' },
+          { url: `https://cdn1.suno.ai/${pageSongId}.mp3`, label: 'MP3', mimeType: 'audio/mpeg' },
+        ],
+        source: 'suno-dom',
+        site: 'suno.com',
+        author: '',
+        authorName: '',
+        tags: '',
+        postId: pageSongId,
+        postUrl: `https://suno.com/song/${pageSongId}`,
+        caption: title,
+        filename: buildSunoFilename(title, pageSongId, 'm4a'),
+        needsResolve: false,
+        isAuxiliary: false,
+        sunoClipId: pageSongId,
+        sunoEncrypted: true,
+        orderIndex: getOrder(),
+        discoveredAt: Date.now(),
+      });
     }
 
     // 2. Single song page cover art

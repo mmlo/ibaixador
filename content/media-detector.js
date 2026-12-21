@@ -118,7 +118,7 @@
           : onInstagram
             ? IGAdapter.scanDom(nextOrder, mediaMap)
             : onSuno
-              ? SunoAdapter.scanDom(nextOrder)
+              ? SunoAdapter.scanDom(nextOrder, mediaMap)
               : GenericAdapter.scanDom(nextOrder);
     if (onX) {
       // Also pick up any external embeds/videos on X via generic video/link checks if needed
