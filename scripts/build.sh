@@ -72,6 +72,7 @@ for comp in ["\"extension\"", "\"helper\"", "\"helper\\python\"", "\"helper\\ytd
     assert f"Name: {comp};" in iss_txt, f"iBaixador.iss missing component {comp}"
 
 assert Path("installer/windows-exe/ibaixador.ico").stat().st_size > 100
+assert Path("installer/windows-exe/wizard-small.bmp").stat().st_size > 100
 ET.parse("installer/macos-pkg/Distribution.xml.tmpl")
 print("    Windows BOM/CRLF, Inno Setup .iss, icon, and Distribution.xml.tmpl: OK")
 '

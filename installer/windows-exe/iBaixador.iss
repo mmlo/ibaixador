@@ -1,5 +1,5 @@
 ﻿#ifndef MyAppVersion
-  #define MyAppVersion "1.6.0"
+  #define MyAppVersion "1.6.1"
 #endif
 #ifndef StagingExtDir
   #define StagingExtDir "..\..\dist\_exe_staging\extension"
@@ -22,6 +22,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\..\dist
 OutputBaseFilename=iBaixador-v{#MyAppVersion}-Setup
 SetupIconFile=ibaixador.ico
+WizardSmallImageFile=wizard-small.bmp
 UninstallDisplayIcon={app}\ibaixador.ico
 UninstallDisplayName=iBaixador (Extensão + Helper Local)
 InfoBeforeFile=info-before.txt

@@ -28,7 +28,7 @@ from typing import Any
 
 HOST = "127.0.0.1"
 PORT = 47891
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 DOWNLOAD_ROOT = Path.home() / "Downloads"
 PROBE_CACHE_TTL_SEC = 600
 STREAM_TOKEN_TTL_SEC = 1800

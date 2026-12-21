@@ -154,6 +154,7 @@ pkgbuild \
   --install-location "/" \
   "${PKGS_DIR}/ibaixador-helper.pkg"
 
+cp "icons/icon128.png" "${RES_DIR}/icon.png"
 render_file "installer/macos-pkg/Distribution.xml.tmpl" "${WORK_DIR}/Distribution.xml"
 render_file "installer/macos-pkg/welcome.html.tmpl" "${RES_DIR}/welcome.html"
 render_file "installer/macos-pkg/conclusion.html.tmpl" "${RES_DIR}/conclusion.html"

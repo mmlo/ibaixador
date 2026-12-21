@@ -267,12 +267,15 @@ function Get-EmbeddedGuideTemplate {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>iBaixador v__IBX_VERSION__ — Guia de Instalação Local</title>
+  <link rel="icon" type="image/png" href="extension/icons/icon48.png" />
   <style>
     :root { color-scheme: dark; --bg:#0b0e14; --surface:#131823; --surface-2:#192130; --border:#263147; --text:#eef2f8; --muted:#9aa7bd; --accent:#38bdf8; --accent-2:#22c55e; --warn:#f59e0b; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; }
     * { box-sizing: border-box; }
     body { margin:0; padding:28px 18px 48px; font-family:var(--sans); background:radial-gradient(circle at top right,#142238 0%,var(--bg) 52%); color:var(--text); line-height:1.55; }
     .container { max-width:820px; margin:0 auto; }
     .hero { background:linear-gradient(135deg,rgba(56,189,248,.14),rgba(34,197,94,.08)); border:1px solid var(--border); border-radius:16px; padding:24px 26px; margin-bottom:20px; }
+    .hero-top { display:flex; align-items:center; gap:14px; }
+    .hero-avatar { width:56px; height:56px; border-radius:14px; flex-shrink:0; }
     .badges { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
     .badge { display:inline-flex; align-items:center; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; background:var(--surface-2); border:1px solid var(--border); color:var(--accent); }
     .badge.ok { color:var(--accent-2); }
@@ -297,9 +300,14 @@ function Get-EmbeddedGuideTemplate {
 <body>
   <main class="container">
     <section class="hero">
-      <div class="badges"><span class="badge">iBaixador v__IBX_VERSION__</span><span class="badge">__IBX_OS_LABEL__</span><span class="badge ok">100% Local &amp; Offline</span></div>
-      <h1>__IBX_MODE_TITLE__</h1>
-      <p class="subtitle">__IBX_MODE_NOTE__</p>
+      <div class="hero-top">
+        <img class="hero-avatar" src="extension/icons/icon128.png" alt="iBaixador" width="56" height="56" onerror="this.style.display='none'" />
+        <div>
+          <div class="badges"><span class="badge">iBaixador v__IBX_VERSION__</span><span class="badge">__IBX_OS_LABEL__</span><span class="badge ok">100% Local &amp; Offline</span></div>
+          <h1>__IBX_MODE_TITLE__</h1>
+          <p class="subtitle">__IBX_MODE_NOTE__</p>
+        </div>
+      </div>
     </section>
     <section class="card">
       <h2>1. Pasta da extensão instalada</h2>
@@ -419,7 +427,7 @@ if ($RenderGuide) {
             }
         }
     }
-    if (-not $AppVersion) { $AppVersion = "1.6.0" }
+    if (-not $AppVersion) { $AppVersion = "1.6.1" }
 
     $TemplateHtml = $null
     $tplCandidate = Join-Path $InstallDir "scripts\guia-instalacao.template.html"

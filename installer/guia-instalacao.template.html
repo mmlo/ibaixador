@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>iBaixador v__IBX_VERSION__ — Guia de Instalação Local</title>
+  <link rel="icon" type="image/png" href="extension/icons/icon48.png" />
   <style>
     :root {
       color-scheme: dark;
@@ -38,6 +39,17 @@
       border-radius: 16px;
       padding: 24px 26px;
       margin-bottom: 20px;
+    }
+    .hero-top {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .hero-avatar {
+      width: 56px;
+      height: 56px;
+      border-radius: 14px;
+      flex-shrink: 0;
     }
     .badges {
       display: flex;
@@ -178,13 +190,18 @@
 <body>
   <main class="container">
     <section class="hero">
-      <div class="badges">
-        <span class="badge">iBaixador v__IBX_VERSION__</span>
-        <span class="badge">__IBX_OS_LABEL__</span>
-        <span class="badge ok">100% Local &amp; Offline</span>
+      <div class="hero-top">
+        <img class="hero-avatar" src="extension/icons/icon128.png" alt="iBaixador" width="56" height="56" onerror="this.style.display='none'" />
+        <div>
+          <div class="badges">
+            <span class="badge">iBaixador v__IBX_VERSION__</span>
+            <span class="badge">__IBX_OS_LABEL__</span>
+            <span class="badge ok">100% Local &amp; Offline</span>
+          </div>
+          <h1>__IBX_MODE_TITLE__</h1>
+          <p class="subtitle">__IBX_MODE_NOTE__</p>
+        </div>
       </div>
-      <h1>__IBX_MODE_TITLE__</h1>
-      <p class="subtitle">__IBX_MODE_NOTE__</p>
     </section>
 
     <section class="card">
