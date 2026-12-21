@@ -46,6 +46,27 @@
     return h === 'suno.com' || h.endsWith('.suno.com') || h === 'suno.ai' || h.endsWith('.suno.ai');
   }
 
+  const SUNO_CLIP_CDN_RE = /^\/1\/clip\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(m4a|mp3|mp4|wav)$/i;
+
+  // Audio/video the Suno player streams for protected clips. The clip id lives in
+  // the CDN path; `/api/forbidden` carries none and must be paired with the tab URL.
+  function extractSunoProtectedMedia(urlString) {
+    if (!urlString || typeof urlString !== 'string') return null;
+    const u = safeParseUrl(urlString);
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return null;
+    const host = u.hostname.toLowerCase();
+    if (host === 'd2lwuy8qc234o3.cloudfront.net') {
+      const m = u.pathname.match(SUNO_CLIP_CDN_RE);
+      if (!m) return null;
+      const ext = m[2].toLowerCase();
+      return { clipId: m[1].toLowerCase(), ext, isVideo: ext === 'mp4' };
+    }
+    if ((host === 'studio-api.prod.suno.com' || host === 'studio-api-prod.suno.com') && u.pathname.includes('/api/forbidden')) {
+      return { clipId: '', ext: 'm4a', isVideo: false };
+    }
+    return null;
+  }
+
   function isAudioUrlLike(urlString, mimeType = '') {
     if (mimeType && typeof mimeType === 'string') {
       const m = mimeType.toLowerCase().split(';')[0].trim();
@@ -1475,6 +1496,7 @@
     isXVideosHostname,
     isInstagramHostname,
     isSunoHostname,
+    extractSunoProtectedMedia,
     isMetaCdnHostname,
     decodeMetaEfgTag,
     isVideoUrlLike,

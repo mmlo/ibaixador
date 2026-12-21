@@ -589,7 +589,7 @@ rm -rf "$EXT_DIR"
 mv "$STAGING_DIR" "$EXT_DIR"
 
 VERSION="$(read_manifest_version "${EXT_DIR}/manifest.json")"
-[ -n "$VERSION" ] || VERSION="1.6.3"
+[ -n "$VERSION" ] || VERSION="1.6.4"
 printf '%s\n' "$VERSION" > "${INSTALL_DIR}/version.txt"
 
 if [ "$IS_UPDATE" -eq 1 ]; then

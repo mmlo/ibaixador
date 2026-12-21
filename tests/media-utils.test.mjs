@@ -2250,6 +2250,133 @@ test('GenericAdapter scans HTML5 <audio> and direct .mp3 links cleanly', () => {
   }
 });
 
+test('U.extractSunoProtectedMedia parses clip ids from player CDN URLs only', () => {
+  const clip = 'ca64bb85-1111-2222-3333-444455556666';
+  assert.deepEqual(U.extractSunoProtectedMedia(`https://d2lwuy8qc234o3.cloudfront.net/1/clip/${clip}.m4a`), {
+    clipId: clip,
+    ext: 'm4a',
+    isVideo: false,
+  });
+  assert.deepEqual(U.extractSunoProtectedMedia(`https://d2lwuy8qc234o3.cloudfront.net/1/clip/${clip}.mp4`), {
+    clipId: clip,
+    ext: 'mp4',
+    isVideo: true,
+  });
+  assert.deepEqual(U.extractSunoProtectedMedia('https://studio-api.prod.suno.com/api/forbidden'), {
+    clipId: '',
+    ext: 'm4a',
+    isVideo: false,
+  });
+  assert.equal(U.extractSunoProtectedMedia('https://cdn1.suno.ai/abc.mp3'), null);
+  assert.equal(U.extractSunoProtectedMedia('https://example.com/x.m4a'), null);
+  assert.equal(U.extractSunoProtectedMedia(''), null);
+});
+
+test('SunoAdapter scanDom lists every song card on grid/feed pages', () => {
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+  const clipA = 'aaaaaaaa-1111-2222-3333-444444444444';
+  const clipB = 'bbbbbbbb-1111-2222-3333-444444444444';
+
+  const el = (attrs = {}, extra = {}) => ({
+    textContent: attrs.text || '',
+    currentSrc: attrs.currentSrc || '',
+    parentElement: extra.parent || null,
+    getAttribute: (k) => attrs[k] || '',
+    querySelector: (sel) => {
+      const children = extra.children || {};
+      if (children[sel]) return children[sel];
+      for (const part of String(sel).split(',')) {
+        const hit = children[part.trim()];
+        if (hit) return hit;
+      }
+      return null;
+    },
+    querySelectorAll: (sel) => (extra.lists || {})[sel] || [],
+  });
+
+  const cover = el({ src: `https://cdn2.suno.ai/image_${clipA}.jpeg?width=360`, alt: 'Gimme that' });
+  const author = el({ href: '/@mossy', text: 'mossy' });
+  const anchorA = el({ href: `/song/${clipA}`, text: 'Gimme that' });
+  const cardA = el({}, { children: { 'img[src*="cdn2.suno.ai/"], img[src*="cdn1.suno.ai/"], img[data-src*="cdn2.suno.ai/"]': cover, 'a[href^="/@"]': author } });
+  anchorA.parentElement = cardA;
+
+  const anchorB = el({ href: `/song/${clipB}`, text: 'FIELD TRIP' });
+  anchorB.parentElement = el({}, { children: { 'img[src*="cdn2.suno.ai/"], img[src*="cdn1.suno.ai/"], img[data-src*="cdn2.suno.ai/"]': null, 'a[href^="/@"]': null } });
+
+  const profileLink = el({ href: '/@someone' });
+
+  try {
+    globalThis.location = { hostname: 'suno.com', href: 'https://suno.com/explore', pathname: '/explore' };
+    globalThis.document = {
+      title: 'Explore | Suno',
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === 'a[href*="/song/"]') return [anchorA, anchorB, profileLink];
+        return [];
+      },
+    };
+
+    const items = SunoAdapter.scanDom(() => 0).filter((i) => i.kind === 'audio');
+    assert.equal(items.length, 2);
+    const first = items.find((i) => i.sunoClipId === clipA);
+    assert.equal(first.caption, 'Gimme that');
+    assert.equal(first.author, 'mossy');
+    assert.equal(first.posterUrl, `https://cdn2.suno.ai/image_${clipA}.jpeg`);
+    assert.equal(first.sunoEncrypted, true);
+    assert.equal(first.postUrl, `https://suno.com/song/${clipA}`);
+    assert.equal(items.find((i) => i.sunoClipId === clipB).caption, 'FIELD TRIP');
+
+    const alreadyKnown = new Map([[`suno:audio:${clipA}`, {}]]);
+    const second = SunoAdapter.scanDom(() => 0, alreadyKnown).filter((i) => i.kind === 'audio');
+    assert.deepEqual(second.map((i) => i.sunoClipId), [clipB]);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.location = prevLoc;
+  }
+});
+
+test('SunoAdapter scanDom strips "Title by author" card headers', () => {
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+  const clipId = 'cccccccc-1111-2222-3333-444444444444';
+  const el2 = (attrs = {}, extra = {}) => ({
+    textContent: attrs.text || '',
+    currentSrc: '',
+    parentElement: extra.parent || null,
+    getAttribute: (k) => attrs[k] || '',
+    querySelector: (sel) => {
+      const children = extra.children || {};
+      if (children[sel]) return children[sel];
+      for (const part of String(sel).split(',')) {
+        const hit = children[part.trim()];
+        if (hit) return hit;
+      }
+      return null;
+    },
+    querySelectorAll: () => [],
+  });
+  const author = el2({ href: '/@mml0', text: 'mmlo' });
+  const anchor = el2({ href: `/song/${clipId}`, text: 'RadioGram by mmlo' });
+  const card = el2({}, { children: { 'a[href^="/@"]': author } });
+  anchor.parentElement = card;
+
+  try {
+    globalThis.location = { hostname: 'suno.com', href: `https://suno.com/song/${clipId}`, pathname: `/song/${clipId}` };
+    globalThis.document = {
+      title: 'RadioGram by mmlo | Suno',
+      querySelector: () => null,
+      querySelectorAll: (sel) => (sel === 'a[href*="/song/"]' ? [anchor] : []),
+    };
+    const items = SunoAdapter.scanDom(() => 0).filter((i) => i.kind === 'audio');
+    assert.equal(items.length, 1);
+    assert.equal(items[0].caption, 'RadioGram');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.location = prevLoc;
+  }
+});
+
 test('SunoAdapter scanDom falls back to a DRM audio item on protected song pages', () => {
   const prevDoc = globalThis.document;
   const prevLoc = globalThis.location;

@@ -385,9 +385,16 @@ function broadcastMediaUpdated(tabId, mergedPayload) {
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     const { tabId, url, statusCode, responseHeaders } = details;
-    if (tabId < 0) return;
-    if (statusCode !== 200 && statusCode !== 206) return;
-    if (!url || U.isIgnoredMediaUrl(url)) return;
+    if (tabId < 0 || !url) return;
+
+    // Suno-protected clips are fetched raw by the page player and would be
+    // dropped by the generic filters: capture them so any played track is
+    // listed (and downloadable) wherever it was played.
+    const sunoProtected = U.extractSunoProtectedMedia(url);
+    if (!sunoProtected) {
+      if (statusCode !== 200 && statusCode !== 206) return;
+      if (U.isIgnoredMediaUrl(url)) return;
+    }
 
     const ct = getHeaderValue(responseHeaders, 'content-type').toLowerCase().split(';')[0].trim();
     const lenStr = getHeaderValue(responseHeaders, 'content-length');
@@ -418,13 +425,74 @@ chrome.webRequest.onHeadersReceived.addListener(
       ct === 'audio/webm';
 
     const isInterestingUrl = /\.(mp4|webm|mov|m4v|m3u8|gif|mp3|m4a|wav|ogg|opus|flac|aac|weba)(?:[?#]|$)/i.test(url);
-    if (!isInterestingMime && !isInterestingUrl) return;
-    if (ct === 'application/octet-stream') return;
+    if (!sunoProtected) {
+      if (!isInterestingMime && !isInterestingUrl) return;
+      if (ct === 'application/octet-stream') return;
+    }
 
     // Filter tiny video/audio init chunks (< 8KB) unless it's a GIF or HLS playlist
     const isHls = ct.includes('mpegurl') || /\.m3u8(?:[?#]|$)/i.test(url);
     const isGifMime = ct === 'image/gif' || url.includes('/tweet_video/');
-    if (!isHls && !isGifMime && byteSize > 0 && byteSize < 8192) return;
+    if (!sunoProtected && !isHls && !isGifMime && byteSize > 0 && byteSize < 8192) return;
+
+    if (sunoProtected) {
+      const registerSunoItem = (clipId) => {
+        if (!clipId) return;
+        const kind = sunoProtected.isVideo ? 'video' : 'audio';
+        const id = `suno:${kind}:${clipId}`;
+        const map = getTabWebMap(tabId);
+        const item = {
+          id,
+          kind,
+          url,
+          previewUrl: '',
+          posterUrl: '',
+          hlsUrl: '',
+          mimeType: sunoProtected.isVideo ? 'video/mp4' : 'audio/mp4',
+          ext: sunoProtected.ext,
+          width: 0,
+          height: 0,
+          durationMs: 0,
+          variants: [{
+            url,
+            label: sunoProtected.ext.toUpperCase(),
+            mimeType: sunoProtected.isVideo ? 'video/mp4' : 'audio/mp4',
+          }],
+          source: 'webRequest',
+          site: 'suno.com',
+          author: '',
+          authorName: '',
+          postId: clipId,
+          postUrl: `https://suno.com/song/${clipId}`,
+          caption: '',
+          filename: U.sanitizeFilename(`suno_${clipId.slice(0, 8)}.${sunoProtected.ext}`, sunoProtected.ext),
+          needsResolve: false,
+          isAuxiliary: false,
+          sunoClipId: clipId,
+          sunoEncrypted: true,
+          orderIndex: 100000 + map.size,
+          discoveredAt: Date.now(),
+        };
+        const prev = map.get(id);
+        map.set(id, prev ? U.mergeMediaItems(prev, item) : item);
+        const snap = contentSnapshotByTab.get(tabId);
+        if (snap) broadcastMediaUpdated(tabId, mergeWithWebRequest(tabId, snap));
+        else scheduleNudgeScan(tabId);
+      };
+
+      if (sunoProtected.clipId) {
+        registerSunoItem(sunoProtected.clipId);
+      } else {
+        // /api/forbidden: the id is the song page currently open in the tab.
+        chrome.tabs.get(tabId)
+          .then((tab) => {
+            const m = String(tab?.url || '').match(/\/song\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+            if (m) registerSunoItem(m[1].toLowerCase());
+          })
+          .catch(() => {});
+      }
+      return;
+    }
 
     const xKey = U.extractXMediaKey(url);
     const kind = (xKey && xKey.kindHint) || U.classifyMediaUrl(url, { mimeType: ct });
