@@ -225,7 +225,7 @@ def build_screen_1(lang: str) -> str:
     t = {
         "headline": "X.com Media Gallery & Batch Downloader" if en else "Galeria de Mídias & Download em Lote no X.com",
         "sub": "Videos, GIFs & Photos detected automatically on any page" if en else "Vídeos, GIFs e Fotos detectados automaticamente na página",
-        "source": "x.com/cosmos_lab/media · 12 items detected" if en else "x.com/cosmos_lab/media · 12 itens detectados",
+        "source": "x.com/cosmos_lab/media · 14 items detected" if en else "x.com/cosmos_lab/media · 14 itens detectados",
         "tab_page": "Current page" if en else "Página atual",
         "tab_fav": "Favorites" if en else "Favoritos",
         "btn_rescan": "Rescan" if en else "Reescanear",
@@ -234,10 +234,11 @@ def build_screen_1(lang: str) -> str:
         "btn_set": "Settings" if en else "Configurações",
         "all": "All" if en else "Todos",
         "videos": "Videos" if en else "Vídeos",
+        "audio": "Audio" if en else "Áudio",
         "gifs": "GIFs",
         "images": "Images" if en else "Imagens",
         "cap_x": "Capture post (X)" if en else "Capturar post (X)",
-        "dl_all": "Download all (12)" if en else "Baixar todos (12)",
+        "dl_all": "Download all (14)" if en else "Baixar todos (14)",
         "search": "Filter by @author, post text or filename..." if en else "Filtrar por @autor, texto ou arquivo...",
         "sort": "Page order" if en else "Ordem da página",
         "hide_dl": "Hide downloaded" if en else "Ocultar baixados",
@@ -350,7 +351,7 @@ def build_screen_1(lang: str) -> str:
     .mv-toolbar {{ padding: 10px 14px; background: #0f1319; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }}
     .mv-row {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; }}
     .mv-segs {{ display: flex; gap: 4px; background: var(--bg); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }}
-    .mv-seg {{ font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 6px; color: var(--text-muted); }}
+    .mv-seg {{ font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 6px; color: var(--text-muted); white-space: nowrap; }}
     .mv-seg.on {{ background: var(--accent); color: #fff; }}
     .mv-cnt {{ opacity: 0.85; font-size: 10px; margin-left: 3px; }}
     .mv-search {{ flex: 1; background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 11px; color: var(--text-muted); }}
@@ -447,8 +448,8 @@ def build_screen_1(lang: str) -> str:
             </div>
           </div>
           <div class="mv-views">
-            <span class="mv-vtab on">{t["tab_page"]} <b>12</b></span>
-            <span class="mv-vtab">{t["tab_fav"]} <b>14</b></span>
+            <span class="mv-vtab on">{t["tab_page"]} <b>14</b></span>
+            <span class="mv-vtab">{t["tab_fav"]} <b>16</b></span>
           </div>
           <div class="mv-top-btns">
             <span class="mv-tbtn">{t["btn_rescan"]}</span>
@@ -461,8 +462,9 @@ def build_screen_1(lang: str) -> str:
         <div class="mv-toolbar">
           <div class="mv-row">
             <div class="mv-segs">
-              <span class="mv-seg on">{t["all"]}<span class="mv-cnt">12</span></span>
+              <span class="mv-seg on">{t["all"]}<span class="mv-cnt">14</span></span>
               <span class="mv-seg">{t["videos"]}<span class="mv-cnt">4</span></span>
+              <span class="mv-seg">{t["audio"]}<span class="mv-cnt">2</span></span>
               <span class="mv-seg">{t["gifs"]}<span class="mv-cnt">2</span></span>
               <span class="mv-seg">{t["images"]}<span class="mv-cnt">6</span></span>
             </div>
@@ -692,10 +694,10 @@ def build_screen_3(lang: str) -> str:
         "trans_lbl": "Captured via iBaixador · Zero header overlap" if en else "Capturado com iBaixador · Sem corte de cabeçalho",
         "toast": "Saved to Downloads/iBaixador/x/post_devtools_hq_20261220.png" if en else "Salvo em Downloads/iBaixador/x/post_devtools_hq_20261220.png",
         "set_title": "Storage & Folders" if en else "Salvamento e Pastas",
-        "dir_lbl": "Default folder: Downloads/iBaixador/<site>/" if en else "Pasta padrão: Downloads/iBaixador/<site>/",
+        "dir_lbl": "Default folder: Downloads/iBaixador/&lt;site&gt;/" if en else "Pasta padrão: Downloads/iBaixador/&lt;site&gt;/",
         "pick_pc": "Choose folder on PC" if en else "Escolher pasta no PC",
         "base_sub": "Base folder inside Downloads" if en else "Pasta base em Downloads",
-        "org_site": "Organize by site (x/, reddit/, imgur/)" if en else "Separar por site (x/, reddit/, imgur/)",
+        "org_site": "Organize by site (x/, instagram/, reddit/)" if en else "Separar por site (x/, instagram/, reddit/)",
         "org_author": "Author subfolder inside site" if en else "Subpasta por autor dentro do site",
         "filt_title": "Filters & X.com" if en else "Filtros e X.com",
         "min_img": "Ignore images smaller than" if en else "Ignorar imagens menores que",
@@ -835,7 +837,7 @@ def build_screen_3(lang: str) -> str:
           <div class="tree-box">
             <div>📁 Downloads / <span class="tree-hi">iBaixador</span> /</div>
             <div>&nbsp;&nbsp;├── 📁 <span class="tree-hi">x</span> / post_devtools_hq_20261220.png</div>
-            <div>&nbsp;&nbsp;├── 📁 <span class="tree-hi">x</span> / cosmos_lab_sunrise_1080p.mp4</div>
+            <div>&nbsp;&nbsp;├── 📁 <span class="tree-hi">instagram</span> / studio_reel_1080p.mp4</div>
             <div>&nbsp;&nbsp;└── 📁 <span class="tree-hi">reddit</span> / showcase_build_4k.jpg</div>
           </div>
         </div>
@@ -853,6 +855,7 @@ def build_screen_4(lang: str) -> str:
         "all_sites": "All sites" if en else "Todos os sites",
         "all": "All" if en else "Todos",
         "videos": "Videos" if en else "Vídeos",
+        "audio": "Audio" if en else "Áudio",
         "gifs": "GIFs",
         "images": "Images" if en else "Imagens",
         "captures": "Captures" if en else "Capturas",
@@ -924,10 +927,11 @@ def build_screen_4(lang: str) -> str:
     .spill {{
       display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
       background: var(--surface); border: 1px solid var(--border); font-size: 12px; font-weight: 600; color: var(--text-muted);
+      white-space: nowrap;
     }}
     .spill.on {{ background: rgba(29,155,240,0.16); border-color: var(--accent); color: #fff; }}
-    .mv-segs {{ display: flex; gap: 4px; background: var(--bg); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }}
-    .mv-seg {{ font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 6px; color: var(--text-muted); }}
+    .mv-segs {{ display: flex; gap: 4px; background: var(--bg); padding: 3px; border-radius: 8px; border: 1px solid var(--border); flex-shrink: 0; }}
+    .mv-seg {{ font-size: 11.5px; font-weight: 600; padding: 5px 9px; border-radius: 6px; color: var(--text-muted); white-space: nowrap; }}
     .mv-seg.on {{ background: var(--accent); color: #fff; }}
     .tags-row {{ display: flex; gap: 6px; }}
     .tag-pill {{ font-size: 11px; padding: 3px 9px; border-radius: 999px; background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.35); color: #fcd34d; font-weight: 600; }}
@@ -972,8 +976,8 @@ def build_screen_4(lang: str) -> str:
             <span style="font-weight:800;font-size:15px;">iBaixador</span>
           </div>
           <div class="mv-views">
-            <span class="mv-vtab">{t["tab_page"]} 12</span>
-            <span class="mv-vtab on">★ {t["tab_fav"]} 14</span>
+            <span class="mv-vtab">{t["tab_page"]} 14</span>
+            <span class="mv-vtab on">★ {t["tab_fav"]} 16</span>
           </div>
           <div style="display:flex;gap:6px;">
             <span class="btn" style="padding:5px 10px;font-size:11px;">{t["export"]}</span>
@@ -983,16 +987,18 @@ def build_screen_4(lang: str) -> str:
 
         <div class="fav-tb">
           <div class="site-bar">
-            <span class="spill on">{t["all_sites"]} (14)</span>
+            <span class="spill on">{t["all_sites"]} (16)</span>
             <span class="spill">𝕏 X.com (9)</span>
+            <span class="spill">◎ Instagram (2)</span>
             <span class="spill">r/ Reddit (3)</span>
             <span class="spill">I Imgur (1)</span>
             <span class="spill">P Pinterest (1)</span>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
             <div class="mv-segs">
-              <span class="mv-seg on">{t["all"]} 14</span>
+              <span class="mv-seg on">{t["all"]} 16</span>
               <span class="mv-seg">{t["videos"]} 5</span>
+              <span class="mv-seg">{t["audio"]} 2</span>
               <span class="mv-seg">{t["gifs"]} 2</span>
               <span class="mv-seg">{t["images"]} 5</span>
               <span class="mv-seg">{t["captures"]} 2</span>
@@ -1015,10 +1021,360 @@ def build_screen_4(lang: str) -> str:
     </div></body></html>"""
 
 
+def svg_album_art(kind: str = "synth") -> str:
+    """Original policy-safe SVG album cover artwork for the Audio / Music Player showcase."""
+    if kind == "lofi":
+        return """
+        <svg viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="lf1" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#0f766e"/>
+              <stop offset="55%" stop-color="#1d4ed8"/>
+              <stop offset="100%" stop-color="#1e1b4b"/>
+            </linearGradient>
+          </defs>
+          <rect width="240" height="240" fill="url(#lf1)"/>
+          <circle cx="170" cy="68" r="34" fill="#fde68a" opacity="0.88"/>
+          <path d="M0 165 Q60 128 120 156 T240 142 V240 H0 Z" fill="#0f172a" opacity="0.72"/>
+          <path d="M0 188 Q80 162 155 184 T240 172 V240 H0 Z" fill="#38bdf8" opacity="0.34"/>
+        </svg>"""
+    if kind == "acoustic":
+        return """
+        <svg viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="ac1" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#7c2d12"/>
+              <stop offset="52%" stop-color="#b45309"/>
+              <stop offset="100%" stop-color="#1f2937"/>
+            </linearGradient>
+          </defs>
+          <rect width="240" height="240" fill="url(#ac1)"/>
+          <circle cx="120" cy="120" r="68" fill="none" stroke="#fde68a" stroke-width="6" opacity="0.5"/>
+          <circle cx="120" cy="120" r="42" fill="#0b0d10" stroke="#fcd34d" stroke-width="3" opacity="0.88"/>
+          <circle cx="120" cy="120" r="10" fill="#fbbf24"/>
+        </svg>"""
+    return """
+    <svg viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="sw1" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#0ea5e9"/>
+          <stop offset="48%" stop-color="#6366f1"/>
+          <stop offset="100%" stop-color="#0f172a"/>
+        </linearGradient>
+        <radialGradient id="swSun" cx="50%" cy="46%" r="36%">
+          <stop offset="0%" stop-color="#fff7ed"/>
+          <stop offset="42%" stop-color="#f472b6" stop-opacity="0.9"/>
+          <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="240" height="240" fill="url(#sw1)"/>
+      <rect width="240" height="240" fill="url(#swSun)"/>
+      <circle cx="120" cy="110" r="52" fill="#fdf2f8" opacity="0.24"/>
+      <circle cx="120" cy="110" r="36" fill="#fbcfe8" opacity="0.85"/>
+      <rect x="0" y="128" width="240" height="112" fill="#090d16" opacity="0.92"/>
+      <g stroke="#38bdf8" stroke-width="1.6" opacity="0.55">
+        <line x1="0" y1="142" x2="240" y2="142"/>
+        <line x1="0" y1="160" x2="240" y2="160"/>
+        <line x1="0" y1="184" x2="240" y2="184"/>
+        <line x1="0" y1="214" x2="240" y2="214"/>
+        <line x1="120" y1="128" x2="120" y2="240"/>
+        <line x1="120" y1="128" x2="24" y2="240"/>
+        <line x1="120" y1="128" x2="216" y2="240"/>
+        <line x1="120" y1="128" x2="-40" y2="205"/>
+        <line x1="120" y1="128" x2="280" y2="205"/>
+      </g>
+    </svg>"""
+
+
+def build_screen_5(lang: str) -> str:
+    en = lang == "en"
+    t = {
+        "headline": "Built-in Music Player & Audio Tab" if en else "Player de Música Integrado & Aba de Áudio",
+        "sub": "Play HTML5 tracks with album art, equalizer, playback speed & MP3 clip trimmer" if en else "Ouça faixas HTML5 com capa, equalizer, controle de velocidade e recorte em MP3",
+        "pill_top": "Audio · MP3 · M4A",
+        "tab_page": "Current page" if en else "Página atual",
+        "tab_fav": "Favorites" if en else "Favoritos",
+        "all": "All" if en else "Todos",
+        "videos": "Videos" if en else "Vídeos",
+        "audio": "Audio" if en else "Áudio",
+        "gifs": "GIFs",
+        "images": "Images" if en else "Imagens",
+        "queue_title": "Detected Audio Tracks" if en else "Faixas de Áudio Detectadas",
+        "playing_lbl": "Now playing" if en else "Reproduzindo",
+        "trim_btn": "✂ Trim MP3" if en else "✂ Recortar MP3",
+        "start_lbl": "Start" if en else "Início",
+        "end_lbl": "End" if en else "Fim",
+        "set_start": "Set Start" if en else "Marcar Início",
+        "set_end": "Set End" if en else "Marcar Fim",
+        "preview": "Preview clip" if en else "Pré-visualizar",
+        "dl_clip": "Download clip (45s)" if en else "Baixar trecho (45s)",
+        "open_orig": "Open original page" if en else "Abrir página original",
+        "fav": "★ Favorited" if en else "★ Favoritado",
+        "copy": "Copy URL" if en else "Copiar URL",
+        "dl": "Download MP3" if en else "Baixar MP3",
+    }
+    tracks = [
+        ("synth", "Midnight Orbital — Synthwave Mix", "@studio_waves", "MP3 · 03:24", True),
+        ("lofi", "Neon Harbor (Lo-Fi Loop)", "@calm_signals", "M4A · 02:18", False),
+        ("acoustic", "Acoustic Rain Session", "@open_field_rec", "MP3 · 04:05", False),
+    ]
+    track_rows = []
+    for art, title, artist, meta, active in tracks:
+        cls = "aud-row is-active" if active else "aud-row"
+        badge = f'<span class="aud-playing">{t["playing_lbl"]}</span>' if active else f'<span class="aud-dur">{meta}</span>'
+        track_rows.append(f"""
+        <div class="{cls}">
+          <div class="aud-mini-cover">{svg_album_art(art)}</div>
+          <div class="aud-row-info">
+            <div class="aud-row-t">{title}</div>
+            <div class="aud-row-a">{artist} · {meta}</div>
+          </div>
+          {badge}
+        </div>""")
+
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>{BASE_CSS}
+    .header-strip {{
+      position: absolute; top: 18px; left: 40px; right: 40px;
+      display: flex; align-items: center; justify-content: space-between;
+    }}
+    .hero-tag {{ display: flex; align-items: center; gap: 10px; }}
+    .hero-tag img {{ width: 32px; height: 32px; border-radius: 8px; }}
+    .hero-title {{ font-size: 21px; font-weight: 800; }}
+    .hero-sub {{ font-size: 13px; color: var(--text-muted); margin-top: 2px; }}
+    .shell {{
+      position: absolute; top: 82px; left: 40px; right: 40px; bottom: 26px;
+      background: var(--bg); border: 1px solid rgba(255,255,255,0.20); border-radius: 15px;
+      overflow: hidden; box-shadow: 0 34px 90px rgba(0,0,0,0.88);
+      display: flex; flex-direction: column;
+    }}
+    .mv-topbar {{
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }}
+    .mv-views {{ display: flex; gap: 4px; background: var(--bg); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }}
+    .mv-vtab {{ font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 6px; color: var(--text-muted); white-space: nowrap; }}
+    .mv-vtab.on {{ background: var(--surface-elevated); color: #fff; }}
+    .mv-segs {{ display: flex; gap: 4px; background: var(--bg); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }}
+    .mv-seg {{ font-size: 11.5px; font-weight: 600; padding: 5px 10px; border-radius: 6px; color: var(--text-muted); white-space: nowrap; }}
+    .mv-seg.on {{ background: var(--accent); color: #fff; }}
+    .mv-cnt {{ opacity: 0.85; font-size: 10.5px; margin-left: 4px; }}
+    .body-grid {{
+      flex: 1; min-height: 0; display: grid; grid-template-columns: 350px 1fr; gap: 0;
+    }}
+    .side-queue {{
+      background: #0f1319; border-right: 1px solid var(--border); padding: 16px;
+      display: flex; flex-direction: column; gap: 10px;
+    }}
+    .queue-h {{
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+      color: #7dd3fc; font-weight: 800; margin-bottom: 4px;
+    }}
+    .aud-row {{
+      display: flex; align-items: center; gap: 11px; padding: 10px;
+      border-radius: 10px; background: var(--surface); border: 1px solid var(--border);
+    }}
+    .aud-row.is-active {{
+      background: rgba(29,155,240,0.14); border-color: rgba(29,155,240,0.55);
+      box-shadow: 0 0 0 1px rgba(29,155,240,0.2);
+    }}
+    .aud-mini-cover {{ width: 46px; height: 46px; border-radius: 8px; overflow: hidden; flex-shrink: 0; border: 1px solid var(--border); }}
+    .aud-mini-cover svg {{ width: 100%; height: 100%; display: block; }}
+    .aud-row-info {{ min-width: 0; flex: 1; }}
+    .aud-row-t {{ font-size: 12px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+    .aud-row-a {{ font-size: 11px; color: var(--text-muted); margin-top: 2px; }}
+    .aud-dur {{ font-size: 10px; color: var(--text-muted); font-family: monospace; white-space: nowrap; }}
+    .aud-playing {{
+      font-size: 10px; font-weight: 700; color: #7dd3fc; background: rgba(29,155,240,0.18);
+      border: 1px solid rgba(29,155,240,0.4); border-radius: 999px; padding: 2px 7px; white-space: nowrap;
+    }}
+    .queue-note {{
+      margin-top: auto; padding: 12px; border-radius: 10px;
+      background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+      font-size: 11.5px; color: var(--text-muted); line-height: 1.45;
+    }}
+    .player-pane {{
+      padding: 26px 34px; display: flex; flex-direction: column; justify-content: center; gap: 18px;
+      background:
+        radial-gradient(circle at 22% 18%, rgba(29, 155, 240, 0.14), transparent 46%),
+        radial-gradient(circle at 84% 78%, rgba(99, 102, 241, 0.14), transparent 46%),
+        #0b0d10;
+    }}
+    .lb-music-hero {{
+      width: 100%; display: flex; align-items: center; gap: 22px; padding: 22px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(29, 155, 240, 0.16), rgba(20, 26, 36, 0.94));
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
+    }}
+    .lb-music-cover {{
+      width: 148px; height: 148px; border-radius: 12px; overflow: hidden; flex-shrink: 0;
+      border: 1px solid rgba(255,255,255,0.16); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+    }}
+    .lb-music-cover svg {{ width: 100%; height: 100%; display: block; }}
+    .lb-music-info {{ min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 8px; }}
+    .lb-music-title {{ font-size: 23px; font-weight: 800; color: #f8fafc; letter-spacing: -0.02em; }}
+    .lb-music-artist {{ font-size: 14px; color: var(--accent); font-weight: 700; }}
+    .lb-music-tags {{ font-size: 12.5px; color: var(--text-muted); }}
+    .lb-music-eq {{ display: inline-flex; align-items: flex-end; gap: 5px; height: 28px; margin-top: 4px; }}
+    .lb-music-eq span {{ width: 5px; border-radius: 999px; background: var(--accent); }}
+    .lb-music-eq .b1 {{ height: 14px; opacity: 0.85; }}
+    .lb-music-eq .b2 {{ height: 26px; opacity: 1; }}
+    .lb-music-eq .b3 {{ height: 19px; opacity: 0.92; }}
+    .lb-music-eq .b4 {{ height: 24px; opacity: 0.96; }}
+    .lb-music-eq .b5 {{ height: 11px; opacity: 0.78; }}
+    .deck {{
+      background: #11161f; border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px 20px; display: flex; flex-direction: column; gap: 12px;
+    }}
+    .timeline-row {{ display: flex; align-items: center; gap: 12px; font-size: 12.5px; font-variant-numeric: tabular-nums; }}
+    .track {{ flex: 1; height: 8px; border-radius: 999px; background: rgba(255,255,255,0.14); position: relative; }}
+    .trim-range {{
+      position: absolute; top: 0; bottom: 0; left: 22%; width: 22%;
+      background: rgba(245, 158, 11, 0.55); border-radius: 999px;
+    }}
+    .play-prog {{ position: absolute; top: 0; bottom: 0; left: 0; width: 33%; background: var(--accent); border-radius: 999px; }}
+    .thumb-dot {{
+      position: absolute; top: 50%; left: 33%; transform: translate(-50%, -50%);
+      width: 14px; height: 14px; border-radius: 999px; background: #fff;
+      box-shadow: 0 0 0 3px var(--accent);
+    }}
+    .controls-row {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; }}
+    .ctrl-grp {{ display: flex; align-items: center; gap: 6px; }}
+    .ctrl-btn {{
+      padding: 7px 11px; border-radius: 8px; background: var(--surface-elevated);
+      border: 1px solid var(--border-strong); font-size: 12px; font-weight: 700; color: #f8fafc;
+    }}
+    .trim-panel {{
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 13px; border-radius: 10px; background: rgba(245, 158, 11, 0.10);
+      border: 1px solid rgba(245, 158, 11, 0.42);
+    }}
+    .trim-inputs {{ display: flex; align-items: center; gap: 9px; font-size: 12px; }}
+    .time-box {{
+      background: #0b0d10; border: 1px solid var(--border-strong); border-radius: 6px;
+      padding: 4px 9px; font-family: monospace; font-size: 12px; font-weight: 700; color: #fde68a;
+    }}
+    .lb-foot {{
+      padding: 12px 18px; background: var(--surface); border-top: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+    }}
+    </style></head><body>
+    <div class="canvas">
+      <div class="header-strip">
+        <div class="hero-tag">
+          <img src="data:image/png;base64,{ICON_B64}" />
+          <div>
+            <div class="hero-title">{t["headline"]}</div>
+            <div class="hero-sub">{t["sub"]}</div>
+          </div>
+        </div>
+        <div class="badge" style="background:rgba(29,155,240,0.16);border:1px solid rgba(29,155,240,0.45);color:#7dd3fc;padding:6px 12px;">{t["pill_top"]}</div>
+      </div>
+
+      <div class="shell">
+        <div class="mv-topbar">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <img src="data:image/png;base64,{ICON_B64}" style="width:26px;height:26px;border-radius:6px;" />
+            <span style="font-weight:800;font-size:15px;">iBaixador</span>
+          </div>
+          <div class="mv-segs">
+            <span class="mv-seg">{t["all"]}<span class="mv-cnt">14</span></span>
+            <span class="mv-seg">{t["videos"]}<span class="mv-cnt">4</span></span>
+            <span class="mv-seg on">{t["audio"]}<span class="mv-cnt">3</span></span>
+            <span class="mv-seg">{t["gifs"]}<span class="mv-cnt">2</span></span>
+            <span class="mv-seg">{t["images"]}<span class="mv-cnt">5</span></span>
+          </div>
+          <div class="mv-views">
+            <span class="mv-vtab on">{t["tab_page"]} 14</span>
+            <span class="mv-vtab">{t["tab_fav"]} 16</span>
+          </div>
+        </div>
+
+        <div class="body-grid">
+          <div class="side-queue">
+            <div class="queue-h">{t["queue_title"]}</div>
+            {''.join(track_rows)}
+            <div class="queue-note">
+              <strong style="color:#e2e8f0;">{"Folder organization:" if en else "Organização automática:"}</strong><br/>
+              Downloads/iBaixador/studio_waves/<br/>
+              {"Save full MP3 or trimmed clip segments directly from the player." if en else "Salve o MP3 completo ou apenas o trecho recortado direto do player."}
+            </div>
+          </div>
+
+          <div class="player-pane">
+            <div class="lb-music-hero">
+              <div class="lb-music-cover">{svg_album_art("synth")}</div>
+              <div class="lb-music-info">
+                <div class="lb-music-title">Midnight Orbital — Synthwave Mix</div>
+                <div class="lb-music-artist">@studio_waves · studio-waves.example</div>
+                <div class="lb-music-eq">
+                  <span class="b1"></span><span class="b2"></span><span class="b3"></span><span class="b4"></span><span class="b5"></span>
+                </div>
+                <div class="lb-music-tags">MP3 · 320 kbps · 03:24 · #synthwave #ambient #electronic</div>
+              </div>
+            </div>
+
+            <div class="deck">
+              <div class="timeline-row">
+                <span>01:08</span>
+                <div class="track">
+                  <div class="trim-range"></div>
+                  <div class="play-prog"></div>
+                  <div class="thumb-dot"></div>
+                </div>
+                <span style="color:var(--text-muted)">03:24</span>
+              </div>
+              <div class="controls-row">
+                <div class="ctrl-grp">
+                  <span class="ctrl-btn" style="background:var(--accent);border-color:transparent;">❚❚ Pause</span>
+                  <span class="ctrl-btn">■ Stop</span>
+                  <span class="ctrl-btn">↺ -10s</span>
+                  <span class="ctrl-btn">+10s ↻</span>
+                  <span class="ctrl-btn">🔊 100%</span>
+                </div>
+                <div class="ctrl-grp">
+                  <span class="ctrl-btn">1.0× ▾</span>
+                  <span class="ctrl-btn">10s ▾</span>
+                  <span class="btn btn-gold">{t["trim_btn"]}</span>
+                </div>
+              </div>
+              <div class="trim-panel">
+                <div class="trim-inputs">
+                  <span style="font-weight:700;color:#fcd34d;">{t["start_lbl"]}:</span>
+                  <span class="time-box">00:45</span>
+                  <span class="ctrl-btn" style="font-size:11px;padding:4px 8px;">{t["set_start"]}</span>
+                  <span style="font-weight:700;color:#fcd34d;margin-left:4px;">{t["end_lbl"]}:</span>
+                  <span class="time-box">01:30</span>
+                  <span class="ctrl-btn" style="font-size:11px;padding:4px 8px;">{t["set_end"]}</span>
+                </div>
+                <div class="ctrl-grp">
+                  <span class="btn" style="padding:5px 10px;font-size:11px;">▶ {t["preview"]}</span>
+                  <span class="btn btn-primary" style="padding:5px 11px;font-size:11px;">{t["dl_clip"]}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="lb-foot">
+          <div style="font-size:12px;color:var(--text-muted);">
+            MP3 · 320 kbps · 03:24 &nbsp; <span style="color:var(--accent);font-weight:600;">{t["open_orig"]}</span>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <span class="btn btn-gold">{t["fav"]}</span>
+            <span class="btn">{t["copy"]}</span>
+            <span class="btn btn-primary">{t["dl"]}</span>
+          </div>
+        </div>
+      </div>
+    </div></body></html>"""
+
+
 def build_promo(lang: str) -> str:
     en = lang == "en"
-    sub = "Media Gallery, X Post Capture & Favorites" if en else "Galeria de Mídias, Captura no X & Favoritos"
-    pill = "Videos · GIFs · Images · X.com" if en else "Vídeos · GIFs · Imagens · X.com"
+    sub = "Media Gallery, Music Player & Favorites" if en else "Galeria de Mídias, Player & Favoritos"
+    pill1 = "Videos · Audio · GIFs · Images" if en else "Vídeos · Áudio · GIFs · Imagens"
+    pill2 = "X.com · 1-Click Batch" if en else "X.com · Lote 1-Clique"
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
     * {{ box-sizing: border-box; }}
     html, body {{
@@ -1031,17 +1387,18 @@ def build_promo(lang: str) -> str:
         #0b0d10;
     }}
     .wrap {{
-      width: 440px; height: 280px; padding: 28px; display: flex; flex-direction: column;
+      width: 440px; height: 280px; padding: 26px; display: flex; flex-direction: column;
       justify-content: space-between; border: 1px solid rgba(255,255,255,0.08);
     }}
     .top {{ display: flex; align-items: center; gap: 14px; }}
     .top img {{ width: 58px; height: 58px; border-radius: 14px; box-shadow: 0 10px 24px rgba(0,0,0,0.5); }}
     .name {{ font-size: 28px; font-weight: 900; letter-spacing: -0.02em; }}
-    .sub {{ font-size: 14px; color: #cbd5e1; margin-top: 3px; font-weight: 600; }}
-    .pills {{ display: flex; gap: 8px; flex-wrap: wrap; }}
+    .sub {{ font-size: 13.5px; color: #cbd5e1; margin-top: 3px; font-weight: 600; }}
+    .pills {{ display: flex; gap: 7px; flex-wrap: nowrap; }}
     .pill {{
       background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
-      border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 700; color: #7dd3fc;
+      border-radius: 999px; padding: 6px 10px; font-size: 11px; font-weight: 700; color: #7dd3fc;
+      white-space: nowrap;
     }}
     </style></head><body>
     <div class="wrap">
@@ -1053,8 +1410,8 @@ def build_promo(lang: str) -> str:
         </div>
       </div>
       <div class="pills">
-        <span class="pill">{pill}</span>
-        <span class="pill" style="color:#fcd34d;border-color:rgba(245,158,11,0.4);">1-Click Batch</span>
+        <span class="pill">{pill1}</span>
+        <span class="pill" style="color:#fcd34d;border-color:rgba(245,158,11,0.4);">{pill2}</span>
       </div>
     </div></body></html>"""
 
@@ -1093,6 +1450,8 @@ def main() -> None:
         ("03-x-post-capture-pt.png", build_screen_3("pt_BR"), 1280, 800),
         ("04-favorites-en.png", build_screen_4("en"), 1280, 800),
         ("04-favorites-pt.png", build_screen_4("pt_BR"), 1280, 800),
+        ("05-audio-music-player-en.png", build_screen_5("en"), 1280, 800),
+        ("05-audio-music-player-pt.png", build_screen_5("pt_BR"), 1280, 800),
         ("promo-440x280-en.png", build_promo("en"), 440, 280),
         ("promo-440x280-pt.png", build_promo("pt_BR"), 440, 280),
     ]

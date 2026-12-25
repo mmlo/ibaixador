@@ -23,16 +23,16 @@
 
 - **Descrição\*:**
 ```text
-iBaixador turns any web page into a clean, organized media gallery — separating Videos, GIFs, and Images so you can preview, bookmark, and download everything in a few clicks.
+iBaixador turns any web page into a clean, organized media gallery — separating Videos, Audio, GIFs, and Images so you can preview, bookmark, and download everything in a few clicks.
 
-Built with first-class support for X.com (Twitter) and designed to work seamlessly across blogs, forums, Reddit, portfolios, and media-rich web pages.
+Built with first-class support for X.com (Twitter) and Instagram (Reels, carousels, posts, and profiles), and designed to work seamlessly across blogs, forums, Reddit, portfolios, and HTML5 audio/media web pages.
 
 KEY FEATURES
-• Smart Media Gallery (Popup, Side Panel & Full Tab): View all videos, GIFs, and images from the active page organized by type, with resolution and duration badges.
+• Smart Media Gallery (Popup, Side Panel & Full Tab): View all videos, audio tracks, GIFs, and images from the active page organized by type, with resolution and duration badges.
 • Smart Noise Filtering: Automatically ignores tiny avatars, UI icons, and decorative assets (configurable minimum size, default 150 px).
-• Built-in Lightbox & Pro Video Player: Preview images, animated GIFs, and videos right inside the gallery with timeline scrubbing, skip forward/backward, playback speed, and quality selection.
+• Built-in Lightbox, Music Player & Pro Video Player: Preview images, animated GIFs, audio tracks (album art, equalizer, playback speed, and MP3 clip trimmer), and videos right inside the gallery with timeline scrubbing, skip forward/backward, playback speed, clip trimming, and quality selection.
 • Clean X.com Post Capture (PNG): Capture any post on X.com as a crisp PNG image with one click — directly from the post action bar or from the gallery.
-• Batch Selection & Organized Downloads: Select individual items or download an entire tab at once, track already-downloaded media, and organize files automatically into per-site folders (e.g., Downloads/iBaixador/x/, reddit/) or a custom local folder.
+• Batch Selection & Organized Downloads: Select individual items or download an entire tab at once, track already-downloaded media, and organize files automatically into per-site folders (e.g., Downloads/iBaixador/x/, instagram/, reddit/) or a custom local folder.
 • Multi-Site Favorites Manager: Save favorite media and posts from any website with offline WebP thumbnails, original page links, site icons, collections, custom tags, personal notes, and JSON export/import backup.
 • 100% Local & Private: All favorites, thumbnails, download history, and preferences stay strictly on your device. No account required, no tracking, no analytics.
 
@@ -45,6 +45,8 @@ DEVELOPER & SUPPORT
 • Questions & Support Group: https://t.me/iBaixador
 ```
 
+- **Ícone da Store (`128x128`):**
+  - `icons/icon128.png`
 - **Campos extras:**
   - **URL da página inicial:** `https://t.me/iBaixadorBOT`
   - **URL do suporte:** `https://t.me/iBaixador`
@@ -53,6 +55,7 @@ DEVELOPER & SUPPORT
   2. `store-assets/02-x-player-trim-en.png`
   3. `store-assets/03-x-post-capture-en.png`
   4. `store-assets/04-favorites-en.png`
+  5. `store-assets/05-audio-music-player-en.png`
 - **Bloco promocional pequeno (`440x280`):**
   - `store-assets/promo-440x280-en.png`
 
@@ -62,16 +65,16 @@ DEVELOPER & SUPPORT
 
 - **Descrição\*:**
 ```text
-O iBaixador transforma qualquer página web em uma galeria limpa e organizada — separando Vídeos, GIFs e Imagens para você visualizar, favoritar e baixar tudo em poucos cliques.
+O iBaixador transforma qualquer página web em uma galeria limpa e organizada — separando Vídeos, Áudio, GIFs e Imagens para você visualizar, favoritar e baixar tudo em poucos cliques.
 
-Criado com suporte completo para o X.com (Twitter) e projetado para funcionar em blogs, fóruns, Reddit, portfólios e páginas ricas em mídia.
+Criado com suporte completo para o X.com (Twitter) e Instagram (Reels, carrosséis, posts e perfis), e projetado para funcionar em blogs, fóruns, Reddit, portfólios e páginas de áudio/mídia HTML5.
 
 PRINCIPAIS RECURSOS
-• Galeria Inteligente (Popup, Painel Lateral e Tela Cheia): Liste vídeos, GIFs e imagens da página atual separados por categoria, com selos de resolução e duração.
+• Galeria Inteligente (Popup, Painel Lateral e Tela Cheia): Liste vídeos, faixas de áudio, GIFs e imagens da página atual separados por categoria, com selos de resolução e duração.
 • Filtro Inteligente de Assets: Ignora automaticamente avatares pequenos, ícones de interface e elementos decorativos (tamanho mínimo configurável, padrão 150 px).
-• Visualizador Lightbox e Player Integrado: Visualize imagens, GIFs animados e vídeos diretamente na galeria com linha do tempo, avançar/voltar segundos, controle de velocidade e seleção de qualidade.
+• Visualizador Lightbox, Player de Música e Player de Vídeo Integrados: Visualize imagens, GIFs animados, faixas de áudio (capa do álbum, equalizer, controle de velocidade e recorte em MP3) e vídeos diretamente na galeria com linha do tempo, avançar/voltar segundos, controle de velocidade, recorte de trechos e seleção de qualidade.
 • Captura de Posts do X.com (PNG): Capture qualquer post do X.com em imagem PNG nítida com um clique — direto no botão do post ou pela galeria.
-• Download em Lote e Pastas por Site: Selecione os itens desejados ou baixe a aba inteira de uma vez, marque o que já foi baixado e organize tudo automaticamente por site (ex.: Downloads/iBaixador/x/, reddit/) ou em uma pasta personalizada no PC.
+• Download em Lote e Pastas por Site: Selecione os itens desejados ou baixe a aba inteira de uma vez, marque o que já foi baixado e organize tudo automaticamente por site (ex.: Downloads/iBaixador/x/, instagram/, reddit/) ou em uma pasta personalizada no PC.
 • Favoritos Multi-Site: Salve mídias e links favoritos de qualquer site com miniatura offline em WebP, link original da página, ícone do site, coleções, tags personalizadas, anotações e backup/restauração em JSON.
 • 100% Local e Privado: Todos os favoritos, miniaturas, histórico de downloads e preferências ficam apenas no seu navegador. Sem conta, sem rastreamento e sem telemetria.
 
@@ -89,6 +92,7 @@ DESENVOLVEDOR E SUPORTE
   2. `store-assets/02-x-player-trim-pt.png`
   3. `store-assets/03-x-post-capture-pt.png`
   4. `store-assets/04-favorites-pt.png`
+  5. `store-assets/05-audio-music-player-pt.png`
 - **Bloco promocional pequeno localizado (se aplicável):**
   - `store-assets/promo-440x280-pt.png`
 
