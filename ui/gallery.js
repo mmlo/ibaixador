@@ -1,3 +1,4 @@
+import '../shared/browser-compat.js';
 import '../shared/site-registry.js';
 import '../shared/media-utils.js';
 import { downloadHlsToBlob } from '../shared/hls-downloader.js';
@@ -21,8 +22,47 @@ import {
   writeBlobToCustomDir,
 } from '../shared/folder-writer.js';
 
+const B = globalThis.IBaixadorBrowser;
+const ext = B.getExtApi();
 const U = globalThis.IBaixadorUtils;
 const Sites = globalThis.IBaixadorSites;
+
+const pendingUiBlobUrlsByDownloadId = new Map();
+
+function revokeUiBlobUrl(downloadId) {
+  const entry = pendingUiBlobUrlsByDownloadId.get(downloadId);
+  if (!entry) return;
+  pendingUiBlobUrlsByDownloadId.delete(downloadId);
+  if (entry.timerId) clearTimeout(entry.timerId);
+  try {
+    URL.revokeObjectURL(entry.blobUrl);
+  } catch {
+    // ignore
+  }
+}
+
+function trackUiBlobUrl(downloadId, blobUrl) {
+  if (typeof downloadId !== 'number') {
+    setTimeout(() => {
+      try {
+        URL.revokeObjectURL(blobUrl);
+      } catch {
+        // ignore
+      }
+    }, 5 * 60 * 1000);
+    return;
+  }
+  const timerId = setTimeout(() => revokeUiBlobUrl(downloadId), 5 * 60 * 1000);
+  pendingUiBlobUrlsByDownloadId.set(downloadId, { blobUrl, timerId });
+}
+
+ext?.downloads?.onChanged?.addListener?.((delta) => {
+  if (!delta || typeof delta.id !== 'number') return;
+  const st = delta.state?.current;
+  if (st === 'complete' || st === 'interrupted') {
+    revokeUiBlobUrl(delta.id);
+  }
+});
 
 const params = new URLSearchParams(location.search);
 const mode = ['popup', 'sidepanel', 'tab'].includes(params.get('mode')) ? params.get('mode') : 'popup';
@@ -41,8 +81,10 @@ const state = {
   windowId: null,
   pageUrl: '',
   pageTitle: '',
+  pageFaviconUrl: '',
   site: '',
   supported: true,
+  missingHostPermission: false,
   error: '',
   sunoProtectedCount: 0,
   items: [],
@@ -122,6 +164,7 @@ const helperStatusDot = document.getElementById('helper-status-dot');
 const helperStatusText = document.getElementById('helper-status-text');
 const btnCheckHelper = document.getElementById('btn-check-helper');
 const optUseBrowserCookies = document.getElementById('opt-use-browser-cookies');
+const optUseBrowserCookiesLabel = document.getElementById('opt-use-browser-cookies-label');
 const optFavAutoDl = document.getElementById('opt-fav-auto-dl');
 const optMinImageSize = document.getElementById('opt-min-image-size');
 const optXCaptureBtn = document.getElementById('opt-x-capture-btn');
@@ -281,7 +324,7 @@ async function decryptSunoItem(item, { force = false } = {}) {
 
   const url = getSelectedUrlForItem(item);
   const task = (async () => {
-    const resp = await chrome.runtime.sendMessage({
+    const resp = await ext.runtime.sendMessage({
       type: 'DECRYPT_SUNO_AUDIO',
       clipId,
       url: /^https?:\/\//i.test(url) ? url : '',
@@ -381,7 +424,7 @@ function renderHelperStatus() {
 }
 
 async function checkHelperHealth(silent = true) {
-  const res = await chrome.runtime.sendMessage({ type: 'HELPER_HEALTH' }).catch(() => null);
+  const res = await ext.runtime.sendMessage({ type: 'HELPER_HEALTH' }).catch(() => null);
   state.helper = {
     checked: true,
     online: Boolean(res?.ok),
@@ -492,7 +535,7 @@ async function probeYtDlpItem(item, force = false) {
   }
   state.probedUrls.add(targetUrl);
 
-  const res = await chrome.runtime.sendMessage({
+  const res = await ext.runtime.sendMessage({
     type: 'HELPER_PROBE',
     url: targetUrl,
     fallbackUrl: item.hlsUrl || '',
@@ -509,7 +552,7 @@ async function probeYtDlpItem(item, force = false) {
         if (force) {
           const errStr = String(res?.error || '');
           if (/auth|cookie|sign in|login/i.test(errStr)) {
-            showToast('Este site exige sessão autenticada. Ative "Usar cookies do Chrome" em Configurações e tente novamente.', 'error');
+            showToast(`Este site exige sessão autenticada. Ative "Usar cookies do ${B.getBrowserLabel()}" em Configurações e tente novamente.`, 'error');
           } else {
             showToast(errStr || 'Não foi possível carregar o player deste vídeo.', 'error');
           }
@@ -560,7 +603,7 @@ async function probePageViaLocalEngine() {
     return;
   }
   showToast('Analisando vídeo da página via motor local...');
-  const res = await chrome.runtime.sendMessage({
+  const res = await ext.runtime.sendMessage({
     type: 'HELPER_PROBE',
     url: state.pageUrl,
     useCookies: state.settings.useBrowserCookies,
@@ -731,15 +774,24 @@ function updateBatchBar() {
 }
 
 function renderDirStatus() {
+  const segs = [];
+  if (state.settings.baseSubfolder.trim()) segs.push(state.settings.baseSubfolder.trim());
+  if (state.settings.organizeBySite) segs.push('<site>');
+  if (state.settings.organizeByAuthor) segs.push('<autor>');
+
+  if (!B.supportsDirectoryPicker()) {
+    btnPickDir.hidden = true;
+    btnResetDir.hidden = true;
+    dirStatusEl.textContent = `Pasta ${B.getBrowserLabel()}: Downloads/${segs.length ? `${segs.join('/')}/` : ''} (personalize a subpasta abaixo ou ative "Perguntar onde salvar")`;
+    return;
+  }
+
+  btnPickDir.hidden = false;
   if (state.customDirHandle) {
     dirStatusEl.textContent = `Pasta no PC: ${state.customDirHandle.name}/${state.settings.organizeBySite ? '<site>/' : ''}`;
     btnResetDir.hidden = false;
   } else {
-    const segs = [];
-    if (state.settings.baseSubfolder.trim()) segs.push(state.settings.baseSubfolder.trim());
-    if (state.settings.organizeBySite) segs.push('<site>');
-    if (state.settings.organizeByAuthor) segs.push('<autor>');
-    dirStatusEl.textContent = `Padrão Chrome: Downloads/${segs.length ? `${segs.join('/')}/` : ''}`;
+    dirStatusEl.textContent = `Padrão ${B.getBrowserLabel()}: Downloads/${segs.length ? `${segs.join('/')}/` : ''}`;
     btnResetDir.hidden = true;
   }
 }
@@ -747,6 +799,40 @@ function renderDirStatus() {
 function renderContextBanner() {
   contextBanner.replaceChildren();
   contextBanner.hidden = true;
+
+  if (state.missingHostPermission) {
+    const textSpan = document.createElement('span');
+    textSpan.className = 'banner-text';
+    textSpan.textContent = 'No Firefox, autorize o acesso aos sites para detectar mídias automaticamente em todas as páginas.';
+    const actionsDiv = document.createElement('div');
+    actionsDiv.className = 'banner-actions';
+    const allowBtn = document.createElement('button');
+    allowBtn.type = 'button';
+    allowBtn.className = 'primary-btn';
+    allowBtn.textContent = 'Permitir acesso aos sites';
+    allowBtn.addEventListener('click', () => {
+      if (!ext.permissions?.request) return;
+      ext.permissions
+        .request({ origins: ['<all_urls>'] })
+        .then((granted) => {
+          if (granted) {
+            state.missingHostPermission = false;
+            renderContextBanner();
+            loadMedia('RESCAN_TAB');
+          } else {
+            showToast('Permissão não concedida. Autorize em about:addons para detecção automática.', 'error');
+          }
+        })
+        .catch((err) => {
+          showToast(String(err?.message || err), 'error');
+        });
+    });
+    actionsDiv.appendChild(allowBtn);
+    contextBanner.append(textSpan, actionsDiv);
+    contextBanner.hidden = false;
+    return;
+  }
+
   if (!state.supported) return;
 
   const hasUnresolved = state.items.some((i) => i.needsResolve && (!state.showAuxiliary && !i.isAuxiliary));
@@ -798,7 +884,7 @@ function renderContextBanner() {
     reloadBtn.className = 'ghost-btn';
     reloadBtn.textContent = 'Recarregar aba';
     reloadBtn.addEventListener('click', () => {
-      chrome.runtime.sendMessage({ type: 'RELOAD_SOURCE_TAB', tabId: state.tabId });
+      ext.runtime.sendMessage({ type: 'RELOAD_SOURCE_TAB', tabId: state.tabId });
       showToast('Recarregando aba para capturar streams...');
     });
     actionsDiv.appendChild(reloadBtn);
@@ -835,7 +921,7 @@ function renderContextBanner() {
       const targetUrl = isVideoFilter
         ? `https://x.com/${username}/media`
         : `https://x.com/${username}/media?filter=video`;
-      chrome.runtime.sendMessage({ type: 'NAVIGATE_SOURCE_TAB', tabId: state.tabId, url: targetUrl });
+      ext.runtime.sendMessage({ type: 'NAVIGATE_SOURCE_TAB', tabId: state.tabId, url: targetUrl });
       showToast(isVideoFilter ? 'Abrindo Fotos no X...' : 'Abrindo Vídeos no X...');
     });
     actionsDiv.appendChild(switchBtn);
@@ -980,7 +1066,7 @@ function attachImageWithFallback(imgEl, rawSrc, refererUrl, onFinalFailure) {
         fail();
         return;
       }
-      chrome.runtime
+      ext.runtime
         .sendMessage({
           type: 'FETCH_IMAGE_WITH_REFERER',
           url: rawSrc,
@@ -1457,9 +1543,9 @@ function createFavoriteCard(fav, visibleIndex) {
     showBtn.title = fav.localPath || dlRecord?.localPath || 'Mostrar arquivo na pasta';
     showBtn.addEventListener('click', () => {
       if (localAbsPath) {
-        chrome.runtime.sendMessage({ type: 'HELPER_OPEN_FILE', path: localAbsPath });
+        ext.runtime.sendMessage({ type: 'HELPER_OPEN_FILE', path: localAbsPath });
       } else {
-        chrome.runtime.sendMessage({
+        ext.runtime.sendMessage({
           type: 'SHOW_DOWNLOAD_IN_FOLDER',
           downloadId: chromeDlId,
         });
@@ -1544,6 +1630,16 @@ function renderFavorites() {
 
 async function buildFavoriteRecordFromGalleryItem(item) {
   const siteInfo = Sites.resolveSiteInfo(item.postUrl || item.site || state.pageUrl || item.url);
+  const pageSiteInfo = state.pageUrl ? Sites.resolveSiteInfo(state.pageUrl) : null;
+  const sameDomain = Boolean(
+    state.pageFaviconUrl &&
+    pageSiteInfo &&
+    pageSiteInfo.siteDomain &&
+    pageSiteInfo.siteDomain === siteInfo.siteDomain
+  );
+  const fallbackFaviconUrl = sameDomain
+    ? state.pageFaviconUrl
+    : siteInfo.fallbackFaviconUrl;
   const previewSrc = item.previewUrl || item.posterUrl || (item.kind === 'image' ? item.url : '');
   const thumbDataUrl = previewSrc && previewSrc.startsWith('data:image/')
     ? previewSrc
@@ -1555,6 +1651,7 @@ async function buildFavoriteRecordFromGalleryItem(item) {
     kind: item.source === 'post-capture' ? 'post-capture' : item.kind,
     engine: item.engine || '',
     ...siteInfo,
+    fallbackFaviconUrl,
     pageUrl: item.postUrl || state.pageUrl || item.url,
     mediaUrl: getSelectedUrlForItem(item),
     previewUrl: previewSrc,
@@ -1626,6 +1723,7 @@ async function favoriteCurrentPage() {
     id: pageId,
     kind: primaryCandidate?.kind || 'video',
     ...siteInfo,
+    fallbackFaviconUrl: state.pageFaviconUrl || siteInfo.fallbackFaviconUrl,
     pageUrl: state.pageUrl,
     mediaUrl: primaryCandidate ? getSelectedUrlForItem(primaryCandidate) : '',
     previewUrl: previewSrc,
@@ -1694,7 +1792,7 @@ function closeFavoriteModal() {
   state.editingFavId = null;
 }
 
-// --- Downloads (Custom PC Folder + Chrome Downloads Fallback) ---
+// --- Downloads (Custom PC Folder + Browser Downloads Fallback) ---
 
 function toggleSelection(id, isShift) {
   const visible = getFilteredItems(false);
@@ -1757,7 +1855,7 @@ async function downloadViaLocalEngine(item, selectedVariant, chosenUrl, segs, bt
     if (extraOpts.directClip) dlPayload.directClip = true;
   }
 
-  const startRes = await chrome.runtime.sendMessage(dlPayload);
+  const startRes = await ext.runtime.sendMessage(dlPayload);
 
   if (!startRes?.ok || !startRes.jobId) {
     throw new Error(startRes?.error || 'Falha ao iniciar download no motor local.');
@@ -1768,14 +1866,14 @@ async function downloadViaLocalEngine(item, selectedVariant, chosenUrl, segs, bt
 
   while (true) {
     if (signal?.aborted) {
-      await chrome.runtime.sendMessage({ type: 'HELPER_CANCEL_JOB', jobId }).catch(() => {});
+      await ext.runtime.sendMessage({ type: 'HELPER_CANCEL_JOB', jobId }).catch(() => {});
       const abortErr = new Error('Aborted');
       abortErr.name = 'AbortError';
       throw abortErr;
     }
 
     await new Promise((r) => setTimeout(r, 550));
-    const poll = await chrome.runtime.sendMessage({
+    const poll = await ext.runtime.sendMessage({
       type: 'HELPER_JOB_STATUS',
       jobId,
       itemId: item.id,
@@ -1946,22 +2044,36 @@ async function downloadSingleItem(item, btnEl, signal) {
       const customRes = await tryWriteToCustomFolder(segs, blob, signal);
       if (customRes) {
         recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+      } else if (B.isFirefox()) {
+        const dlRes = await ext.runtime.sendMessage({
+          type: 'DOWNLOAD_MEDIA',
+          url: decrypted.dataUrl,
+          item: { ...item, ext: decrypted.ext, filename: segs.filename, sunoClipId: '', sunoEncrypted: false },
+          settings: state.settings,
+          saveAs: state.settings.saveAs,
+        });
+        if (!dlRes?.ok) throw new Error(dlRes?.error || 'Falha no download.');
+        downloadId = dlRes.downloadId;
+        recordedPath = dlRes.filename;
       } else {
         const objUrl = URL.createObjectURL(blob);
-        const dlRes = await chrome.runtime.sendMessage({
+        const dlRes = await ext.runtime.sendMessage({
           type: 'DOWNLOAD_MEDIA',
           url: objUrl,
           item: { ...item, ext: decrypted.ext, filename: segs.filename, sunoClipId: '', sunoEncrypted: false },
           settings: state.settings,
           saveAs: state.settings.saveAs,
         });
-        setTimeout(() => URL.revokeObjectURL(objUrl), 8000);
-        if (!dlRes?.ok) throw new Error(dlRes?.error || 'Falha no download.');
+        if (!dlRes?.ok) {
+          try { URL.revokeObjectURL(objUrl); } catch { /* ignore */ }
+          throw new Error(dlRes?.error || 'Falha no download.');
+        }
+        trackUiBlobUrl(dlRes.downloadId, objUrl);
         downloadId = dlRes.downloadId;
         recordedPath = dlRes.filename;
       }
     } else if (chosenUrl.startsWith('blob:')) {
-      const resp = await chrome.tabs.sendMessage(state.tabId, {
+      const resp = await ext.tabs.sendMessage(state.tabId, {
         type: 'FETCH_BLOB_DATA_URL',
         url: chosenUrl,
         filename: segs.filename,
@@ -1972,7 +2084,7 @@ async function downloadSingleItem(item, btnEl, signal) {
         if (customRes) {
           recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
         } else {
-          const dlRes = await chrome.runtime.sendMessage({
+          const dlRes = await ext.runtime.sendMessage({
             type: 'DOWNLOAD_MEDIA',
             url: resp.dataUrl,
             item,
@@ -2008,15 +2120,18 @@ async function downloadSingleItem(item, btnEl, signal) {
         recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
       } else {
         const objUrl = URL.createObjectURL(hls.blob);
-        const dlRes = await chrome.runtime.sendMessage({
+        const dlRes = await ext.runtime.sendMessage({
           type: 'DOWNLOAD_MEDIA',
           url: objUrl,
           item: { ...item, ext: hls.ext, filename: patchedSegs.filename },
           settings: state.settings,
           saveAs: state.settings.saveAs,
         });
-        setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
-        if (!dlRes?.ok) throw new Error(dlRes?.error || 'Falha no download HLS.');
+        if (!dlRes?.ok) {
+          try { URL.revokeObjectURL(objUrl); } catch { /* ignore */ }
+          throw new Error(dlRes?.error || 'Falha no download HLS.');
+        }
+        trackUiBlobUrl(dlRes.downloadId, objUrl);
         downloadId = dlRes.downloadId;
         recordedPath = dlRes.filename;
       }
@@ -2025,7 +2140,7 @@ async function downloadSingleItem(item, btnEl, signal) {
       if (customRes) {
         recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
       } else {
-        const dlRes = await chrome.runtime.sendMessage({
+        const dlRes = await ext.runtime.sendMessage({
           type: 'DOWNLOAD_MEDIA',
           url: chosenUrl,
           item,
@@ -2632,7 +2747,7 @@ function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hlsUrl = '
   on(stepSelect, 'change', () => {
     const nextStep = Number(stepSelect.value) || 10;
     state.settings.seekStepSec = nextStep;
-    chrome.storage.local.set({ seekStepSec: nextStep });
+    ext.storage.local.set({ seekStepSec: nextStep });
     updateStepButtons();
   });
   on(speedBtn, 'click', () => {
@@ -3196,7 +3311,7 @@ function mountCustomAudioPlayer(item, audioSrc) {
   on(stepSelect, 'change', () => {
     const s = Number(stepSelect.value) || 10;
     state.settings.seekStepSec = s;
-    chrome.storage.local.set({ seekStepSec: s });
+    ext.storage.local.set({ seekStepSec: s });
     updateStepButtons();
   });
   on(speedBtn, 'click', () => { speedIdx = (speedIdx + 1) % speeds.length; audioEl.playbackRate = speeds[speedIdx]; speedBtn.textContent = `${speeds[speedIdx]}×`; });
@@ -3304,13 +3419,30 @@ function renderLightboxMedia(item, opts = {}) {
 
   if (item.sunoEncrypted && (item.kind === 'audio' || item.kind === 'video')) {
     const itemId = item.id;
+    const mountDecryptedSuno = (decrypted) => {
+      const playbackUrl = URL.createObjectURL(dataUrlToBlob(decrypted.dataUrl));
+      if (item.kind === 'audio') {
+        mountCustomAudioPlayer(item, playbackUrl);
+      } else {
+        mountCustomVideoPlayer(item, { videoSrc: playbackUrl, audioSrc: '', mode: 'direct' });
+      }
+      const prevCleanup = state.activeLightboxCleanup;
+      state.activeLightboxCleanup = () => {
+        try {
+          prevCleanup?.();
+        } finally {
+          try {
+            URL.revokeObjectURL(playbackUrl);
+          } catch {
+            // ignore
+          }
+        }
+      };
+    };
+
     const cached = sunoDecryptCache.get(getSunoClipId(item));
     if (cached) {
-      if (item.kind === 'audio') {
-        mountCustomAudioPlayer(item, cached.dataUrl);
-      } else {
-        mountCustomVideoPlayer(item, { videoSrc: cached.dataUrl, audioSrc: '', mode: 'direct' });
-      }
+      mountDecryptedSuno(cached);
       return;
     }
 
@@ -3321,11 +3453,7 @@ function renderLightboxMedia(item, opts = {}) {
       .then((decrypted) => {
         if (state.lightboxItemId !== itemId) return;
         cleanupLightboxMedia();
-        if (item.kind === 'audio') {
-          mountCustomAudioPlayer(item, decrypted.dataUrl);
-        } else {
-          mountCustomVideoPlayer(item, { videoSrc: decrypted.dataUrl, audioSrc: '', mode: 'direct' });
-        }
+        mountDecryptedSuno(decrypted);
       })
       .catch((err) => {
         if (state.lightboxItemId !== itemId) return;
@@ -3482,6 +3610,7 @@ function applyPayload(payload) {
   state.sunoProtectedCount = Number(payload.sunoProtectedCount) || 0;
   state.pageUrl = payload.pageUrl || '';
   state.pageTitle = payload.pageTitle || '';
+  if (payload.pageFaviconUrl !== undefined) state.pageFaviconUrl = payload.pageFaviconUrl || '';
   state.site = payload.site || '';
   state.items = (Array.isArray(payload.items) ? payload.items : []).map((it) => {
     const targetUrl = it.postUrl || it.url || '';
@@ -3503,7 +3632,7 @@ function applyPayload(payload) {
 }
 
 async function loadMedia(messageType = 'GET_TAB_MEDIA') {
-  const res = await chrome.runtime.sendMessage({
+  const res = await ext.runtime.sendMessage({
     type: messageType,
     tabId: state.tabId,
   });
@@ -3518,7 +3647,7 @@ async function loadFavoritesAndDownloads() {
 }
 
 async function loadSettings() {
-  const stored = await chrome.storage.local.get({
+  const stored = await ext.storage.local.get({
     baseSubfolder: 'iBaixador',
     organizeBySite: true,
     organizeByAuthor: false,
@@ -3547,7 +3676,7 @@ async function loadSettings() {
 
 async function removeGalleryItems(ids, alsoClearHistory = false) {
   if (!Array.isArray(ids) || ids.length === 0) return;
-  const res = await chrome.runtime.sendMessage({
+  const res = await ext.runtime.sendMessage({
     type: 'REMOVE_TAB_ITEMS',
     tabId: state.tabId,
     ids,
@@ -3608,7 +3737,7 @@ async function triggerXPostCapture(postId = '') {
   if (!state.tabId) return;
   showToast('Capturando post do X.com...');
   try {
-    const res = await chrome.runtime.sendMessage({
+    const res = await ext.runtime.sendMessage({
       type: 'CAPTURE_X_POST_FROM_GALLERY',
       tabId: state.tabId,
       postId,
@@ -3746,27 +3875,17 @@ btnRescan.addEventListener('click', async () => {
 btnEmptyRescan.addEventListener('click', () => btnRescan.click());
 
 btnFulltab.addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({ type: 'OPEN_GALLERY_TAB', tabId: state.tabId, view: state.view });
+  await ext.runtime.sendMessage({ type: 'OPEN_GALLERY_TAB', tabId: state.tabId, view: state.view });
   if (mode === 'popup') window.close();
 });
 
 btnSidepanel.addEventListener('click', () => {
-  if (!chrome.sidePanel?.open) {
-    showToast('Painel lateral indisponível nesta versão do Chrome.', 'error');
-    return;
-  }
-  const target = state.tabId
-    ? { tabId: state.tabId }
-    : state.windowId
-      ? { windowId: state.windowId }
-      : null;
-  if (!target) {
-    showToast('Nenhuma janela ou aba ativa detectada para abrir o painel lateral.', 'error');
+  if (!B.hasSidebarApi()) {
+    showToast(`Painel lateral indisponível nesta versão do ${B.getBrowserLabel()}.`, 'error');
     return;
   }
   try {
-    chrome.sidePanel
-      .open(target)
+    B.openSidebar({ tabId: state.tabId, windowId: state.windowId })
       .then(() => {
         if (mode === 'popup') window.close();
       })
@@ -3795,7 +3914,7 @@ document.addEventListener('click', (e) => {
 // Settings Handlers
 btnPickDir.addEventListener('click', async () => {
   if (mode === 'popup') {
-    await chrome.runtime.sendMessage({ type: 'OPEN_GALLERY_TAB', tabId: state.tabId, action: 'pick-dir' });
+    await ext.runtime.sendMessage({ type: 'OPEN_GALLERY_TAB', tabId: state.tabId, action: 'pick-dir' });
     window.close();
     return;
   }
@@ -3815,62 +3934,62 @@ btnResetDir.addEventListener('click', async () => {
   await clearSavedDirHandle();
   state.customDirHandle = null;
   renderDirStatus();
-  showToast('Voltando para a pasta Downloads padrão do Chrome.');
+  showToast(`Voltando para a pasta Downloads padrão do ${B.getBrowserLabel()}.`);
 });
 
 optBaseSubfolder.addEventListener('input', () => {
   state.settings.baseSubfolder = optBaseSubfolder.value;
-  chrome.storage.local.set({ baseSubfolder: optBaseSubfolder.value });
+  ext.storage.local.set({ baseSubfolder: optBaseSubfolder.value });
   renderDirStatus();
 });
 
 optOrganizeSite.addEventListener('change', () => {
   state.settings.organizeBySite = optOrganizeSite.checked;
-  chrome.storage.local.set({ organizeBySite: optOrganizeSite.checked });
+  ext.storage.local.set({ organizeBySite: optOrganizeSite.checked });
   renderDirStatus();
 });
 
 optOrganizeAuthor.addEventListener('change', () => {
   state.settings.organizeByAuthor = optOrganizeAuthor.checked;
-  chrome.storage.local.set({ organizeByAuthor: optOrganizeAuthor.checked });
+  ext.storage.local.set({ organizeByAuthor: optOrganizeAuthor.checked });
   renderDirStatus();
 });
 
 optSaveAs.addEventListener('change', () => {
   state.settings.saveAs = optSaveAs.checked;
-  chrome.storage.local.set({ saveAs: optSaveAs.checked });
+  ext.storage.local.set({ saveAs: optSaveAs.checked });
 });
 
 btnCheckHelper?.addEventListener('click', () => checkHelperHealth(false));
 
 optUseBrowserCookies?.addEventListener('change', () => {
   state.settings.useBrowserCookies = optUseBrowserCookies.checked;
-  chrome.storage.local.set({ useBrowserCookies: optUseBrowserCookies.checked });
+  ext.storage.local.set({ useBrowserCookies: optUseBrowserCookies.checked });
 });
 
 optFavAutoDl.addEventListener('change', () => {
   state.settings.favoriteAutoDownload = optFavAutoDl.value;
-  chrome.storage.local.set({ favoriteAutoDownload: optFavAutoDl.value });
+  ext.storage.local.set({ favoriteAutoDownload: optFavAutoDl.value });
 });
 
 optMinImageSize?.addEventListener('change', () => {
   const val = Number(optMinImageSize.value);
   state.settings.minImageSize = Number.isFinite(val) ? val : 150;
-  chrome.storage.local.set({ minImageSize: state.settings.minImageSize });
+  ext.storage.local.set({ minImageSize: state.settings.minImageSize });
   renderGallery();
 });
 
 optXCaptureBtn.addEventListener('change', () => {
   state.settings.xCaptureButtonEnabled = optXCaptureBtn.checked;
-  chrome.storage.local.set({ xCaptureButtonEnabled: optXCaptureBtn.checked });
+  ext.storage.local.set({ xCaptureButtonEnabled: optXCaptureBtn.checked });
   if (state.tabId) {
-    chrome.tabs.sendMessage(state.tabId, { type: 'SET_X_CAPTURE_BUTTON', visible: optXCaptureBtn.checked }).catch(() => {});
+    ext.tabs.sendMessage(state.tabId, { type: 'SET_X_CAPTURE_BUTTON', visible: optXCaptureBtn.checked }).catch(() => {});
   }
 });
 
 optXCaptureAutoDl.addEventListener('change', () => {
   state.settings.xCaptureAutoDownload = optXCaptureAutoDl.checked;
-  chrome.storage.local.set({ xCaptureAutoDownload: optXCaptureAutoDl.checked });
+  ext.storage.local.set({ xCaptureAutoDownload: optXCaptureAutoDl.checked });
 });
 
 // Favorites Filter Listeners
@@ -3910,7 +4029,19 @@ btnExportFavs.addEventListener('click', async () => {
   showToast('Favoritos exportados em JSON.', 'success');
 });
 
-btnImportFavs.addEventListener('click', () => inputImportFavs.click());
+btnImportFavs.addEventListener('click', async () => {
+  if (B.isFirefox() && mode === 'popup') {
+    await ext.runtime.sendMessage({
+      type: 'OPEN_GALLERY_TAB',
+      tabId: state.tabId,
+      view: 'favorites',
+      action: 'import-favs',
+    });
+    window.close();
+    return;
+  }
+  inputImportFavs.click();
+});
 inputImportFavs.addEventListener('change', async () => {
   const file = inputImportFavs.files?.[0];
   if (!file) return;
@@ -4077,7 +4208,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((msg) => {
+ext.runtime.onMessage.addListener((msg) => {
   if (msg?.type === 'MEDIA_UPDATED' && msg.tabId === state.tabId && msg.payload) {
     applyPayload({ ...msg.payload, supported: true });
   } else if (msg?.type === 'FAVORITES_UPDATED') {
@@ -4088,11 +4219,19 @@ chrome.runtime.onMessage.addListener((msg) => {
   }
 });
 
-if (mode === 'sidepanel' && chrome.tabs?.onActivated) {
-  chrome.tabs.onActivated.addListener((info) => {
+if (mode === 'sidepanel' && ext.tabs?.onActivated) {
+  ext.tabs.onActivated.addListener((info) => {
     state.tabId = info.tabId;
     state.selectedIds.clear();
     loadMedia('GET_TAB_MEDIA');
+  });
+}
+
+if (mode === 'sidepanel' && ext.tabs?.onUpdated) {
+  ext.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (tabId === state.tabId && (changeInfo.status === 'complete' || changeInfo.url)) {
+      loadMedia('GET_TAB_MEDIA');
+    }
   });
 }
 
@@ -4100,15 +4239,27 @@ if (mode === 'sidepanel' && btnSidepanel) {
   btnSidepanel.hidden = true;
 }
 
+if (optUseBrowserCookiesLabel) {
+  optUseBrowserCookiesLabel.textContent = `Usar cookies do ${B.getBrowserLabel()} se vídeo exigir login/idade`;
+}
+
 // Init
 await Promise.all([
   loadSettings(),
   loadFavoritesAndDownloads(),
   checkHelperHealth(true),
-  chrome.windows?.getCurrent?.().then((win) => {
+  B.isFirefox() && ext.permissions?.contains
+    ? ext.permissions
+        .contains({ origins: ['http://*/*', 'https://*/*'] })
+        .then((hasHost) => {
+          state.missingHostPermission = !hasHost;
+        })
+        .catch(() => {})
+    : Promise.resolve(),
+  ext.windows?.getCurrent?.().then((win) => {
     if (win?.id) state.windowId = win.id;
   }).catch(() => {}),
-  chrome.tabs?.query?.({ active: true, currentWindow: true }).then(([tab]) => {
+  ext.tabs?.query?.({ active: true, currentWindow: true }).then(([tab]) => {
     if (!state.tabId && tab?.id) state.tabId = tab.id;
     if (!state.windowId && tab?.windowId) state.windowId = tab.windowId;
   }).catch(() => {}),
@@ -4120,4 +4271,6 @@ if (initialAction === 'pick-dir' && mode === 'tab') {
   settingsPopover.hidden = false;
   btnSettings.setAttribute('aria-expanded', 'true');
   showToast('Clique em "Escolher pasta no PC" para selecionar o diretório.', 'info');
+} else if (initialAction === 'import-favs' && mode === 'tab') {
+  showToast('Clique em "Importar JSON" para selecionar o arquivo de backup.', 'info');
 }

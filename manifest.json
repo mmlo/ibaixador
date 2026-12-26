@@ -53,6 +53,7 @@
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": [
+        "shared/browser-compat.js",
         "shared/site-registry.js",
         "shared/media-utils.js",
         "content/adapters/x-adapter.js",

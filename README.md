@@ -108,6 +108,13 @@ For streams requiring local muxing, HLS proxying, or video segment trimming (`St
 
 *(The Chrome extension works standalone without the companion helper for direct images, GIFs, MP4s, X.com post capture, and favorites.)*
 
+### Option 5 — Firefox (MV3)
+1. Run `./scripts/build.sh` to generate the unpacked Firefox folder (`dist/firefox/`) and the `.xpi` package (`dist/ibaixador-vX.Y.Z-firefox.xpi`).
+2. **Temporary install (development/testing):** Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `dist/firefox/manifest.json`.
+3. **Packaged install / AMO:** Submit `dist/ibaixador-vX.Y.Z-firefox.xpi` to addons.mozilla.org (or install the signed `.xpi` directly in Firefox).
+4. **Companion Helper:** `helper/ibaixador_helper.py` accepts both `chrome-extension://` and `moz-extension://` origins and automatically passes `--cookies-from-browser firefox` when enabled from Firefox.
+5. **Firefox note:** On first use in Firefox MV3, click **Permitir acesso aos sites** in the gallery banner if host access (`<all_urls>`) has not yet been granted in `about:addons`.
+
 ---
 
 ## Development & Automated Build

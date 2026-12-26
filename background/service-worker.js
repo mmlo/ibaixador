@@ -1,10 +1,66 @@
+import '../shared/browser-compat.js';
 import '../shared/site-registry.js';
 import '../shared/media-utils.js';
 import { putFavorite, recordDownload, generateOfflineThumbnail } from '../shared/favorites-db.js';
 import { downloadSunoDecryptedDataUrl } from '../shared/suno-decrypt.js';
 
+const B = globalThis.IBaixadorBrowser;
+const ext = B.getExtApi();
 const U = globalThis.IBaixadorUtils;
 const HELPER_BASE = 'http://127.0.0.1:47891';
+
+const pendingBlobUrlsByDownloadId = new Map(); // downloadId -> { blobUrl, timerId }
+
+function revokeTrackedBlobUrl(downloadId) {
+  const entry = pendingBlobUrlsByDownloadId.get(downloadId);
+  if (!entry) return;
+  pendingBlobUrlsByDownloadId.delete(downloadId);
+  if (entry.timerId) clearTimeout(entry.timerId);
+  try {
+    URL.revokeObjectURL(entry.blobUrl);
+  } catch {
+    // ignore
+  }
+}
+
+function registerBlobUrlForCleanup(downloadId, blobUrl) {
+  const timerId = setTimeout(() => revokeTrackedBlobUrl(downloadId), 5 * 60 * 1000);
+  pendingBlobUrlsByDownloadId.set(downloadId, { blobUrl, timerId });
+}
+
+async function startBrowserDownload(options) {
+  const rawUrl = options?.url;
+  if (
+    typeof rawUrl === 'string' &&
+    rawUrl.startsWith('data:') &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    const blob = B.dataUrlToBlob(rawUrl);
+    const blobUrl = URL.createObjectURL(blob);
+    try {
+      const downloadId = await ext.downloads.download({ ...options, url: blobUrl });
+      registerBlobUrlForCleanup(downloadId, blobUrl);
+      return downloadId;
+    } catch (err) {
+      try {
+        URL.revokeObjectURL(blobUrl);
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+  return await ext.downloads.download(options);
+}
+
+ext?.downloads?.onChanged?.addListener?.((delta) => {
+  if (!delta || typeof delta.id !== 'number') return;
+  const st = delta.state?.current;
+  if (st === 'complete' || st === 'interrupted') {
+    revokeTrackedBlobUrl(delta.id);
+  }
+});
 
 // --- Dynamic DNR Referer Session Rules (hotlink protection bypass for thumbnails & images) ---
 const REFERER_RULE_BASE_ID = 10001;
@@ -36,14 +92,15 @@ function shouldManageRefererHost(host) {
 }
 
 function syncRefererRules(hostToRefererMap) {
-  if (!chrome.declarativeNetRequest?.updateSessionRules || !hostToRefererMap || hostToRefererMap.size === 0) {
+  if (!ext.declarativeNetRequest?.updateSessionRules || !hostToRefererMap || hostToRefererMap.size === 0) {
     return Promise.resolve();
   }
   const run = async () => {
     try {
-      const removeRuleIds = [];
+      const removeIdSet = new Set();
       const addRules = [];
-      const extId = chrome.runtime.id;
+      const extHost = B.getExtensionHost();
+      if (!extHost) return;
       const now = Date.now();
 
       for (const [rawHost, referer] of hostToRefererMap.entries()) {
@@ -59,7 +116,7 @@ function syncRefererRules(hostToRefererMap) {
         let ruleId;
         if (existing) {
           ruleId = existing.id;
-          removeRuleIds.push(ruleId);
+          removeIdSet.add(ruleId);
         } else {
           const usedIds = new Set([...refererRuleByHost.values()].map((v) => v.id));
           let freeId = -1;
@@ -82,7 +139,7 @@ function syncRefererRules(hostToRefererMap) {
             if (oldestHost) {
               freeId = refererRuleByHost.get(oldestHost).id;
               refererRuleByHost.delete(oldestHost);
-              removeRuleIds.push(freeId);
+              removeIdSet.add(freeId);
             }
           }
           if (freeId === -1) continue;
@@ -90,6 +147,7 @@ function syncRefererRules(hostToRefererMap) {
         }
 
         refererRuleByHost.set(host, { id: ruleId, referer, updatedAt: now });
+        removeIdSet.add(ruleId);
         addRules.push({
           id: ruleId,
           priority: 1,
@@ -99,14 +157,15 @@ function syncRefererRules(hostToRefererMap) {
           },
           condition: {
             requestDomains: [host],
-            initiatorDomains: [extId],
+            initiatorDomains: [extHost],
             resourceTypes: ['image', 'media', 'xmlhttprequest', 'other'],
           },
         });
       }
 
+      const removeRuleIds = [...removeIdSet];
       if (removeRuleIds.length > 0 || addRules.length > 0) {
-        await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
+        await ext.declarativeNetRequest.updateSessionRules({ removeRuleIds, addRules });
       }
     } catch {
       // Never break gallery loading if DNR rules fail
@@ -263,7 +322,7 @@ function scheduleNudgeScan(tabId) {
   if (nudgeTimers.has(tabId)) return;
   const tid = setTimeout(() => {
     nudgeTimers.delete(tabId);
-    chrome.tabs.sendMessage(tabId, { type: 'NUDGE_SCAN' }).catch(() => {});
+    ext.tabs.sendMessage(tabId, { type: 'NUDGE_SCAN' }).catch(() => {});
   }, 220);
   nudgeTimers.set(tabId, tid);
 }
@@ -299,8 +358,9 @@ function updateActionBadge(tabId, items) {
     if (!it.isAuxiliary) count++;
   }
   const text = count > 0 ? (count > 999 ? '999+' : String(count)) : '';
-  chrome.action.setBadgeBackgroundColor({ tabId, color: '#1d9bf0' }).catch(() => {});
-  chrome.action.setBadgeText({ tabId, text }).catch(() => {});
+  ext.action.setBadgeBackgroundColor({ tabId, color: '#1d9bf0' }).catch(() => {});
+  ext.action.setBadgeTextColor?.({ tabId, color: '#ffffff' })?.catch?.(() => {});
+  ext.action.setBadgeText({ tabId, text }).catch(() => {});
 }
 
 function mergeWithWebRequest(tabId, contentPayload) {
@@ -365,7 +425,7 @@ function mergeWithWebRequest(tabId, contentPayload) {
 
 function broadcastMediaUpdated(tabId, mergedPayload) {
   updateActionBadge(tabId, mergedPayload.items);
-  chrome.storage.session?.set?.({
+  ext.storage.session?.set?.({
     [`tab_${tabId}`]: {
       pageUrl: mergedPayload.pageUrl,
       pageTitle: mergedPayload.pageTitle,
@@ -374,7 +434,7 @@ function broadcastMediaUpdated(tabId, mergedPayload) {
     },
   }).catch?.(() => {});
 
-  chrome.runtime.sendMessage({
+  ext.runtime.sendMessage({
     type: 'MEDIA_UPDATED',
     tabId,
     payload: mergedPayload,
@@ -382,7 +442,7 @@ function broadcastMediaUpdated(tabId, mergedPayload) {
 }
 
 // Passive webRequest header listener for direct video/gif/HLS streams
-chrome.webRequest.onHeadersReceived.addListener(
+ext.webRequest.onHeadersReceived.addListener(
   (details) => {
     const { tabId, url, statusCode, responseHeaders } = details;
     if (tabId < 0 || !url) return;
@@ -484,7 +544,7 @@ chrome.webRequest.onHeadersReceived.addListener(
         registerSunoItem(sunoProtected.clipId);
       } else {
         // /api/forbidden: the id is the song page currently open in the tab.
-        chrome.tabs.get(tabId)
+        ext.tabs.get(tabId)
           .then((tab) => {
             const m = String(tab?.url || '').match(/\/song\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
             if (m) registerSunoItem(m[1].toLowerCase());
@@ -564,7 +624,7 @@ chrome.webRequest.onHeadersReceived.addListener(
 async function ensureContentScripts(tabId) {
   let tab;
   try {
-    tab = await chrome.tabs.get(tabId);
+    tab = await ext.tabs.get(tabId);
   } catch {
     return { supported: false, error: 'Aba não encontrada.' };
   }
@@ -574,21 +634,22 @@ async function ensureContentScripts(tabId) {
   }
 
   try {
-    const ping = await chrome.tabs.sendMessage(tabId, { type: 'PING' });
+    const ping = await ext.tabs.sendMessage(tabId, { type: 'PING' });
     if (ping?.ok) return { supported: true, tab };
   } catch {
     // Content script not injected yet (e.g. tab opened prior to extension load)
   }
 
   try {
-    await chrome.scripting.executeScript({
+    await ext.scripting.executeScript({
       target: { tabId },
       files: ['content/page-hook.js'],
       world: 'MAIN',
     });
-    await chrome.scripting.executeScript({
+    await ext.scripting.executeScript({
       target: { tabId },
       files: [
+        'shared/browser-compat.js',
         'shared/site-registry.js',
         'shared/media-utils.js',
         'content/adapters/x-adapter.js',
@@ -624,13 +685,13 @@ async function queryTabMedia(tabId, messageType) {
   }
 
   try {
-    const contentPayload = await chrome.tabs.sendMessage(tabId, { type: messageType || 'GET_MEDIA' });
+    const contentPayload = await ext.tabs.sendMessage(tabId, { type: messageType || 'GET_MEDIA' });
     if (contentPayload) {
       contentSnapshotByTab.set(tabId, contentPayload);
       const merged = mergeWithWebRequest(tabId, contentPayload);
       await syncRefererRulesForPayload(merged);
       updateActionBadge(tabId, merged.items);
-      return { supported: true, ...merged };
+      return { supported: true, pageFaviconUrl: status.tab?.favIconUrl || '', ...merged };
     }
   } catch (err) {
     return {
@@ -638,17 +699,18 @@ async function queryTabMedia(tabId, messageType) {
       tabId,
       pageUrl: status.tab?.url || '',
       pageTitle: status.tab?.title || '',
+      pageFaviconUrl: status.tab?.favIconUrl || '',
       error: String(err?.message || err),
       items: [],
     };
   }
 
-  return { supported: true, ...mergeWithWebRequest(tabId, contentSnapshotByTab.get(tabId)) };
+  return { supported: true, pageFaviconUrl: status.tab?.favIconUrl || '', ...mergeWithWebRequest(tabId, contentSnapshotByTab.get(tabId)) };
 }
 
 async function resolveTargetTabId(providedTabId) {
   if (typeof providedTabId === 'number' && providedTabId > 0) return providedTabId;
-  const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const [active] = await ext.tabs.query({ active: true, lastFocusedWindow: true });
   return active?.id || null;
 }
 
@@ -658,12 +720,12 @@ async function openGalleryForTab(tabId, opts = {}) {
   if (resolved) qs.set('tabId', String(resolved));
   if (opts.view) qs.set('view', opts.view);
   if (opts.action) qs.set('action', opts.action);
-  const url = chrome.runtime.getURL(`ui/gallery.html?${qs.toString()}`);
-  await chrome.tabs.create({ url });
+  const url = ext.runtime.getURL(`ui/gallery.html?${qs.toString()}`);
+  await ext.tabs.create({ url });
 }
 
 async function getDownloadSettings(override) {
-  const stored = await chrome.storage.local.get({
+  const stored = await ext.storage.local.get({
     baseSubfolder: 'iBaixador',
     organizeBySite: true,
     organizeByAuthor: false,
@@ -674,7 +736,7 @@ async function getDownloadSettings(override) {
   return { ...stored, ...(override || {}) };
 }
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type) return false;
 
   if (msg.type === 'CONTENT_MEDIA_UPDATED' && sender.tab?.id) {
@@ -757,7 +819,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         contentSnapshotByTab.set(tabId, snap);
       }
       try {
-        const updated = await chrome.tabs.sendMessage(tabId, { type: 'REMOVE_MEDIA_ITEMS', ids });
+        const updated = await ext.tabs.sendMessage(tabId, { type: 'REMOVE_MEDIA_ITEMS', ids });
         if (updated) {
           contentSnapshotByTab.set(tabId, updated);
           snap = updated;
@@ -787,16 +849,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       let switched = false;
       try {
-        const sourceTab = await chrome.tabs.get(sourceTabId);
+        const sourceTab = await ext.tabs.get(sourceTabId);
         if (!sourceTab.active) {
           switched = true;
-          await chrome.tabs.update(sourceTabId, { active: true });
+          await ext.tabs.update(sourceTabId, { active: true });
           if (sourceTab.windowId) {
-            await chrome.windows.update(sourceTab.windowId, { focused: true }).catch(() => {});
+            await ext.windows.update(sourceTab.windowId, { focused: true }).catch(() => {});
           }
           await new Promise((r) => setTimeout(r, 320));
         }
-        const res = await chrome.tabs.sendMessage(sourceTabId, {
+        const res = await ext.tabs.sendMessage(sourceTabId, {
           type: 'CAPTURE_X_POST',
           postId: msg.postId || '',
           strictPostMatch: Boolean(msg.postId),
@@ -806,7 +868,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false, error: String(err?.message || err) });
       } finally {
         if (switched && callerTabId && callerTabId !== sourceTabId) {
-          await chrome.tabs.update(callerTabId, { active: true }).catch(() => {});
+          await ext.tabs.update(callerTabId, { active: true }).catch(() => {});
         }
       }
     })();
@@ -830,7 +892,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           organizeByAuthor: Boolean(settings.organizeByAuthor),
           useCustomRoot: false,
         });
-        const filename = msg.item
+        let filename = msg.item
           ? segs.relativePath
           : U.sanitizeFilename(msg.filename || 'media', U.getExtensionFromUrlOrMime(url));
 
@@ -848,6 +910,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               /\.[a-z0-9]{2,5}$/i,
               `.${decrypted.ext}`
             );
+            segs.filename = segs.filename.replace(/\.[a-z0-9]{2,5}$/i, `.${decrypted.ext}`);
+            filename = filename.replace(/\.[a-z0-9]{2,5}$/i, `.${decrypted.ext}`);
           }
         }
 
@@ -869,7 +933,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         }
 
-        const downloadId = await chrome.downloads.download({
+        const downloadId = await startBrowserDownload({
           url: downloadTargetUrl,
           filename,
           conflictAction: 'uniquify',
@@ -929,14 +993,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'CAPTURE_VISIBLE_TAB') {
     (async () => {
       try {
-        const windowId = sender.tab?.windowId ?? chrome.windows.WINDOW_ID_CURRENT;
+        const windowId = sender.tab?.windowId ?? ext.windows.WINDOW_ID_CURRENT;
         const last = lastCaptureByWindow.get(windowId) || 0;
         const waitMs = 540 - (Date.now() - last);
         if (waitMs > 0) {
           await new Promise((r) => setTimeout(r, waitMs));
         }
         lastCaptureByWindow.set(windowId, Date.now());
-        const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
+        const dataUrl = await ext.tabs.captureVisibleTab(windowId, { format: 'png' });
         sendResponse({ ok: true, dataUrl });
       } catch (err) {
         sendResponse({ ok: false, error: String(err?.message || err) });
@@ -949,7 +1013,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       try {
         if (msg.downloadId) {
-          chrome.downloads.show(Number(msg.downloadId));
+          await ext.downloads.show(Number(msg.downloadId));
         }
         sendResponse({ ok: true });
       } catch (err) {
@@ -1011,7 +1075,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                 segs.relativePath = segs.relativePath.replace(/\.[a-z0-9]{2,5}$/i, `.${decrypted.ext}`);
               }
             }
-            const downloadId = await chrome.downloads.download({
+            const downloadId = await startBrowserDownload({
               url: targetUrl,
               filename: segs.relativePath,
               conflictAction: 'uniquify',
@@ -1031,7 +1095,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
         }
 
-        chrome.runtime.sendMessage({ type: 'FAVORITES_UPDATED' }).catch(() => {});
+        ext.runtime.sendMessage({ type: 'FAVORITES_UPDATED' }).catch(() => {});
         sendResponse({ ok: true, favorite: saved });
       } catch (err) {
         sendResponse({ ok: false, error: String(err?.message || err) });
@@ -1053,8 +1117,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       try {
         const tabId = await resolveTargetTabId(msg.tabId);
-        if (tabId && chrome.sidePanel?.open) {
-          await chrome.sidePanel.open({ tabId });
+        if (ext.sidebarAction?.open) {
+          await ext.sidebarAction.open();
+          sendResponse({ ok: true });
+          return;
+        }
+        if (tabId && ext.sidePanel?.open) {
+          await ext.sidePanel.open({ tabId });
           sendResponse({ ok: true });
           return;
         }
@@ -1062,7 +1131,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false, error: String(err?.message || err) });
         return;
       }
-      sendResponse({ ok: false, error: 'Painel lateral indisponível nesta versão do Chrome.' });
+      sendResponse({ ok: false, error: 'Painel lateral indisponível neste navegador.' });
     })();
     return true;
   }
@@ -1071,7 +1140,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       const tabId = await resolveTargetTabId(msg.tabId);
       if (tabId) {
-        await chrome.tabs.reload(tabId);
+        await ext.tabs.reload(tabId);
       }
       sendResponse({ ok: true });
     })();
@@ -1082,7 +1151,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       const tabId = await resolveTargetTabId(msg.tabId);
       if (tabId && msg.url && isSupportedHttpUrl(msg.url)) {
-        await chrome.tabs.update(tabId, { url: msg.url });
+        await ext.tabs.update(tabId, { url: msg.url });
       }
       sendResponse({ ok: true });
     })();
@@ -1106,6 +1175,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             url: msg.url,
             fallbackUrl: msg.fallbackUrl || '',
             useCookies,
+            cookieBrowser: B.getCookieBrowserId(),
             forceRefresh: Boolean(msg.forceRefresh),
           }),
         },
@@ -1133,6 +1203,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         author: msg.author || '',
         filenameStem: msg.filenameStem || '',
         useCookies,
+        cookieBrowser: B.getCookieBrowserId(),
       };
       if (msg.clipStart !== undefined && msg.clipStart !== null) {
         payload.clipStart = Number(msg.clipStart);
@@ -1169,7 +1240,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           downloadId: null,
           downloadedAt: Date.now(),
         }).catch(() => {});
-        chrome.runtime.sendMessage({ type: 'FAVORITES_UPDATED' }).catch(() => {});
+        ext.runtime.sendMessage({ type: 'FAVORITES_UPDATED' }).catch(() => {});
       }
       sendResponse(data);
     })();
@@ -1193,13 +1264,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return false;
 });
 
-chrome.commands.onCommand.addListener((command) => {
+ext.commands.onCommand.addListener((command) => {
   if (command === 'open-gallery-tab') {
     openGalleryForTab(null);
   }
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => {
+ext.tabs.onRemoved.addListener((tabId) => {
   webRequestStore.delete(tabId);
   lastContextByTab.delete(tabId);
   contentSnapshotByTab.delete(tabId);
@@ -1210,7 +1281,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+ext.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url) {
     const newCtx = U.getContextKey(changeInfo.url);
     const prevCtx = lastContextByTab.get(tabId);

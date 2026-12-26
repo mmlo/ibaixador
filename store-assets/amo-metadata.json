@@ -1,0 +1,83 @@
+{
+  "slug": "ibaixador",
+  "icon": "icons/icon128.png",
+  "categories": {
+    "firefox": [
+      "download-management",
+      "photos-music-videos"
+    ]
+  },
+  "summary": {
+    "en-US": "Browse, preview, bookmark, and batch-download images, GIFs, and videos from web pages, with X.com post capture and site folders.",
+    "pt-BR": "Liste, visualize, favorite e baixe imagens, GIFs e vídeos de páginas web em lote, com captura de posts no X e pastas por site."
+  },
+  "description": {
+    "en-US": "iBaixador turns any web page into a clean, organized media gallery — separating Videos, Audio, GIFs, and Images so you can preview, bookmark, and download everything in a few clicks.\n\nBuilt with first-class support for X.com (Twitter) and Instagram (Reels, carousels, posts, and profiles), and designed to work seamlessly across blogs, forums, Reddit, portfolios, and HTML5 audio/media web pages.\n\nKEY FEATURES\n• Smart Media Gallery (Popup, Sidebar & Full Tab): View all videos, audio tracks, GIFs, and images from the active page organized by type, with resolution and duration badges.\n• Smart Noise Filtering: Automatically ignores tiny avatars, UI icons, and decorative assets (configurable minimum size, default 150 px).\n• Built-in Lightbox, Music Player & Pro Video Player: Preview images, animated GIFs, audio tracks (album art, equalizer, playback speed, and MP3 clip trimmer), and videos right inside the gallery with timeline scrubbing, skip forward/backward, playback speed, clip trimming, and quality selection.\n• Clean X.com Post Capture (PNG): Capture any post on X.com as a crisp PNG image with one click — directly from the post action bar or from the gallery.\n• Batch Selection & Organized Downloads: Select individual items or download an entire tab at once, track already-downloaded media, and organize files automatically into per-site folders (e.g., Downloads/iBaixador/x/, instagram/, reddit/).\n• Multi-Site Favorites Manager: Save favorite media and posts from any website with offline WebP thumbnails, original page links, site icons, collections, custom tags, personal notes, and JSON export/import backup.\n• 100% Local & Private: All favorites, thumbnails, download history, and preferences stay strictly on your device. No account required, no tracking, no analytics.\n\nOPTIONAL LOCAL COMPANION HELPER\nUsers who want adaptive stream merging, video/audio trimming (Start:End), or yt-dlp/ffmpeg support can optionally run the open-source local companion helper on 127.0.0.1:47891. Direct downloads, X.com post capture, previews, and favorites work standalone without the helper.\n\nKEYBOARD SHORTCUTS\n• Alt+Shift+M — Open the full-tab media gallery for the current page\n• Arrow keys / D / Esc — Navigate, download, or close inside the lightbox preview\n\nDEVELOPER & SUPPORT\n• Official Telegram Channel (Developer): https://t.me/iBaixadorBOT\n• Questions & Support Group: https://t.me/iBaixador",
+    "pt-BR": "O iBaixador transforma qualquer página web em uma galeria limpa e organizada — separando Vídeos, Áudio, GIFs e Imagens para você visualizar, favoritar e baixar tudo em poucos cliques.\n\nCriado com suporte completo para o X.com (Twitter) e Instagram (Reels, carrosséis, posts e perfis), e projetado para funcionar em blogs, fóruns, Reddit, portfólios e páginas de áudio/mídia HTML5.\n\nPRINCIPAIS RECURSOS\n• Galeria Inteligente (Popup, Barra Lateral e Tela Cheia): Liste vídeos, faixas de áudio, GIFs e imagens da página atual separados por categoria, com selos de resolução e duração.\n• Filtro Inteligente de Assets: Ignora automaticamente avatares pequenos, ícones de interface e elementos decorativos (tamanho mínimo configurável, padrão 150 px).\n• Visualizador Lightbox, Player de Música e Player de Vídeo Integrados: Visualize imagens, GIFs animados, faixas de áudio (capa do álbum, equalizer, controle de velocidade e recorte em MP3) e vídeos diretamente na galeria com linha do tempo, avançar/voltar segundos, controle de velocidade, recorte de trechos e seleção de qualidade.\n• Captura de Posts do X.com (PNG): Capture qualquer post do X.com em imagem PNG nítida com um clique — direto no botão do post ou pela galeria.\n• Download em Lote e Pastas por Site: Selecione os itens desejados ou baixe a aba inteira de uma vez, marque o que já foi baixado e organize tudo automaticamente por site (ex.: Downloads/iBaixador/x/, instagram/, reddit/).\n• Favoritos Multi-Site: Salve mídias e links favoritos de qualquer site com miniatura offline em WebP, link original da página, ícone do site, coleções, tags personalizadas, anotações e backup/restauração em JSON.\n• 100% Local e Privado: Todos os favoritos, miniaturas, histórico de downloads e preferências ficam apenas no seu navegador. Sem conta, sem rastreamento e sem telemetria.\n\nCOMPANION HELPER LOCAL OPCIONAL\nPara mesclagem de streams adaptativos, recorte de trechos (Início:Fim) e suporte via yt-dlp/ffmpeg, o usuário pode opcionalmente executar o Companion Helper local em 127.0.0.1:47891. Downloads diretos, captura de posts no X.com, prévias e favoritos funcionam de forma independente.\n\nATALHOS DE TECLADO\n• Alt+Shift+M — Abrir a galeria em tela cheia para a aba atual\n• Setas / D / Esc — Navegar, baixar ou fechar dentro do visualizador\n\nDESENVOLVEDOR E SUPORTE\n• Canal oficial no Telegram (Desenvolvedor): https://t.me/iBaixadorBOT\n• Grupo para dúvidas e suporte: https://t.me/iBaixador"
+  },
+  "homepage": {
+    "en-US": "https://t.me/iBaixadorBOT",
+    "pt-BR": "https://t.me/iBaixadorBOT"
+  },
+  "support_url": {
+    "en-US": "https://t.me/iBaixador",
+    "pt-BR": "https://t.me/iBaixador"
+  },
+  "requires_payment": false,
+  "version": {
+    "license": "MIT",
+    "compatibility": {
+      "firefox": {
+        "min": "142.0",
+        "max": "*"
+      }
+    },
+    "release_notes": {
+      "en-US": "First public Firefox (MV3) listed release of iBaixador with full feature parity: media gallery (popup, sidebar, full tab), X.com & Instagram adapters, X.com PNG post capture, built-in music/video lightbox player, favorites with offline WebP thumbnails, and batch downloads organized by site.",
+      "pt-BR": "Primeira versão pública listada do iBaixador para Firefox (MV3) com paridade completa de recursos: galeria (popup, barra lateral e tela cheia), adapters para X.com e Instagram, captura de posts do X.com em PNG, player integrado de música e vídeo, favoritos com miniaturas offline WebP e download em lote organizado por site."
+    },
+    "approval_notes": "iBaixador is a universal client-side media gallery, bookmarking, and batch download manager for Firefox MV3.\n\n1. Source code: All extension-authored scripts under background/, content/, shared/, and ui/ are plain, unminified, unbundled JavaScript with no obfuscation and no build step required.\n2. Third-party library: vendor/hls.min.js is the unmodified official release of hls.js v1.5.17 (MIT License), used solely inside the extension's gallery lightbox to preview HLS (.m3u8) streams.\n3. Local Companion Helper (127.0.0.1:47891): Strictly optional loopback HTTP bridge running yt-dlp + ffmpeg locally on the user's own machine. There are no remote servers, accounts, analytics, ads, or telemetry. data_collection_permissions.required is set to [\"none\"].\n4. Permissions:\n- <all_urls> / webRequest / scripting: Detect media elements and passive stream URLs on pages the user visits, and inject content scripts on already-open tabs when the gallery opens.\n- declarativeNetRequestWithHostAccess: Add temporary session Referer rules scoped to the extension's own initiator domain (moz-extension UUID) so hotlink-protected thumbnails load inside the gallery preview.\n- downloads: Save user-selected media into site-organized subfolders under Downloads.\n- clipboardWrite: Copy captured X.com post PNG images to the clipboard when clicked by the user.\n- tabs / activeTab: Query active tab info, capture visible tab regions for 1-click X.com post PNG screenshots, and open the full-tab gallery.\n- storage / unlimitedStorage: Persist user preferences, download history, and offline WebP favorite thumbnails locally in IndexedDB/storage.\n5. First listed release is version 1.6.4.1 because 1.6.4 was signed unlisted under the same gecko.id (ibaixador@ibaixador.dev) for immediate local testing."
+  },
+  "previews": [
+    {
+      "path": "store-assets/01-x-gallery-en.png",
+      "position": 1,
+      "caption": {
+        "en-US": "Media gallery organized by Videos, Audio, GIFs, and Images with batch selection",
+        "pt-BR": "Galeria organizada em Vídeos, Áudio, GIFs e Imagens com seleção em lote"
+      }
+    },
+    {
+      "path": "store-assets/02-x-player-trim-en.png",
+      "position": 2,
+      "caption": {
+        "en-US": "Built-in lightbox video player with timeline scrubbing and clip trimmer",
+        "pt-BR": "Player de vídeo integrado com linha do tempo e recorte de trechos"
+      }
+    },
+    {
+      "path": "store-assets/03-x-post-capture-en.png",
+      "position": 3,
+      "caption": {
+        "en-US": "1-click X.com post capture to clean PNG and per-site download folders",
+        "pt-BR": "Captura de posts do X.com em PNG com 1 clique e pastas por site"
+      }
+    },
+    {
+      "path": "store-assets/04-favorites-en.png",
+      "position": 4,
+      "caption": {
+        "en-US": "Multi-site favorites with offline WebP thumbnails, tags, collections, and JSON backup",
+        "pt-BR": "Favoritos multi-site com miniaturas offline WebP, tags, coleções e backup JSON"
+      }
+    },
+    {
+      "path": "store-assets/05-audio-music-player-en.png",
+      "position": 5,
+      "caption": {
+        "en-US": "Dedicated audio tab and built-in music player with cover art and equalizer",
+        "pt-BR": "Aba de Áudio dedicada e player de música integrado com capa e equalizador"
+      }
+    }
+  ]
+}

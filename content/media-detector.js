@@ -5,6 +5,7 @@
   window.__IBX_DETECTOR_INSTALLED__ = true;
 
   const U = globalThis.IBaixadorUtils;
+  const ext = globalThis.IBaixadorBrowser?.getExtApi?.() || globalThis.browser || globalThis.chrome;
   const XAdapter = globalThis.IBaixadorXAdapter;
   const YTAdapter = globalThis.IBaixadorYouTubeAdapter;
   const XVAdapter = globalThis.IBaixadorXVideosAdapter;
@@ -31,8 +32,8 @@
 
   function safeSendMessage(msg) {
     try {
-      if (!chrome?.runtime?.id) return Promise.resolve(null);
-      return chrome.runtime.sendMessage(msg).catch(() => null);
+      if (!ext?.runtime?.id) return Promise.resolve(null);
+      return ext.runtime.sendMessage(msg).catch(() => null);
     } catch {
       return Promise.resolve(null);
     }
@@ -93,11 +94,11 @@
 
   function requestPageDataScan() {
     try {
-      document.dispatchEvent(
-        new CustomEvent(EVT_FROM_EXT, {
-          detail: JSON.stringify({ cmd: 'SCAN_PAGE_DATA' }),
-        })
-      );
+      const detailStr = JSON.stringify({ cmd: 'SCAN_PAGE_DATA' });
+      const eventInit = typeof cloneInto === 'function'
+        ? cloneInto({ detail: detailStr }, document.defaultView)
+        : { detail: detailStr };
+      document.dispatchEvent(new CustomEvent(EVT_FROM_EXT, eventInit));
     } catch {
       // ignore
     }
@@ -330,7 +331,7 @@
   };
 
   // Message handling with service worker & UI
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  ext.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || !msg.type) return false;
 
     if (msg.type === 'PING') {

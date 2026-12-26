@@ -6,6 +6,7 @@
 
   const U = globalThis.IBaixadorUtils;
   const Sites = globalThis.IBaixadorSites;
+  const ext = globalThis.IBaixadorBrowser?.getExtApi?.() || globalThis.browser || globalThis.chrome;
   if (!U || !U.isXHostname(location.hostname)) return;
 
   let buttonEnabled = true;
@@ -16,8 +17,8 @@
 
   function safeSend(msg) {
     try {
-      if (!chrome?.runtime?.id) return Promise.resolve(null);
-      return chrome.runtime.sendMessage(msg).catch(() => null);
+      if (!ext?.runtime?.id) return Promise.resolve(null);
+      return ext.runtime.sendMessage(msg).catch(() => null);
     } catch {
       return Promise.resolve(null);
     }
@@ -600,7 +601,7 @@
   }
 
   async function triggerCaptureDownload(captureRecord) {
-    const stored = await chrome.storage.local.get({
+    const stored = await ext.storage.local.get({
       baseSubfolder: 'iBaixador',
       organizeBySite: true,
       organizeByAuthor: false,
@@ -685,15 +686,16 @@
 
   function init() {
     try {
-      chrome.storage?.local?.get?.(
-        { xCaptureButtonEnabled: true, xCaptureAutoDownload: false },
-        (res) => {
+      ext?.storage?.local?.get?.({ xCaptureButtonEnabled: true, xCaptureAutoDownload: false })
+        ?.then?.((res) => {
           buttonEnabled = res?.xCaptureButtonEnabled !== false;
           autoDownload = Boolean(res?.xCaptureAutoDownload);
           if (buttonEnabled) injectCaptureButtons();
-        }
-      );
-      chrome.storage?.onChanged?.addListener?.((changes) => {
+        })
+        ?.catch?.(() => {
+          injectCaptureButtons();
+        });
+      ext?.storage?.onChanged?.addListener?.((changes) => {
         if (changes.xCaptureButtonEnabled) {
           setButtonEnabled(changes.xCaptureButtonEnabled.newValue !== false);
         }

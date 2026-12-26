@@ -1,0 +1,96 @@
+{
+  "manifest_version": 3,
+  "default_locale": "en",
+  "name": "__MSG_extName__",
+  "short_name": "__MSG_extShortName__",
+  "version": "1.6.4.1",
+  "description": "__MSG_extDescription__",
+  "homepage_url": "https://t.me/iBaixadorBOT",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ibaixador@ibaixador.dev",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "downloads",
+    "scripting",
+    "storage",
+    "unlimitedStorage",
+    "clipboardWrite",
+    "webRequest",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "action": {
+    "default_title": "__MSG_actionTitle__",
+    "default_popup": "ui/gallery.html?mode=popup",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "sidebar_action": {
+    "default_title": "__MSG_extShortName__",
+    "default_panel": "ui/gallery.html?mode=sidepanel",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    },
+    "open_at_install": false
+  },
+  "background": {
+    "scripts": ["background/service-worker.js"],
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/page-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": [
+        "shared/browser-compat.js",
+        "shared/site-registry.js",
+        "shared/media-utils.js",
+        "content/adapters/x-adapter.js",
+        "content/adapters/youtube-adapter.js",
+        "content/adapters/xvideos-adapter.js",
+        "content/adapters/instagram-adapter.js",
+        "content/adapters/suno-adapter.js",
+        "content/adapters/universal-video-adapter.js",
+        "content/adapters/generic-adapter.js",
+        "content/x-post-capture.js",
+        "content/media-detector.js"
+      ],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    }
+  ],
+  "commands": {
+    "open-gallery-tab": {
+      "suggested_key": {
+        "default": "Alt+Shift+M"
+      },
+      "description": "__MSG_cmdOpenGallery__"
+    }
+  }
+}

@@ -84,11 +84,16 @@
       .slice(0, 32) || 'site';
   }
 
-  function buildChromeFaviconUrl(domain) {
+  function buildFallbackFaviconUrl(domain) {
     if (!domain) return '';
     try {
-      if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function') {
-        return chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(`https://${domain}`)}&size=64`);
+      const ext = root.IBaixadorBrowser?.getExtApi?.() || (typeof browser !== 'undefined' ? browser : (typeof chrome !== 'undefined' ? chrome : null));
+      const baseUrl = ext?.runtime?.getURL?.('');
+      if (root.IBaixadorBrowser?.isFirefox?.() || (typeof baseUrl === 'string' && baseUrl.startsWith('moz-extension://'))) {
+        return `https://${domain}/favicon.ico`;
+      }
+      if (ext?.runtime && typeof ext.runtime.getURL === 'function') {
+        return ext.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(`https://${domain}`)}&size=64`);
       }
     } catch {
       // ignore outside extension context
@@ -133,7 +138,7 @@
         siteName: matched.siteName,
         siteDomain: matchedDomain,
         iconUrl,
-        fallbackFaviconUrl: buildChromeFaviconUrl(matchedDomain),
+        fallbackFaviconUrl: buildFallbackFaviconUrl(matchedDomain),
         engineSupport: matched.engineSupport || '',
       };
     }
@@ -148,7 +153,7 @@
       siteName,
       siteDomain: domain,
       iconUrl: `${DASHBOARD_ICONS_BASE}${siteKey}.svg`,
-      fallbackFaviconUrl: buildChromeFaviconUrl(domain),
+      fallbackFaviconUrl: buildFallbackFaviconUrl(domain),
       engineSupport: '',
     };
   }

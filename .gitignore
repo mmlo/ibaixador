@@ -4,3 +4,4 @@ helper/__pycache__/
 .DS_Store
 Thumbs.db
 store-assets/cws-*.png
+.env

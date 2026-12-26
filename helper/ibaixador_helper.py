@@ -2,7 +2,7 @@
 """iBaixador Local Companion Helper (yt-dlp + ffmpeg).
 
 Binds strictly to 127.0.0.1:47891 and exposes probe/download/job/open-file
-endpoints restricted to chrome-extension:// origins (plus local CLI requests).
+endpoints restricted to chrome-extension:// and moz-extension:// origins (plus local CLI requests).
 """
 
 from __future__ import annotations
@@ -39,9 +39,12 @@ HLS_SESSION_MAX = 500
 JOB_RETENTION_SEC = 3600
 STANDARD_HEIGHTS = [2160, 1440, 1080, 720, 480, 360]
 
-PROBE_CACHE: dict[tuple[str, bool, str], tuple[float, dict[str, Any]]] = {}
+ALLOWED_ORIGIN_PREFIXES = ("chrome-extension://", "moz-extension://")
+ALLOWED_COOKIE_BROWSERS = {"chrome", "firefox", "chromium", "edge", "brave", "vivaldi", "opera", "safari"}
+
+PROBE_CACHE: dict[tuple[str, bool, str, str], tuple[float, dict[str, Any]]] = {}
 PROBE_CACHE_LOCK = threading.Lock()
-PROBE_KEY_LOCKS: dict[tuple[str, bool, str], threading.Lock] = {}
+PROBE_KEY_LOCKS: dict[tuple[str, bool, str, str], threading.Lock] = {}
 
 STREAM_TOKENS: dict[str, dict[str, Any]] = {}
 STREAM_TOKENS_LOCK = threading.Lock()
@@ -143,7 +146,17 @@ def detect_js_runtime() -> str:
     return ""
 
 
-def build_base_ytdlp_flags(use_cookies: bool = False) -> list[str]:
+def normalize_cookie_browser(raw: Any, origin: str = "") -> str:
+    if isinstance(raw, str):
+        cand = raw.strip().lower()
+        if cand in ALLOWED_COOKIE_BROWSERS:
+            return cand
+    if isinstance(origin, str) and origin.startswith("moz-extension://"):
+        return "firefox"
+    return "chrome"
+
+
+def build_base_ytdlp_flags(use_cookies: bool = False, cookie_browser: str = "chrome") -> list[str]:
     flags = ["--no-playlist", "--no-warnings"]
     js_rt = detect_js_runtime()
     if js_rt:
@@ -151,7 +164,7 @@ def build_base_ytdlp_flags(use_cookies: bool = False) -> list[str]:
     if FFMPEG_BIN:
         flags.extend(["--ffmpeg-location", str(Path(FFMPEG_BIN).parent)])
     if use_cookies:
-        flags.extend(["--cookies-from-browser", "chrome"])
+        flags.extend(["--cookies-from-browser", normalize_cookie_browser(cookie_browser)])
     return flags
 
 
@@ -737,12 +750,19 @@ def build_preview_stream(info: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def run_probe(url: str, use_cookies: bool = False, force_refresh: bool = False, fallback_url: str = "") -> dict[str, Any]:
+def run_probe(
+    url: str,
+    use_cookies: bool = False,
+    force_refresh: bool = False,
+    fallback_url: str = "",
+    cookie_browser: str = "chrome",
+) -> dict[str, Any]:
     if not YTDLP_BIN:
         raise RuntimeError("yt-dlp não encontrado no sistema.")
 
+    cookie_browser_key = normalize_cookie_browser(cookie_browser)
     fb_clean = fallback_url.strip() if is_valid_http_url(fallback_url) and fallback_url.strip() != url else ""
-    cache_key = (url, use_cookies, fb_clean)
+    cache_key = (url, use_cookies, cookie_browser_key, fb_clean)
     now = time.time()
     with PROBE_CACHE_LOCK:
         if force_refresh:
@@ -762,10 +782,10 @@ def run_probe(url: str, use_cookies: bool = False, force_refresh: bool = False, 
                     return cached[1]
 
         effective_url = url
-        cmd = [YTDLP_BIN, *build_base_ytdlp_flags(use_cookies), "--skip-download", "-J", "--", url]
+        cmd = [YTDLP_BIN, *build_base_ytdlp_flags(use_cookies, cookie_browser_key), "--skip-download", "-J", "--", url]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=28, check=False, **_WIN_SUBPROCESS_KWARGS)
         if proc.returncode != 0 and fb_clean:
-            fb_cmd = [YTDLP_BIN, *build_base_ytdlp_flags(False), "--skip-download", "-J", "--", fb_clean]
+            fb_cmd = [YTDLP_BIN, *build_base_ytdlp_flags(False, cookie_browser_key), "--skip-download", "-J", "--", fb_clean]
             fb_proc = subprocess.run(fb_cmd, capture_output=True, text=True, timeout=28, check=False, **_WIN_SUBPROCESS_KWARGS)
             if fb_proc.returncode == 0:
                 proc = fb_proc
@@ -994,7 +1014,7 @@ def run_download_worker(
                 job["updatedAt"] = time.time()
 
 
-def start_download_job(body: dict[str, Any]) -> str:
+def start_download_job(body: dict[str, Any], default_cookie_browser: str = "chrome") -> str:
     if not YTDLP_BIN:
         raise RuntimeError("yt-dlp não encontrado no sistema.")
 
@@ -1047,6 +1067,10 @@ def start_download_job(body: dict[str, Any]) -> str:
 
     direct_clip = bool(body.get("directClip")) and has_clip
     use_cookies = bool(body.get("useCookies"))
+    cookie_browser = normalize_cookie_browser(
+        body.get("cookieBrowser"),
+        "moz-extension://" if default_cookie_browser == "firefox" else "",
+    )
     raw_fallback = str(body.get("fallbackUrl") or "").strip()
     fb_url = raw_fallback if is_valid_http_url(raw_fallback) and raw_fallback != url else ""
     expected_output_path = ""
@@ -1084,7 +1108,7 @@ def start_download_job(body: dict[str, Any]) -> str:
                 expected_output_path,
             ]
     else:
-        cmd = [YTDLP_BIN, *build_base_ytdlp_flags(use_cookies)]
+        cmd = [YTDLP_BIN, *build_base_ytdlp_flags(use_cookies, cookie_browser)]
 
         if audio_only:
             cmd.extend(["-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "0"])
@@ -1197,7 +1221,7 @@ class HelperHandler(BaseHTTPRequestHandler):
 
     def _allowed_cors_origin(self) -> str:
         origin = (self.headers.get("Origin") or "").strip()
-        if origin.startswith("chrome-extension://"):
+        if origin.startswith(ALLOWED_ORIGIN_PREFIXES):
             return origin
         return ""
 
@@ -1208,7 +1232,7 @@ class HelperHandler(BaseHTTPRequestHandler):
             return False
 
         origin = (self.headers.get("Origin") or "").strip()
-        if origin and not origin.startswith("chrome-extension://"):
+        if origin and not origin.startswith(ALLOWED_ORIGIN_PREFIXES):
             self._send_json(403, {"ok": False, "error": "Forbidden origin"})
             return False
         return True
@@ -1622,11 +1646,14 @@ class HelperHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "URL HTTP/HTTPS inválida."})
                 return
             try:
+                origin = (self.headers.get("Origin") or "").strip()
+                cookie_browser = normalize_cookie_browser(body.get("cookieBrowser"), origin)
                 data = run_probe(
                     url,
                     bool(body.get("useCookies")),
                     bool(body.get("forceRefresh")),
                     str(body.get("fallbackUrl") or "").strip(),
+                    cookie_browser,
                 )
                 self._send_json(200, data)
             except Exception as exc:
@@ -1635,7 +1662,9 @@ class HelperHandler(BaseHTTPRequestHandler):
 
         if path == "/download":
             try:
-                job_id = start_download_job(body)
+                origin = (self.headers.get("Origin") or "").strip()
+                cookie_browser = normalize_cookie_browser(body.get("cookieBrowser"), origin)
+                job_id = start_download_job(body, default_cookie_browser=cookie_browser)
                 self._send_json(200, {"ok": True, "jobId": job_id})
             except ValueError as exc:
                 self._send_json(400, {"ok": False, "error": str(exc)})
