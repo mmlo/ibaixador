@@ -6,7 +6,15 @@ on:
       - main
     tags:
       - 'v*'
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - 'store-assets/**'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - 'store-assets/**'
   workflow_dispatch:
 
 jobs:
