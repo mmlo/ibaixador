@@ -5,7 +5,7 @@
 <h1 align="center">iBaixador</h1>
 
 <p align="center">
-  <strong>Universal Chrome MV3 Media Gallery, Batch Downloader, X.com Post Capture, Lightbox Player & Multi-Site Favorites</strong><br/>
+  <strong>Universal Chrome &amp; Firefox MV3 Media Gallery, Batch Downloader, X.com Post Capture, Lightbox Player &amp; Multi-Site Favorites</strong><br/>
   <em>Galeria universal de mídias, download em lote, captura de posts no X.com, player integrado e favoritos multi-site</em>
 </p>
 
@@ -54,6 +54,10 @@
 | :---: | :---: |
 | ![X.com Post Capture & Site Folders](store-assets/03-x-post-capture-en.png) | ![Multi-Site Favorites](store-assets/04-favorites-en.png) |
 
+| Audio Tab & Built-in Music Player |
+| :---: |
+| ![Audio Tab & Built-in Music Player](store-assets/05-audio-music-player-en.png) |
+
 ---
 
 ## Key Features
@@ -62,7 +66,7 @@
 - **Smart Noise Filtering:** Filters out small avatars, icons, and decorative UI assets (configurable minimum size threshold, default `150 px`).
 - **1-Click X.com Post Capture (`PNG`):** Capture clean screenshots of X.com posts without overlapping sticky headers — directly from the inline post button or inside the gallery.
 - **Built-in Music & Video Lightbox Players:** Preview images, animated GIFs (`<img>` + `.mp4` loops), dedicated **Music Player** for **Audio** tracks (album art, equalizer, playback speed, timeline scrubbing, and MP3 clip trimmer), and adaptive HLS/MP4 **Video Player** with **Clip Trimmer (`Start : End`)**.
-- **Dedicated Adapters (`X.com`, `Instagram`, `YouTube`, `XVideos`, `Suno` & Universal):** GraphQL/SSR extraction on X.com and Instagram (Reels, Carousels, Posts, Profiles without DASH noise), adaptive streams on YouTube/1000+ sites, and clean **Audio** catalog/player support on Suno & HTML5 audio pages. Every Suno track in sight — song pages, **Explore**, feeds, profiles, playlists and the workspace — is listed as audio/video, protected clips are decrypted automatically for playback and saving, and playing a track anywhere also lists it.
+- **Dedicated Adapters (`X.com`, `Instagram`, `YouTube`, `XVideos`, `Suno` & Universal):** GraphQL/SSR extraction on X.com and Instagram (Reels, Carousels, Posts, Profiles without DASH noise), adaptive streams on YouTube/1000+ sites, and clean **Audio** catalog, built-in music player, and audio download support on Suno & HTML5 audio pages. Every visible track — song pages, **Explore**, feeds, profiles, playlists, and workspace — is organized cleanly for playback and saving.
 - **Batch Download & Site-Organized Folders:** Select individual media or download an entire tab at once, automatically saving into per-site folders (e.g., `Downloads/iBaixador/x/`, `reddit/`, etc.) or a custom local folder on your PC.
 - **Multi-Site Favorites Manager:** Save favorite media and page links from any site in local IndexedDB with offline WebP thumbnails, site icons, collections, custom tags, personal notes, and **JSON export/import** backup.
 - **100% Local & Private:** Zero accounts, zero tracking, zero analytics.
@@ -106,12 +110,12 @@ For streams requiring local muxing, HLS proxying, or video segment trimming (`St
   ./helper/install-service.sh
   ```
 
-*(The Chrome extension works standalone without the companion helper for direct images, GIFs, MP4s, X.com post capture, and favorites.)*
+*(The extension — Chrome & Firefox — works standalone without the companion helper for direct images, GIFs, MP4s, X.com post capture, and favorites.)*
 
 ### Option 5 — Firefox (MV3)
-1. Run `./scripts/build.sh` to generate the unpacked Firefox folder (`dist/firefox/`) and the `.xpi` package (`dist/ibaixador-vX.Y.Z-firefox.xpi`).
-2. **Temporary install (development/testing):** Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `dist/firefox/manifest.json`.
-3. **Packaged install / AMO:** Submit `dist/ibaixador-vX.Y.Z-firefox.xpi` to addons.mozilla.org (or install the signed `.xpi` directly in Firefox).
+1. **Direct install (signed `.xpi`, recommended):** Download `iBaixador-firefox-vX.Y.Z.xpi` from [**GitHub Releases**](https://github.com/mmlo/ibaixador/releases/latest) (or [t.me/iBaixadorBOT](https://t.me/iBaixadorBOT)) and drag it into a Firefox tab — or open `about:addons` → gear icon (⚙) → **Install Add-on From File…**.
+2. **Mozilla Add-ons (AMO):** [addons.mozilla.org/firefox/addon/ibaixador/](https://addons.mozilla.org/firefox/addon/ibaixador/) *(public listing submitted for Mozilla review)*.
+3. **Development / temporary install:** Run `./scripts/build.sh` to generate the unpacked Firefox folder (`dist/firefox/`) and the unsigned package (`dist/ibaixador-vX.Y.Z-firefox.xpi`), then open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `dist/firefox/manifest.json`.
 4. **Companion Helper:** `helper/ibaixador_helper.py` accepts both `chrome-extension://` and `moz-extension://` origins and automatically passes `--cookies-from-browser firefox` when enabled from Firefox.
 5. **Firefox note:** On first use in Firefox MV3, click **Permitir acesso aos sites** in the gallery banner if host access (`<all_urls>`) has not yet been granted in `about:addons`.
 
@@ -119,7 +123,7 @@ For streams requiring local muxing, HLS proxying, or video segment trimming (`St
 
 ## Development & Automated Build
 
-Run linting, locale checks, unit tests, and build the clean extension `.zip`, standalone installers (`dist/install-windows.ps1`, `dist/install-unix.sh`), multiplatform bundle (`dist/iBaixador-vX.Y.Z-bundle.zip`), and `dist/SHA256SUMS.txt` locally:
+Run linting, locale checks, unit tests, and build the clean Chrome extension `.zip`, unpacked Firefox folder (`dist/firefox/`), Firefox package (`dist/ibaixador-vX.Y.Z-firefox.xpi`), standalone installers (`dist/install-windows.ps1`, `dist/install-unix.sh`), multiplatform bundle (`dist/iBaixador-vX.Y.Z-bundle.zip`), and `dist/SHA256SUMS.txt` locally:
 
 ```bash
 chmod +x scripts/build.sh
@@ -142,7 +146,8 @@ chmod +x scripts/build-macos-pkg.sh
 Run unit tests directly:
 
 ```bash
-node --test tests/media-utils.test.mjs
+node --test tests/*.test.mjs
+python3 -B -m unittest discover -s tests -p 'test_*.py'
 ```
 
 Every push to `main` runs the [`Build and Release`](.github/workflows/release.yml) GitHub Actions workflow (`ubuntu-latest`, `macos-latest`, and `windows-latest`), building the bundle + native `.exe` + native `.pkg`, smoke-testing all installers, and publishing all release assets automatically when a version tag (`v*`) is pushed.
@@ -151,10 +156,11 @@ Every push to `main` runs the [`Build and Release`](.github/workflows/release.ym
 
 ## Visão Geral (Português)
 
-O **iBaixador** organiza todas as mídias da página atual em uma galeria separada por **Vídeos**, **Áudio**, **GIFs** e **Imagens**, com suporte dedicado para **Instagram** (Reels, carrosséis e perfis sem ruído DASH), **X.com** (captura de posts em PNG + extração completa), **YouTube** (`yt-dlp` + `ffmpeg`), **Player de Música e Vídeo integrado com recorte de trechos**, favoritos multi-site com miniaturas offline em WebP e downloads em lote separados por pastas de cada site.
+O **iBaixador** está disponível para **Chrome (Edge/Brave)** e **Firefox** e organiza todas as mídias da página atual em uma galeria separada por **Vídeos**, **Áudio**, **GIFs** e **Imagens**, com suporte dedicado para **Instagram** (Reels, carrosséis e perfis sem ruído DASH), **X.com** (captura de posts em PNG + extração completa), **YouTube** (`yt-dlp` + `ffmpeg`), **Player de Música e Vídeo integrado com recorte de trechos**, favoritos multi-site com miniaturas offline em WebP e downloads em lote separados por pastas de cada site.
 
 - **Canal oficial (Desenvolvedor):** [https://t.me/iBaixadorBOT](https://t.me/iBaixadorBOT)
 - **Grupo oficial para dúvidas e suporte:** [https://t.me/iBaixador](https://t.me/iBaixador)
+- **Firefox (`.xpi` assinado):** Baixe `iBaixador-firefox-vX.Y.Z.xpi` nos [**GitHub Releases**](https://github.com/mmlo/ibaixador/releases/latest) (ou [t.me/iBaixadorBOT](https://t.me/iBaixadorBOT)) e arraste para uma aba do Firefox (ou `about:addons` → ⚙ → *Instalar extensão de arquivo*). Listagem oficial no AMO: [addons.mozilla.org/firefox/addon/ibaixador/](https://addons.mozilla.org/firefox/addon/ibaixador/) *(em revisão)*.
 - **Distribuição direta (Telegram / sem loja):** No Windows, execute `iBaixador-vX.Y.Z-Setup.exe` (assistente gráfico com seleção de `Python 3`, `yt-dlp`, `FFmpeg` e `Deno` e explicação do motivo de cada um) ou use `iBaixador-vX.Y.Z-bundle.zip` (`Instalar-Windows.bat`, `Instalar-macOS.command`, `./install-unix.sh` ou `iBaixador-vX.Y.Z-macOS.pkg`).
-- **Instalação manual:** Baixe `ibaixador-vX.Y.Z.zip`, extraia em uma pasta fixa, abra `chrome://extensions`, ative o **Modo do desenvolvedor** e clique em **Carregar sem compactação**.
+- **Instalação manual (Chrome/Edge/Brave):** Baixe `ibaixador-vX.Y.Z.zip`, extraia em uma pasta fixa, abra `chrome://extensions`, ative o **Modo do desenvolvedor** e clique em **Carregar sem compactação**.
 - **Atalhos:** `Alt+Shift+M` abre a galeria em tela cheia; dentro do Lightbox, use `Setas`, `D` (baixar) e `Esc` (fechar).
