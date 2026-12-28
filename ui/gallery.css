@@ -46,8 +46,9 @@ body {
 }
 
 html.mode-popup {
-  width: min(760px, 100vw);
-  height: min(584px, 100vh);
+  width: 760px;
+  height: 584px;
+  max-width: none;
   overflow: hidden;
 }
 
@@ -55,6 +56,7 @@ body.mode-popup {
   width: 100%;
   height: 100%;
   min-height: 0;
+  max-width: none;
   max-height: none;
   overflow-x: hidden;
   overflow-y: auto;

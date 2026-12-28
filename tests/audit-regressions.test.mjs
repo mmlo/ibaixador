@@ -4026,3 +4026,19 @@ test('Lote R3B P2-16, P2-17 & P3-10: UI bugs, WCAG AA contrast, responsive CSS, 
   assert.equal(galSrc.includes('trackUiBlobUrl'), false, 'dead trackUiBlobUrl must be removed');
   assert.equal(galSrc.includes('batchAbortController'), false, 'dead batchAbortController must be removed');
 });
+
+test('popup root uses fixed pixel dimensions without viewport-relative units', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'ui/gallery.html'), 'utf8');
+  const css = fs.readFileSync(path.join(rootDir, 'ui/gallery.css'), 'utf8');
+
+  assert.match(html, /<html\s+lang="pt-BR"\s+class="mode-popup">/);
+  assert.match(html, /<body\s+class="mode-popup">/);
+
+  const match = css.match(/html\.mode-popup\s*\{([^}]*)\}/);
+  assert.ok(match, 'Expected html.mode-popup rule in ui/gallery.css');
+  const block = match[1];
+  assert.match(block, /width:\s*760px;/);
+  assert.match(block, /height:\s*584px;/);
+  assert.match(block, /max-width:\s*none;/);
+  assert.equal(/\b(?:vw|vh)\b/.test(block), false, 'html.mode-popup must not use vw/vh units');
+});
