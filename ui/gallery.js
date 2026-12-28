@@ -331,6 +331,137 @@ function clearSunoDecryptCache() {
   sunoDecryptCacheBytes = 0;
 }
 
+// --- Tab blob: audio cache (shared across lightbox player, trim, and download) ---
+const TAB_BLOB_AUDIO_CACHE_MAX = 6;
+const TAB_BLOB_AUDIO_CACHE_MAX_BYTES = 48 * 1024 * 1024;
+const tabBlobAudioCache = new Map(); // blobUrl -> { blob, mimeType, ext, bytes }
+let tabBlobAudioCacheBytes = 0;
+const tabBlobAudioPending = new Map(); // blobUrl -> Promise
+
+function clearTabBlobAudioCache() {
+  tabBlobAudioCache.clear();
+  tabBlobAudioCacheBytes = 0;
+  tabBlobAudioPending.clear();
+}
+
+function getCachedTabBlobAudio(blobUrl) {
+  if (!blobUrl || typeof blobUrl !== 'string') return null;
+  return tabBlobAudioCache.get(blobUrl) || null;
+}
+
+function rememberTabBlobAudio(blobUrl, value) {
+  if (!blobUrl || !value?.blob) return;
+  const prev = tabBlobAudioCache.get(blobUrl);
+  if (prev) {
+    tabBlobAudioCacheBytes = Math.max(0, tabBlobAudioCacheBytes - (prev.bytes || 0));
+    tabBlobAudioCache.delete(blobUrl);
+  }
+  const entryBytes = Number(value.blob.size) || 0;
+  if (entryBytes <= 0 || entryBytes > TAB_BLOB_AUDIO_CACHE_MAX_BYTES) return;
+  tabBlobAudioCache.set(blobUrl, {
+    blob: value.blob,
+    mimeType: value.mimeType || value.blob.type || 'audio/mpeg',
+    ext: value.ext || 'mp3',
+    bytes: entryBytes,
+  });
+  tabBlobAudioCacheBytes += entryBytes;
+  while (
+    tabBlobAudioCache.size > 1 &&
+    (tabBlobAudioCache.size > TAB_BLOB_AUDIO_CACHE_MAX || tabBlobAudioCacheBytes > TAB_BLOB_AUDIO_CACHE_MAX_BYTES)
+  ) {
+    const oldest = tabBlobAudioCache.keys().next().value;
+    if (oldest === undefined) break;
+    const removed = tabBlobAudioCache.get(oldest);
+    tabBlobAudioCacheBytes = Math.max(0, tabBlobAudioCacheBytes - (removed?.bytes || 0));
+    tabBlobAudioCache.delete(oldest);
+  }
+}
+
+async function resolveTabBlobAudio(item, blobUrl) {
+  const targetUrl = String(blobUrl || '').trim();
+  if (!targetUrl || !targetUrl.startsWith('blob:')) {
+    throw new Error(t('uiMediaUrlMissing', 'URL da mídia indisponível.'));
+  }
+  const cached = tabBlobAudioCache.get(targetUrl);
+  if (cached) return cached;
+  const pending = tabBlobAudioPending.get(targetUrl);
+  if (pending) return pending;
+
+  if (!state.tabId) {
+    throw new Error(t('uiLbAudioBlobExpiredHint', 'Áudio blob: pertence à aba original. Abra a página novamente para reproduzir ou baixar.'));
+  }
+  if (item?.isFavorite) {
+    const pageOrigin = U.safeParseUrl(state.pageUrl)?.origin || '';
+    const blobOrigin = U.safeParseUrl(targetUrl.slice(5))?.origin || '';
+    if (!pageOrigin || !blobOrigin || pageOrigin !== blobOrigin) {
+      throw new Error(t('uiLbAudioBlobExpiredHint', 'Áudio blob: pertence à aba original. Abra a página novamente para reproduzir ou baixar.'));
+    }
+  }
+
+  const task = (async () => {
+    const alloc = await ext.runtime.sendMessage({
+      type: 'ALLOCATE_TEMP_BLOB_ID',
+      tabId: state.tabId,
+    }).catch(() => null);
+    const allocatedTmpId = alloc?.ok && alloc.tmpId ? alloc.tmpId : '';
+    try {
+      const resp = await ext.tabs.sendMessage(state.tabId, {
+        type: 'FETCH_BLOB_DATA_URL',
+        url: targetUrl,
+        filename: item?.filename || 'audio.mp3',
+        tmpId: allocatedTmpId,
+      });
+      if (!resp?.ok || (!resp.dataUrl && !resp.tmpRecordingId)) {
+        throw new Error(resp?.error || t('uiBlobReadFail', 'Não foi possível ler URL blob da página.'));
+      }
+      let blob = null;
+      if (resp.tmpRecordingId) {
+        if (!allocatedTmpId || resp.tmpRecordingId !== allocatedTmpId) {
+          throw new Error(t('uiBlobInvalidId', 'Identificador de blob temporário inválido.'));
+        }
+        blob = await readRecordingAsBlob(resp.tmpRecordingId, resp.mimeType || item?.mimeType || 'audio/mpeg');
+        await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
+      } else {
+        blob = dataUrlToBlob(resp.dataUrl);
+      }
+      if (!blob || blob.size === 0) {
+        throw new Error(t('uiBlobEmpty', 'Arquivo blob temporário vazio.'));
+      }
+      const mimeType = resp.mimeType || blob.type || item?.mimeType || 'audio/mpeg';
+      const detectedExt = resp.detectedExt && U.ALLOWED_DOWNLOAD_EXTS?.has(resp.detectedExt.toLowerCase())
+        ? resp.detectedExt.toLowerCase()
+        : '';
+      const resolvedExt = detectedExt || U.getExtensionFromUrlOrMime('', mimeType) || item?.ext || 'mp3';
+      if (item && detectedExt && detectedExt !== String(item.ext || '').toLowerCase()) {
+        item.ext = detectedExt;
+        item.mimeType = mimeType;
+        if (item.filename) {
+          item.filename = U.sanitizeFilename(
+            String(item.filename).replace(/\.[a-z0-9]{2,5}$/i, '') + `.${detectedExt}`,
+            detectedExt
+          );
+        }
+      }
+      const value = { blob, mimeType, ext: resolvedExt };
+      rememberTabBlobAudio(targetUrl, value);
+      return tabBlobAudioCache.get(targetUrl) || value;
+    } finally {
+      if (allocatedTmpId) {
+        ext.runtime
+          .sendMessage({ type: 'RELEASE_TEMP_BLOB_ID', tmpId: allocatedTmpId, deleteChunks: true })
+          .catch(() => {});
+      }
+    }
+  })();
+
+  tabBlobAudioPending.set(targetUrl, task);
+  try {
+    return await task;
+  } finally {
+    tabBlobAudioPending.delete(targetUrl);
+  }
+}
+
 function rememberSunoDecryption(clipId, value) {
   const prev = sunoDecryptCache.get(clipId);
   if (prev) {
@@ -1370,6 +1501,7 @@ function get__clipRecorderCtrl() {
         decryptSunoItem,
         exportBlobViaBackground,
         ext,
+        getCachedTabBlobAudio,
         getCurrentLightboxItem,
         getSelectedAudioTrackIdForItem,
         getSelectedUrlForItem,
@@ -1763,6 +1895,7 @@ function get__downloadsCtrl() {
         decryptSunoItem,
         exportBlobViaBackground,
         ext,
+        getCachedTabBlobAudio,
         getDownloadSelectionMeta,
         getFilteredItems,
         getRunningFullBgJobForItem,
@@ -1916,6 +2049,7 @@ function get__lightboxCtrl() {
         getFilteredItems,
         getFilteredRecordings,
         getKindLabel,
+        getCachedTabBlobAudio,
         getSelectedUrlForItem,
         getSunoClipId,
         isActiveSourceTabVideoItem,
@@ -1949,6 +2083,7 @@ function get__lightboxCtrl() {
         populateLightboxQualitySelect,
         recGrid,
         resolveRecordingPlaybackBlob,
+        resolveTabBlobAudio,
         resolveYouTubeVodForItem,
         settingsPopover,
         showToast,
@@ -2047,6 +2182,7 @@ function applyPayload(payload) {
   if (nextOrigin && lastAppliedOrigin && nextOrigin !== lastAppliedOrigin) {
     clearImageFallbackCache();
     clearSunoDecryptCache();
+    clearTabBlobAudioCache();
   }
   if (nextOrigin) lastAppliedOrigin = nextOrigin;
 
@@ -3166,6 +3302,7 @@ if (mode === 'sidepanel' && ext.tabs?.onActivated) {
     state.selectedVariantUrlById.clear();
     state.selectedVariantKeyById.clear();
     state.selectedAudioTrackById.clear();
+    clearTabBlobAudioCache();
     state.recording = null;
     renderLiveRecordBar();
     Promise.resolve(loadActiveRecording()).catch(() => {});
@@ -3199,6 +3336,7 @@ if (mode === 'sidepanel' && btnSidepanel) {
 const cleanupUiMediaOnUnload = () => {
   try {
     cleanupLightboxMedia();
+    clearTabBlobAudioCache();
   } catch {
     // ignore unload cleanup failures
   }

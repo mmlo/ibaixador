@@ -57,6 +57,7 @@
 - **100% Standalone in the Browser:** Zero background services, zero desktop installers, zero external dependencies. Works identically on Windows, macOS, Linux, and ChromeOS.
 - **Organized Media Gallery (`Popup`, `Side Panel`, `Full Tab`):** Automatically separates detected page media into **Videos**, **Audio**, **GIFs**, and **Images** with resolution, duration, live, and downloaded indicators.
 - **1-Click Audio M4A Extraction & Built-in Clip Trimmer (`v1.6.5`):** Extract lossless M4A audio from MP4 and HLS VOD videos or trim exact audio and video clips right inside the player — 100% pure JavaScript in your browser.
+- **Universal HTML5 & Blob Audio Support (`v1.6.6`):** Detect, preview, trim, and download audio from any website — including `blob:` URLs, detached `new Audio()` instances, `data:audio/`, and `Content-Disposition` audio responses, with automatic format signature detection and clean track metadata extraction.
 - **Native Live HLS & MSE Stream Recording (`.mp4`):**
   - Record live HLS (`.m3u8`) streams directly in the background with pure-JS fMP4 / MPEG-TS transmuxing (`● Record` → `■ Stop & save`).
   - Record HTML5 `MediaSource` (MSE) playback in real time without re-encoding (`vp09`/`av01`/`avc1` + `aac`/`Opus` muxed into `.mp4` in pure JS, with automatic `MediaRecorder` fallback when MSE is unavailable).

@@ -608,27 +608,18 @@ function handleResponseHeaders(details) {
       ct === 'image/gif' ||
       ct === 'application/x-mpegurl' ||
       ct === 'application/vnd.apple.mpegurl' ||
-      ct === 'audio/mpeg' ||
-      ct === 'audio/mp3' ||
-      ct === 'audio/mp4' ||
-      ct === 'audio/x-m4a' ||
-      ct === 'audio/m4a' ||
-      ct === 'audio/aac' ||
-      ct === 'audio/aacp' ||
-      ct === 'audio/ogg' ||
       ct === 'application/ogg' ||
-      ct === 'audio/opus' ||
-      ct === 'audio/wav' ||
-      ct === 'audio/x-wav' ||
-      ct === 'audio/wave' ||
-      ct === 'audio/flac' ||
-      ct === 'audio/x-flac' ||
-      ct === 'audio/webm';
+      ct.startsWith('audio/');
 
+    const cdFilename = U.parseContentDispositionFilename?.(getHeaderValue(responseHeaders, 'content-disposition')) || '';
+    const cdExt = cdFilename ? U.getExtensionFromUrlOrMime(`https://x/${cdFilename}`) : '';
+    const isInterestingDisposition = Boolean(cdExt && U.classifyMediaUrl(`https://x/file.${cdExt}`));
     const isInterestingUrl = /\.(mp4|webm|mov|m4v|m3u8|gif|mp3|m4a|wav|ogg|opus|flac|aac|weba)(?:[?#]|$)/i.test(url);
     if (!sunoProtected) {
-      if (!isInterestingMime && !isInterestingUrl) return;
-      if (ct === 'application/octet-stream') return;
+      if (!isInterestingMime && !isInterestingUrl && !isInterestingDisposition) return;
+      if (ct === 'application/octet-stream' && !isInterestingDisposition && !(reqType === 'media' && isInterestingUrl)) {
+        return;
+      }
     }
 
     // Filter tiny video/audio init chunks (< 8KB) unless it's a GIF or HLS playlist
@@ -791,12 +782,16 @@ function handleResponseHeaders(details) {
     }
 
     const xKey = U.extractXMediaKey(url);
-    const kind = (xKey && xKey.kindHint) || U.classifyMediaUrl(url, { mimeType: ct });
+    const kind =
+      (xKey && xKey.kindHint) ||
+      U.classifyMediaUrl(url, { mimeType: ct }) ||
+      (cdExt ? U.classifyMediaUrl(`https://x/file.${cdExt}`) : null);
     if (!kind) return;
 
     const id = xKey ? xKey.dedupId : U.normalizeUrlKey(url);
     const fileExt =
       U.getExtensionFromUrlOrMime(url, ct) ||
+      cdExt ||
       (isHls ? 'm3u8' : kind === 'gif' ? 'gif' : kind === 'audio' ? 'mp3' : 'mp4');
     const dims = U.parseDimensionsFromUrl(url);
     const u = U.safeParseUrl(url);
@@ -835,8 +830,10 @@ function handleResponseHeaders(details) {
       authorName: '',
       postId: '',
       postUrl: '',
-      caption: '',
-      filename: U.sanitizeFilename(`media_${xKey?.mediaId || Date.now()}.${fileExt}`, fileExt),
+      caption: cdFilename ? cdFilename.replace(/\.[a-z0-9]{2,5}$/i, '').slice(0, 140) : '',
+      filename: cdFilename
+        ? U.sanitizeFilename(cdFilename, fileExt)
+        : U.sanitizeFilename(`media_${xKey?.mediaId || Date.now()}.${fileExt}`, fileExt),
       needsResolve: false,
       isAuxiliary: false,
       isLiveStream: Boolean(isHls && streamSt?.isLiveHint),

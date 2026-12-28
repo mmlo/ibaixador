@@ -162,6 +162,71 @@
   let msePreviewMissedAcks = 0;
   const pendingMseStartResolvers = new Map(); // recordingId -> { resolve, timerId }
   const pendingMsePreviewResolvers = new Map(); // previewId -> { resolve, timerId }
+  const pendingCapturedBlobResolvers = new Map(); // reqId -> { resolve, timerId }
+  const mseBlobUrls = new Set(); // bounded to 64
+  const MAX_MSE_BLOB_URLS = 64;
+
+  function addMseBlobUrl(url) {
+    if (!url || typeof url !== 'string' || !url.startsWith('blob:')) return;
+    if (mseBlobUrls.has(url)) mseBlobUrls.delete(url);
+    mseBlobUrls.add(url);
+    while (mseBlobUrls.size > MAX_MSE_BLOB_URLS) {
+      const oldest = mseBlobUrls.values().next().value;
+      if (oldest === undefined) break;
+      mseBlobUrls.delete(oldest);
+    }
+  }
+
+  function requestCapturedBlobFromPageHook(url) {
+    return ensureMainPageHookIfNeeded(true).then(() => new Promise((resolve) => {
+      const reqId = `blob_${Date.now()}_${randomHex(8)}`;
+      const timerId = setTimeout(() => {
+        pendingCapturedBlobResolvers.delete(reqId);
+        resolve({ ok: false, error: 'Tempo esgotado aguardando áudio capturado.' });
+      }, 4000);
+      pendingCapturedBlobResolvers.set(reqId, { resolve, timerId });
+      sendCommandToPageHook({ cmd: 'READ_CAPTURED_BLOB', reqId, url });
+    }));
+  }
+
+  function base64ToUint8(b64) {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  async function normalizeFetchedBlob(blob) {
+    if (!blob) return { blob, mimeType: '', detectedExt: '' };
+    const rawMime = String(blob.type || '').toLowerCase().split(';')[0].trim();
+    const isGenericMime = !rawMime || rawMime === 'application/octet-stream' || rawMime === 'binary/octet-stream';
+    const isAudioMime = rawMime.startsWith('audio/') || rawMime === 'application/ogg';
+    let finalMime = rawMime;
+    let detectedExt = '';
+    if ((isGenericMime || isAudioMime) && typeof blob.slice === 'function' && typeof U.detectAudioSignature === 'function') {
+      try {
+        const headBuf = await blob.slice(0, 16).arrayBuffer();
+        const sig = U.detectAudioSignature(headBuf, { assumeAudio: isAudioMime });
+        if (sig) {
+          detectedExt = sig.ext;
+          if (isGenericMime || (isAudioMime && rawMime !== sig.mimeType)) {
+            finalMime = sig.mimeType;
+            return {
+              blob: new Blob([blob], { type: finalMime }),
+              mimeType: finalMime,
+              detectedExt,
+            };
+          }
+        }
+      } catch {
+        // ignore header sniff error
+      }
+    }
+    if (!detectedExt && isAudioMime) {
+      detectedExt = U.getExtensionFromUrlOrMime('', rawMime) || '';
+    }
+    return { blob, mimeType: finalMime, detectedExt };
+  }
 
   function ensureMainPageHookIfNeeded(force = false) {
     if (handshakeDone) return Promise.resolve(true);
@@ -525,6 +590,10 @@
           merged.isAuxiliary !== existing.isAuxiliary ||
           merged.posterUrl !== existing.posterUrl ||
           merged.kind !== existing.kind ||
+          merged.ext !== existing.ext ||
+          merged.mimeType !== existing.mimeType ||
+          merged.filename !== existing.filename ||
+          (merged.sizeBytes || 0) !== (existing.sizeBytes || 0) ||
           merged.author !== existing.author ||
           merged.postId !== existing.postId
         ) {
@@ -565,7 +634,7 @@
             ? IGAdapter.scanDom(nextOrder, mediaMap)
             : onSuno
               ? SunoAdapter.scanDom(nextOrder, mediaMap)
-              : GenericAdapter.scanDom(nextOrder);
+              : GenericAdapter.scanDom(nextOrder, { mseBlobUrls });
     if (onX) {
       // Also pick up any external embeds/videos on X via generic video/link checks (never bogus MSE items or X own URLs)
       const genericItems = GenericAdapter.scanDom(nextOrder, {
@@ -665,6 +734,7 @@
       mediaMap.clear();
       dismissedIds.clear();
       sunoProtectedIds.clear();
+      mseBlobUrls.clear();
       orderCounter = 0;
       safeSendMessage({
         type: 'TAB_CONTEXT_RESET',
@@ -767,6 +837,110 @@
         if (sunoProtectedIds.size !== prevProtectedSize && !upserted) {
           scheduleBackgroundSync();
         }
+      } else if (msg.type === 'MSE_BLOB_URL' && typeof msg.payload?.url === 'string') {
+        const onDedicated =
+          Boolean(XAdapter && XAdapter.isXHost(location.hostname)) ||
+          Boolean(YTAdapter && YTAdapter.isYouTubeHost(location.hostname)) ||
+          Boolean(IGAdapter && IGAdapter.isInstagramHost(location.hostname)) ||
+          Boolean(SunoAdapter && SunoAdapter.isSunoHost(location.hostname));
+        if (!onDedicated) {
+          addMseBlobUrl(msg.payload.url);
+        }
+      } else if (msg.type === 'CAPTURED_BLOB_RES' && msg.payload?.reqId) {
+        const reqId = String(msg.payload.reqId);
+        const pending = pendingCapturedBlobResolvers.get(reqId);
+        if (pending) {
+          pendingCapturedBlobResolvers.delete(reqId);
+          clearTimeout(pending.timerId);
+          pending.resolve(msg.payload);
+        }
+      } else if (msg.type === 'PAGE_AUDIO_MEDIA' && msg.payload?.url) {
+        const onDedicated =
+          Boolean(XAdapter && XAdapter.isXHost(location.hostname)) ||
+          Boolean(YTAdapter && YTAdapter.isYouTubeHost(location.hostname)) ||
+          Boolean(IGAdapter && IGAdapter.isInstagramHost(location.hostname)) ||
+          Boolean(SunoAdapter && SunoAdapter.isSunoHost(location.hostname));
+        if (onDedicated) return;
+        const p = msg.payload;
+        const rawUrl = String(p.url || '').trim();
+        if (!rawUrl) return;
+        const isBlob = rawUrl.startsWith('blob:');
+        const isData = rawUrl.startsWith('data:');
+        if (isBlob) {
+          if (mseBlobUrls.has(rawUrl)) return;
+          try {
+            if (!location.origin || new URL(rawUrl.slice(5)).origin !== location.origin) return;
+          } catch {
+            return;
+          }
+        } else if (isData) {
+          if (!rawUrl.toLowerCase().startsWith('data:audio/') || rawUrl.length < 256 || !U.isSafeMediaDataUrl?.(rawUrl)) return;
+        } else {
+          if (!U.isSafeHttpUrl(rawUrl) || U.isIgnoredMediaUrl(rawUrl)) return;
+        }
+        const mimeType = typeof p.mimeType === 'string' ? p.mimeType.toLowerCase().split(';')[0].trim().slice(0, 80) : '';
+        const sizeBytes = Math.max(0, Number(p.sizeBytes) || 0);
+        const durMs = Math.max(0, Number(p.durationMs) || 0);
+        let matchedAudioEl = null;
+        try {
+          const domAudios = U.querySelectorAllDeep ? U.querySelectorAllDeep(document, 'audio') : document.querySelectorAll('audio');
+          for (const aEl of domAudios) {
+            const aSrc = aEl.currentSrc || aEl.src || aEl.getAttribute?.('src') || '';
+            if (aSrc === rawUrl) {
+              matchedAudioEl = aEl;
+              break;
+            }
+          }
+        } catch {
+          // ignore
+        }
+        const ogPosterRaw = document.querySelector?.('meta[property="og:image"]')?.getAttribute('content') || '';
+        const ogPosterParsed = ogPosterRaw ? U.safeParseUrl(ogPosterRaw, location.href) : null;
+        const validOgPoster = ogPosterParsed && !U.isIgnoredMediaUrl(ogPosterParsed.href) ? ogPosterParsed.href : '';
+        const ctxMeta = typeof GenericAdapter.extractAudioContextMeta === 'function'
+          ? GenericAdapter.extractAudioContextMeta(matchedAudioEl, rawUrl, mimeType, location.href, location.hostname, validOgPoster)
+          : {
+              caption: typeof p.title === 'string' ? p.title.trim() : '',
+              author: '',
+              posterUrl: validOgPoster,
+              ext: U.getExtensionFromUrlOrMime(rawUrl, mimeType) || 'mp3',
+              filename: U.sanitizeFilename(`audio_${Date.now()}.${U.getExtensionFromUrlOrMime(rawUrl, mimeType) || 'mp3'}`, U.getExtensionFromUrlOrMime(rawUrl, mimeType) || 'mp3'),
+            };
+        const ext = U.getExtensionFromUrlOrMime(rawUrl, mimeType) || ctxMeta.ext || 'mp3';
+        const caption = (typeof p.title === 'string' && p.title.trim()) ? p.title.trim().slice(0, 200) : ctxMeta.caption;
+        const filename = (isBlob || isData)
+          ? U.sanitizeFilename(`${U.sanitizeSegment(caption, 64) || `audio_${Date.now()}`}.${ext}`, ext)
+          : ctxMeta.filename;
+        const id = isData ? rawUrl.slice(0, 128) : U.normalizeUrlKey(rawUrl);
+        upsertItems([
+          {
+            id,
+            kind: 'audio',
+            url: rawUrl,
+            previewUrl: ctxMeta.posterUrl,
+            posterUrl: ctxMeta.posterUrl,
+            hlsUrl: '',
+            mimeType,
+            ext,
+            sizeBytes,
+            width: 0,
+            height: 0,
+            durationMs: durMs,
+            variants: isData ? [] : [{ url: rawUrl, label: ext.toUpperCase(), mimeType }],
+            source: typeof p.source === 'string' ? p.source.slice(0, 40) : 'audio-hook',
+            site: location.hostname || 'page',
+            author: ctxMeta.author || '',
+            authorName: ctxMeta.author || '',
+            postId: '',
+            postUrl: location.href,
+            caption,
+            filename,
+            needsResolve: false,
+            isAuxiliary: false,
+            orderIndex: nextOrder(),
+            discoveredAt: Date.now(),
+          },
+        ]);
       } else if (msg.type === 'PAGE_MEDIA_URL' && msg.payload?.url) {
         const url = msg.payload.url;
         if (!U.isSafeHttpUrl(url) || U.isIgnoredMediaUrl(url)) return;
@@ -2111,40 +2285,65 @@
         return false;
       }
       const pageFetch = window.fetch.bind(window);
+      const sendNormalizedBlob = async (rawBlob) => {
+        const { blob, mimeType, detectedExt } = await normalizeFetchedBlob(rawBlob);
+        if (blob.size > 16 * 1024 * 1024) {
+          // Stream large blobs safely to extension IndexedDB in 4 MB chunks using the SW-allocated tmpId
+          const tmpId = typeof msg.tmpId === 'string' ? msg.tmpId.trim() : '';
+          if (!/^blob_tmp_[0-9a-f]{16,64}$/i.test(tmpId)) {
+            throw new Error('Identificador temporário de transferência ausente ou inválido.');
+          }
+          const CHUNK_BYTES = 4 * 1024 * 1024;
+          let seq = 0;
+          for (let off = 0; off < blob.size; off += CHUNK_BYTES) {
+            const sliceBuf = await blob.slice(off, Math.min(blob.size, off + CHUNK_BYTES)).arrayBuffer();
+            const chunkRes = await safeSendMessage({
+              type: 'APPEND_TEMP_BLOB_CHUNK',
+              tmpId,
+              seq: seq++,
+              base64: bytesToBase64(new Uint8Array(sliceBuf)),
+            });
+            if (!chunkRes?.ok) {
+              throw new Error(chunkRes?.error || 'Falha ao transferir mídia grande.');
+            }
+          }
+          sendResponse({
+            ok: true,
+            tmpRecordingId: tmpId,
+            size: blob.size,
+            mimeType: mimeType || blob.type,
+            detectedExt,
+          });
+          return;
+        }
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          sendResponse({
+            ok: true,
+            dataUrl: reader.result,
+            mimeType: mimeType || blob.type,
+            size: blob.size,
+            detectedExt,
+          });
+        };
+        reader.onerror = () => sendResponse({ ok: false, error: 'FileReader error' });
+        reader.readAsDataURL(blob);
+      };
+
       pageFetch(targetUrl)
         .then(async (res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const blob = await res.blob();
-          if (blob.size > 16 * 1024 * 1024) {
-            // Stream large blobs safely to extension IndexedDB in 4 MB chunks using the SW-allocated tmpId
-            const tmpId = typeof msg.tmpId === 'string' ? msg.tmpId.trim() : '';
-            if (!/^blob_tmp_[0-9a-f]{16,64}$/i.test(tmpId)) {
-              throw new Error('Identificador temporário de transferência ausente ou inválido.');
-            }
-            const CHUNK_BYTES = 4 * 1024 * 1024;
-            let seq = 0;
-            for (let off = 0; off < blob.size; off += CHUNK_BYTES) {
-              const sliceBuf = await blob.slice(off, Math.min(blob.size, off + CHUNK_BYTES)).arrayBuffer();
-              const chunkRes = await safeSendMessage({
-                type: 'APPEND_TEMP_BLOB_CHUNK',
-                tmpId,
-                seq: seq++,
-                base64: bytesToBase64(new Uint8Array(sliceBuf)),
-              });
-              if (!chunkRes?.ok) {
-                throw new Error(chunkRes?.error || 'Falha ao transferir mídia grande.');
-              }
-            }
-            sendResponse({ ok: true, tmpRecordingId: tmpId, size: blob.size, mimeType: blob.type });
-            return;
-          }
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            sendResponse({ ok: true, dataUrl: reader.result, mimeType: blob.type, size: blob.size });
-          };
-          reader.onerror = () => sendResponse({ ok: false, error: 'FileReader error' });
-          reader.readAsDataURL(blob);
+          return await res.blob();
         })
+        .catch(async (fetchErr) => {
+          const fallback = await requestCapturedBlobFromPageHook(targetUrl);
+          if (fallback?.ok && fallback.base64) {
+            const bytes = base64ToUint8(fallback.base64);
+            return new Blob([bytes], { type: fallback.mimeType || '' });
+          }
+          throw fetchErr;
+        })
+        .then((blob) => sendNormalizedBlob(blob))
         .catch((err) => {
           sendResponse({ ok: false, error: String(err?.message || err) });
         });

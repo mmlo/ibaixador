@@ -1103,6 +1103,12 @@
   "uiLbAudioRetry": {
     "message": "Failed to load audio — click to retry"
   },
+  "uiLbLoadingAudio": {
+    "message": "Loading audio..."
+  },
+  "uiLbAudioBlobExpiredHint": {
+    "message": "Blob audio belongs to the original tab. Reopen the page to play or download."
+  },
   "uiLbOpenOriginalTab": {
     "message": "Open in original tab"
   },

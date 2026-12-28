@@ -1103,6 +1103,12 @@
   "uiLbAudioRetry": {
     "message": "Falha ao carregar o áudio — clique para tentar de novo"
   },
+  "uiLbLoadingAudio": {
+    "message": "Carregando áudio..."
+  },
+  "uiLbAudioBlobExpiredHint": {
+    "message": "Áudio blob: pertence à aba original. Abra a página novamente para reproduzir ou baixar."
+  },
   "uiLbOpenOriginalTab": {
     "message": "Abrir na aba original"
   },

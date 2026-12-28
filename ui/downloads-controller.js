@@ -5,7 +5,7 @@ import { t } from './i18n.js';
 
 export function createDownloadsController(deps) {
   const {
-    U, bindAndSyncDownloadButton, dataUrlToBlob, decryptSunoItem, exportBlobViaBackground, ext, getDownloadSelectionMeta, getFilteredItems, getRunningFullBgJobForItem, getSelectedAudioTrackIdForItem, getSelectedUrlForItem, getSelectedVariantForItem, isActiveSourceTabVideoItem, isBatchDownloadableItem, isEffectiveItemDownloaded, isMseOnlyItem, isYouTubeVodItem, lbDownload, loadFavoritesAndDownloads, mode, progressFill, progressText, progressWrap, renderFavorites, renderGallery, resolveYouTubeVodForItem, showToast, state, syncLightboxDownloadState, updateClearDlHistoryBtn,
+    U, bindAndSyncDownloadButton, dataUrlToBlob, decryptSunoItem, exportBlobViaBackground, ext, getCachedTabBlobAudio, getDownloadSelectionMeta, getFilteredItems, getRunningFullBgJobForItem, getSelectedAudioTrackIdForItem, getSelectedUrlForItem, getSelectedVariantForItem, isActiveSourceTabVideoItem, isBatchDownloadableItem, isEffectiveItemDownloaded, isMseOnlyItem, isYouTubeVodItem, lbDownload, loadFavoritesAndDownloads, mode, progressFill, progressText, progressWrap, renderFavorites, renderGallery, resolveYouTubeVodForItem, showToast, state, syncLightboxDownloadState, updateClearDlHistoryBtn,
   } = deps;
 
 function toggleSelection(id, isShift) {
@@ -180,83 +180,140 @@ async function downloadSingleItem(item, btnEl, signal) {
       downloadId = bgRes.downloadId ?? null;
       recordedPath = bgRes.relativePath || bgRes.filename || segs.relativePath;
     } else if (chosenUrl.startsWith('blob:')) {
-      const alloc = await ext.runtime.sendMessage({
-        type: 'ALLOCATE_TEMP_BLOB_ID',
-        tabId: state.tabId,
-      });
-      const allocatedTmpId = alloc?.ok && alloc.tmpId ? alloc.tmpId : '';
-      let handedOffToExport = false;
-      try {
-        const resp = await ext.tabs.sendMessage(state.tabId, {
-          type: 'FETCH_BLOB_DATA_URL',
-          url: chosenUrl,
-          filename: segs.filename,
-          tmpId: allocatedTmpId,
-        });
-        if (!resp?.ok) throw new Error(resp?.error || t('uiBlobReadFail', 'Não foi possível ler URL blob da página.'));
-        if (resp.tmpRecordingId) {
-          if (!allocatedTmpId || resp.tmpRecordingId !== allocatedTmpId) {
-            throw new Error(t('uiBlobInvalidId', 'Identificador de blob temporário inválido.'));
+      if (item.isFavorite) {
+        const pageOrigin = U.safeParseUrl(state.pageUrl)?.origin || '';
+        const blobOrigin = U.safeParseUrl(chosenUrl.slice(5))?.origin || '';
+        if (!state.tabId || !pageOrigin || !blobOrigin || pageOrigin !== blobOrigin) {
+          throw new Error(t('uiLbAudioBlobExpiredHint', 'Áudio blob: pertence à aba original. Abra a página novamente para reproduzir ou baixar.'));
+        }
+      }
+      const cachedBlobAudio = typeof getCachedTabBlobAudio === 'function' ? getCachedTabBlobAudio(chosenUrl) : null;
+      if (cachedBlobAudio?.blob) {
+        const detectedExt = cachedBlobAudio.ext && U.ALLOWED_DOWNLOAD_EXTS?.has(cachedBlobAudio.ext.toLowerCase())
+          ? cachedBlobAudio.ext.toLowerCase()
+          : (extOverride || item.ext || 'mp3');
+        const nextFn = (segs.filename || item.filename || 'audio').replace(/\.[a-z0-9]{2,5}$/i, `.${detectedExt}`);
+        segs = U.buildDownloadSegments(
+          { ...item, url: chosenUrl, ext: detectedExt, filename: nextFn },
+          {
+            baseSubfolder: state.settings.baseSubfolder,
+            organizeBySite: state.settings.organizeBySite,
+            organizeByAuthor: state.settings.organizeByAuthor,
+            useCustomRoot: Boolean(state.customDirHandle),
           }
-          if (state.customDirHandle && !state.settings.saveAs) {
-            const tmpBlob = await readRecordingAsBlob(resp.tmpRecordingId, resp.mimeType || item.mimeType || 'application/octet-stream');
-            await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
-            if (!tmpBlob || tmpBlob.size === 0) throw new Error(t('uiBlobEmpty', 'Arquivo blob temporário vazio.'));
-            const customRes = await tryWriteToCustomFolder(segs, tmpBlob, signal);
-            if (customRes) {
-              recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+        );
+        recordedPath = segs.relativePath;
+        const customRes = await tryWriteToCustomFolder(segs, cachedBlobAudio.blob, signal);
+        if (customRes) {
+          recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+        } else {
+          const dlRes = await exportBlobViaBackground(cachedBlobAudio.blob, {
+            item,
+            ext: detectedExt,
+            mimeType: cachedBlobAudio.mimeType || cachedBlobAudio.blob.type || 'audio/mpeg',
+            filename: segs.filename,
+            skipRecord: false,
+          });
+          downloadId = dlRes.downloadId;
+          recordedPath = dlRes.filename;
+        }
+      } else {
+        const alloc = await ext.runtime.sendMessage({
+          type: 'ALLOCATE_TEMP_BLOB_ID',
+          tabId: state.tabId,
+        });
+        const allocatedTmpId = alloc?.ok && alloc.tmpId ? alloc.tmpId : '';
+        let handedOffToExport = false;
+        try {
+          const resp = await ext.tabs.sendMessage(state.tabId, {
+            type: 'FETCH_BLOB_DATA_URL',
+            url: chosenUrl,
+            filename: segs.filename,
+            tmpId: allocatedTmpId,
+          });
+          if (!resp?.ok) throw new Error(resp?.error || t('uiBlobReadFail', 'Não foi possível ler URL blob da página.'));
+          const safeDetectedExt =
+            resp.detectedExt && U.ALLOWED_DOWNLOAD_EXTS?.has(resp.detectedExt.toLowerCase())
+              ? resp.detectedExt.toLowerCase()
+              : '';
+          const finalExt = safeDetectedExt || extOverride || item.ext || 'bin';
+          if (safeDetectedExt && safeDetectedExt !== String(extOverride || item.ext || '').toLowerCase()) {
+            const nextFn = (segs.filename || item.filename || 'media').replace(/\.[a-z0-9]{2,5}$/i, `.${safeDetectedExt}`);
+            segs = U.buildDownloadSegments(
+              { ...item, url: chosenUrl, ext: safeDetectedExt, filename: nextFn },
+              {
+                baseSubfolder: state.settings.baseSubfolder,
+                organizeBySite: state.settings.organizeBySite,
+                organizeByAuthor: state.settings.organizeByAuthor,
+                useCustomRoot: Boolean(state.customDirHandle),
+              }
+            );
+            recordedPath = segs.relativePath;
+          }
+          if (resp.tmpRecordingId) {
+            if (!allocatedTmpId || resp.tmpRecordingId !== allocatedTmpId) {
+              throw new Error(t('uiBlobInvalidId', 'Identificador de blob temporário inválido.'));
+            }
+            if (state.customDirHandle && !state.settings.saveAs) {
+              const tmpBlob = await readRecordingAsBlob(resp.tmpRecordingId, resp.mimeType || item.mimeType || 'application/octet-stream');
+              await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
+              if (!tmpBlob || tmpBlob.size === 0) throw new Error(t('uiBlobEmpty', 'Arquivo blob temporário vazio.'));
+              const customRes = await tryWriteToCustomFolder(segs, tmpBlob, signal);
+              if (customRes) {
+                recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+              } else {
+                const dlRes = await exportBlobViaBackground(tmpBlob, {
+                  item,
+                  ext: finalExt,
+                  mimeType: resp.mimeType || item.mimeType || 'application/octet-stream',
+                  filename: segs.filename,
+                  skipRecord: false,
+                });
+                downloadId = dlRes.downloadId;
+                recordedPath = dlRes.filename;
+              }
             } else {
-              const dlRes = await exportBlobViaBackground(tmpBlob, {
-                item,
-                ext: extOverride || item.ext || 'bin',
+              handedOffToExport = true;
+              const dlRes = await ext.runtime.sendMessage({
+                type: 'EXPORT_RECORDING_DOWNLOAD',
+                recordingId: resp.tmpRecordingId,
                 mimeType: resp.mimeType || item.mimeType || 'application/octet-stream',
-                filename: segs.filename,
-                skipRecord: false,
+                item: { ...item, ext: finalExt, filename: segs.filename },
+                settings: state.settings,
+                saveAs: state.settings.saveAs,
+                deleteTmpAfter: true,
               });
+              if (!dlRes?.ok) {
+                handedOffToExport = false;
+                await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
+                throw new Error(dlRes?.error || t('uiStartDlFail', 'Falha no download.'));
+              }
               downloadId = dlRes.downloadId;
               recordedPath = dlRes.filename;
             }
-          } else {
-            handedOffToExport = true;
-            const dlRes = await ext.runtime.sendMessage({
-              type: 'EXPORT_RECORDING_DOWNLOAD',
-              recordingId: resp.tmpRecordingId,
-              mimeType: resp.mimeType || item.mimeType || 'application/octet-stream',
-              item: { ...item, ext: extOverride || item.ext || 'bin', filename: segs.filename },
-              settings: state.settings,
-              saveAs: state.settings.saveAs,
-              deleteTmpAfter: true,
-            });
-            if (!dlRes?.ok) {
-              handedOffToExport = false;
-              await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
-              throw new Error(dlRes?.error || t('uiStartDlFail', 'Falha no download.'));
+          } else if (!resp.directTriggered && resp.dataUrl) {
+            const customRes = await tryWriteToCustomFolder(segs, resp.dataUrl, signal);
+            if (customRes) {
+              recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+            } else {
+              const dlRes = await ext.runtime.sendMessage({
+                type: 'DOWNLOAD_MEDIA',
+                url: resp.dataUrl,
+                item: safeDetectedExt ? { ...item, ext: safeDetectedExt, filename: segs.filename } : item,
+                settings: state.settings,
+                saveAs: state.settings.saveAs,
+              });
+              if (!dlRes?.ok) throw new Error(dlRes?.error || t('uiStartDlFail', 'Falha no download.'));
+              downloadId = dlRes.downloadId;
+              recordedPath = dlRes.filename;
             }
-            downloadId = dlRes.downloadId;
-            recordedPath = dlRes.filename;
           }
-        } else if (!resp.directTriggered && resp.dataUrl) {
-          const customRes = await tryWriteToCustomFolder(segs, resp.dataUrl, signal);
-          if (customRes) {
-            recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
-          } else {
-            const dlRes = await ext.runtime.sendMessage({
-              type: 'DOWNLOAD_MEDIA',
-              url: resp.dataUrl,
-              item,
-              settings: state.settings,
-              saveAs: state.settings.saveAs,
-            });
-            if (!dlRes?.ok) throw new Error(dlRes?.error || t('uiStartDlFail', 'Falha no download.'));
-            downloadId = dlRes.downloadId;
-            recordedPath = dlRes.filename;
+        } finally {
+          if (allocatedTmpId && !handedOffToExport) {
+            ext.runtime
+              .sendMessage({ type: 'RELEASE_TEMP_BLOB_ID', tmpId: allocatedTmpId, deleteChunks: true })
+              .catch(() => {});
           }
-        }
-      } finally {
-        if (allocatedTmpId && !handedOffToExport) {
-          ext.runtime
-            .sendMessage({ type: 'RELEASE_TEMP_BLOB_ID', tmpId: allocatedTmpId, deleteChunks: true })
-            .catch(() => {});
         }
       }
     } else if (chosenUrl.includes('.m3u8')) {

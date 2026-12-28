@@ -92,11 +92,176 @@
     return U.sanitizeFilename(`media_${Date.now()}.${ext}`, ext);
   }
 
+  function isOpaqueAudioPath(url) {
+    if (!url || typeof url !== 'string') return true;
+    if (url.startsWith('blob:') || url.startsWith('data:')) return true;
+    const u = U.safeParseUrl(url);
+    if (!u) return true;
+    const seg = u.pathname.split('/').filter(Boolean).pop() || '';
+    if (!seg) return true;
+    const dotIdx = seg.lastIndexOf('.');
+    if (dotIdx <= 0) return true;
+    const stem = seg.slice(0, dotIdx);
+    if (/^[0-9a-f]{24,}$/i.test(stem)) return true;
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stem)) return true;
+    return false;
+  }
+
+  function cleanSiteSuffixFromTitle(rawTitle, site) {
+    const t = String(rawTitle || '').trim();
+    if (!t) return '';
+    const hostParts = String(site || '').toLowerCase().replace(/^www\./, '').split('.').filter(Boolean);
+    const brand = hostParts.length >= 2 ? hostParts[0] : '';
+    const sepMatch = t.match(/^(.+?)\s+(?:[-–—|•·])\s+([^|–—-]+)$/);
+    if (sepMatch) {
+      const head = sepMatch[1].trim();
+      const tail = sepMatch[2].trim().toLowerCase();
+      if (head.length >= 3 && brand && tail.includes(brand)) {
+        return head;
+      }
+    }
+    return t;
+  }
+
+  function extractAudioContextMeta(audioEl, url, mimeType, baseUrl, site, fallbackOgPoster = '') {
+    const ext = U.getExtensionFromUrlOrMime(url, mimeType) || 'mp3';
+    const hostLow = String(site || '').toLowerCase().replace(/^www\./, '');
+    const siteStem = hostLow.split('.')[0] || '';
+    const allAudios = (() => {
+      try {
+        return U.querySelectorAllDeep ? U.querySelectorAllDeep(document, 'audio') : Array.from(document.querySelectorAll?.('audio') || []);
+      } catch {
+        return [];
+      }
+    })();
+    const allowMediaSession = Boolean(
+      typeof navigator !== 'undefined' &&
+      navigator?.mediaSession?.metadata &&
+      (allAudios.length <= 1 || (audioEl && !audioEl.paused && !audioEl.ended))
+    );
+    const msMeta = allowMediaSession ? navigator.mediaSession.metadata : null;
+
+    // Climb up to 3 ancestors around audioEl to locate a local player container
+    const playerContainers = [];
+    if (audioEl && typeof audioEl === 'object') {
+      let cur = audioEl.parentElement || audioEl.parentNode || null;
+      let steps = 0;
+      while (cur && steps < 3) {
+        const tag = String(cur.tagName || '').toUpperCase();
+        if (tag === 'BODY' || tag === 'MAIN' || tag === 'HTML') break;
+        const txtLen = String(cur.textContent || '').length;
+        if (txtLen > 2000) break;
+        playerContainers.push(cur);
+        cur = cur.parentElement || cur.parentNode || null;
+        steps++;
+      }
+    }
+
+    let title = String(
+      audioEl?.getAttribute?.('title') ||
+      audioEl?.getAttribute?.('aria-label') ||
+      ''
+    ).trim();
+
+    if (!title && playerContainers.length > 0) {
+      for (const box of playerContainers) {
+        const heading = box.querySelector?.('h1, h2, h3, [role="heading"]');
+        const ht = String(heading?.textContent || '').trim();
+        if (ht.length >= 2 && ht.length <= 120) {
+          title = ht;
+          break;
+        }
+      }
+    }
+
+    if (!title && msMeta?.title) {
+      const mt = String(msMeta.title).trim();
+      if (mt.length >= 2 && mt.length <= 160) title = mt;
+    }
+
+    if (!title) {
+      const h1Text = String(document.querySelector?.('h1')?.textContent || '').trim();
+      if (h1Text.length >= 2 && h1Text.length <= 120 && h1Text.toLowerCase() !== hostLow && h1Text.toLowerCase() !== siteStem) {
+        title = h1Text;
+      }
+    }
+
+    if (!title) {
+      const ogTitle = String(document.querySelector?.('meta[property="og:title"]')?.getAttribute?.('content') || '').trim();
+      const rawDocTitle = ogTitle || String(document.title || '').trim();
+      const cleaned = cleanSiteSuffixFromTitle(rawDocTitle, site);
+      if (cleaned && cleaned.toLowerCase() !== hostLow && cleaned.toLowerCase() !== siteStem) {
+        title = cleaned.slice(0, 140);
+      }
+    }
+
+    const author = allowMediaSession && msMeta?.artist ? String(msMeta.artist).trim().slice(0, 80) : '';
+
+    let posterUrl = '';
+    if (allowMediaSession && Array.isArray(msMeta?.artwork) && msMeta.artwork.length > 0) {
+      let bestArea = -1;
+      for (const art of msMeta.artwork) {
+        const rawSrc = art?.src || '';
+        const parsed = rawSrc ? U.safeParseUrl(rawSrc, baseUrl) : null;
+        if (!parsed || !U.isSafeHttpUrl(parsed.href) || U.isIgnoredMediaUrl(parsed.href)) continue;
+        const sizesStr = String(art.sizes || '');
+        const sm = sizesStr.match(/(\d+)\s*x\s*(\d+)/i);
+        const area = sm ? (parseInt(sm[1], 10) * parseInt(sm[2], 10)) : 0;
+        if (area >= bestArea) {
+          bestArea = area;
+          posterUrl = parsed.href;
+        }
+      }
+    }
+
+    if (!posterUrl && playerContainers.length > 0) {
+      for (const box of playerContainers) {
+        const imgs = Array.from(box.querySelectorAll?.('img') || []);
+        for (const img of imgs) {
+          const rawImg = img.currentSrc || img.getAttribute?.('src') || '';
+          if (!rawImg || rawImg.startsWith('blob:') || rawImg.startsWith('data:')) continue;
+          const parsed = U.safeParseUrl(rawImg, baseUrl);
+          if (!parsed || !U.isSafeHttpUrl(parsed.href) || U.isIgnoredMediaUrl(parsed.href)) continue;
+          const imgExt = U.getExtensionFromUrlOrMime(parsed.href);
+          if (imgExt === 'svg' || imgExt === 'ico') continue;
+          const nw = Number(img.naturalWidth) || 0;
+          const w = Number(img.width) || 0;
+          const rectW = Math.round(img.getBoundingClientRect?.().width || 0);
+          if (nw > 0 && nw < 80) continue;
+          if (nw === 0 && w > 0 && w < 80) continue;
+          if (nw === 0 && w === 0 && rectW > 0 && rectW < 80) continue;
+          if (U.isAuxiliaryAssetUrl && U.isAuxiliaryAssetUrl(parsed.href)) continue;
+          posterUrl = parsed.href;
+          break;
+        }
+        if (posterUrl) break;
+      }
+    }
+
+    if (!posterUrl && fallbackOgPoster) {
+      posterUrl = fallbackOgPoster;
+    }
+
+    const opaque = isOpaqueAudioPath(url);
+    const filename = opaque
+      ? U.sanitizeFilename(`${U.sanitizeSegment(title, 64) || `audio_${Date.now()}`}.${ext}`, ext)
+      : makeFilenameFromUrl(url, 'audio', ext);
+
+    return {
+      caption: title,
+      author,
+      posterUrl,
+      filename,
+      ext,
+    };
+  }
+
   function scanDom(nextOrderFn, options = {}) {
     const skipImages = Boolean(options?.skipImages);
     const skipPerformance = Boolean(options?.skipPerformance);
     const skipUniversal = Boolean(options?.skipUniversal);
     const skipMse = Boolean(options?.skipMse);
+    const mseBlobUrls = options?.mseBlobUrls instanceof Set ? options.mseBlobUrls : null;
     const items = [];
     const getOrder = typeof nextOrderFn === 'function' ? nextOrderFn : (() => items.length);
     const site = (typeof location !== 'undefined' && location.hostname) ? location.hostname : 'page';
@@ -585,16 +750,25 @@
       // Ignore iframe scan errors
     }
 
-    // 2b. <audio> and <source> elements
+    // 2b. <audio> and <source> elements (direct HTTP, same-origin blob:, and safe data:audio/)
     const ogPosterAudioRaw = document.querySelector?.('meta[property="og:image"]')?.getAttribute('content') || '';
     const ogPosterAudioParsed = ogPosterAudioRaw ? U.safeParseUrl(ogPosterAudioRaw, baseUrl) : null;
     const validOgAudioPoster = ogPosterAudioParsed && !U.isIgnoredMediaUrl(ogPosterAudioParsed.href) ? ogPosterAudioParsed.href : '';
+    const pageOrigin = baseUrl ? (U.safeParseUrl(baseUrl)?.origin || '') : '';
     const audios = U.querySelectorAllDeep ? U.querySelectorAllDeep(document, 'audio') : (document.querySelectorAll?.('audio') || []);
     for (const audio of audios) {
       const sourceEls = Array.from(audio.querySelectorAll?.('source') || []);
       const candidates = [];
       for (const s of sourceEls) {
         const sUrl = s.getAttribute?.('src') || s.src;
+        if (!sUrl) continue;
+        if (/^data:audio\//i.test(String(sUrl).trim())) {
+          if (U.isSafeMediaDataUrl?.(String(sUrl).trim()) && String(sUrl).trim().length >= 256) {
+            const dm = String(sUrl).trim().match(/^data:(audio\/[a-z0-9+.-]+)[;,]/i);
+            candidates.push({ url: String(sUrl).trim(), mimeType: s.getAttribute?.('type') || (dm ? dm[1].toLowerCase() : '') });
+          }
+          continue;
+        }
         const parsed = U.safeParseUrl(sUrl, baseUrl);
         if (parsed && !U.isIgnoredMediaUrl(parsed.href)) {
           candidates.push({ url: parsed.href, mimeType: s.getAttribute?.('type') || '' });
@@ -602,48 +776,90 @@
       }
       const directSrc = audio.currentSrc || audio.getAttribute?.('src') || '';
       if (directSrc) {
-        const parsed = U.safeParseUrl(directSrc, baseUrl);
-        if (parsed && !U.isIgnoredMediaUrl(parsed.href)) {
-          candidates.unshift({ url: parsed.href, mimeType: '' });
+        const trimmedDirect = String(directSrc).trim();
+        if (/^data:audio\//i.test(trimmedDirect)) {
+          if (U.isSafeMediaDataUrl?.(trimmedDirect) && trimmedDirect.length >= 256) {
+            const dm = trimmedDirect.match(/^data:(audio\/[a-z0-9+.-]+)[;,]/i);
+            candidates.unshift({ url: trimmedDirect, mimeType: dm ? dm[1].toLowerCase() : '' });
+          }
+        } else {
+          const parsed = U.safeParseUrl(trimmedDirect, baseUrl);
+          if (parsed && !U.isIgnoredMediaUrl(parsed.href)) {
+            candidates.unshift({ url: parsed.href, mimeType: '' });
+          }
         }
       }
-      const nonBlob = candidates.filter((c) => !c.url.startsWith('blob:'));
-      const bestAudio = nonBlob[0] || null;
+      const validCandidates = candidates.filter((c) => {
+        if (!c?.url) return false;
+        if (c.url.startsWith('blob:')) {
+          if (mseBlobUrls && mseBlobUrls.has(c.url)) return false;
+          if (!pageOrigin) return false;
+          const inner = U.safeParseUrl(c.url.slice(5));
+          return Boolean(inner && inner.origin === pageOrigin);
+        }
+        if (c.url.startsWith('data:')) {
+          return Boolean(U.isSafeMediaDataUrl?.(c.url));
+        }
+        return true;
+      });
+      const nonBlob = validCandidates.filter((c) => !c.url.startsWith('blob:'));
+      const bestAudio = nonBlob[0] || validCandidates[0] || null;
       if (!bestAudio) continue;
 
-      const ext = U.getExtensionFromUrlOrMime(bestAudio.url, bestAudio.mimeType) || 'mp3';
+      const isBlobOrData = bestAudio.url.startsWith('blob:') || bestAudio.url.startsWith('data:');
+      const ctxMeta = extractAudioContextMeta(audio, bestAudio.url, bestAudio.mimeType, baseUrl, site, validOgAudioPoster);
+      const ext = ctxMeta.ext || U.getExtensionFromUrlOrMime(bestAudio.url, bestAudio.mimeType) || 'mp3';
       const durMs = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.duration * 1000) : 0;
-      const audioTitle = audio.getAttribute?.('title') || audio.getAttribute?.('aria-label') || '';
-      items.push({
-        id: U.normalizeUrlKey(bestAudio.url),
+      const resolvedMime = bestAudio.mimeType || (isBlobOrData ? '' : (ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg'));
+      const audioId = bestAudio.url.startsWith('data:') ? bestAudio.url.slice(0, 128) : U.normalizeUrlKey(bestAudio.url);
+
+      const claimedAudio = !bestAudio.url.startsWith('blob:') && !bestAudio.url.startsWith('data:')
+        ? findClaimedItem([bestAudio.url, ...nonBlob.map((c) => c.url)])
+        : items.find((it) => it && it.id === audioId);
+      if (claimedAudio) {
+        mergeIntoClaimed(claimedAudio, {
+          durationMs: durMs,
+          posterUrl: ctxMeta.posterUrl,
+        });
+        continue;
+      }
+
+      const audioItem = {
+        id: audioId,
         kind: 'audio',
         url: bestAudio.url,
-        previewUrl: validOgAudioPoster,
-        posterUrl: validOgAudioPoster,
+        previewUrl: ctxMeta.posterUrl,
+        posterUrl: ctxMeta.posterUrl,
         hlsUrl: '',
-        mimeType: bestAudio.mimeType || (ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg'),
+        mimeType: resolvedMime,
         ext,
         width: 0,
         height: 0,
         durationMs: durMs,
-        variants: nonBlob.map((c) => ({
-          url: c.url,
-          label: (U.getExtensionFromUrlOrMime(c.url, c.mimeType) || ext).toUpperCase(),
-          mimeType: c.mimeType || 'audio/mpeg',
-        })),
-        source: 'dom-audio',
+        variants: bestAudio.url.startsWith('data:')
+          ? []
+          : validCandidates
+              .filter((c) => !c.url.startsWith('data:'))
+              .map((c) => ({
+                url: c.url,
+                label: (U.getExtensionFromUrlOrMime(c.url, c.mimeType) || ext).toUpperCase(),
+                mimeType: c.mimeType || resolvedMime,
+              })),
+        source: bestAudio.url.startsWith('blob:') ? 'dom-audio-blob' : 'dom-audio',
         site,
-        author: '',
-        authorName: '',
+        author: ctxMeta.author,
+        authorName: ctxMeta.author,
         postId: '',
         postUrl: baseUrl || '',
-        caption: audioTitle,
-        filename: makeFilenameFromUrl(bestAudio.url, 'audio', ext),
+        caption: ctxMeta.caption,
+        filename: ctxMeta.filename,
         needsResolve: false,
         isAuxiliary: false,
         orderIndex: getOrder(),
         discoveredAt: Date.now(),
-      });
+      };
+      items.push(audioItem);
+      registerClaimedItem(audioItem);
     }
 
     // 3. Direct media links <a href="...">
@@ -851,7 +1067,8 @@
           continue;
         }
         if (entry.initiatorType === 'xmlhttprequest' || entry.initiatorType === 'fetch') {
-          if (U.classifyMediaUrl(uStr) === 'video') {
+          const perfKind = U.classifyMediaUrl(uStr);
+          if (perfKind === 'video' || perfKind === 'audio') {
             const tpl = U.getStreamSegmentTemplate ? U.getStreamSegmentTemplate(uStr) : '';
             if (tpl) {
               templateCounts.set(tpl, (templateCounts.get(tpl) || 0) + 1);
@@ -868,12 +1085,17 @@
         const url = isHlsRaw && U.cleanHlsPlaylistUrl ? U.cleanHlsPlaylistUrl(rawUrl) : rawUrl;
         if (U.isIgnoredMediaUrl(url)) continue;
         if (uniSeenThumbs.has(U.normalizeUrlKey(url))) continue;
-        if (entry.initiatorType !== 'video' && entry.initiatorType !== 'xmlhttprequest' && entry.initiatorType !== 'fetch') {
+        if (
+          entry.initiatorType !== 'video' &&
+          entry.initiatorType !== 'audio' &&
+          entry.initiatorType !== 'xmlhttprequest' &&
+          entry.initiatorType !== 'fetch'
+        ) {
           continue;
         }
         const kind = U.classifyMediaUrl(url);
-        if (kind !== 'video' && kind !== 'gif') continue;
-        const ext = U.getExtensionFromUrlOrMime(url) || (kind === 'gif' ? 'gif' : 'mp4');
+        if (kind !== 'video' && kind !== 'gif' && kind !== 'audio') continue;
+        const ext = U.getExtensionFromUrlOrMime(url) || (kind === 'gif' ? 'gif' : kind === 'audio' ? 'mp3' : 'mp4');
         const isHlsEntry = ext === 'm3u8' || url.includes('.m3u8');
 
         if ((entry.initiatorType === 'xmlhttprequest' || entry.initiatorType === 'fetch') && !isHlsEntry) {
@@ -956,5 +1178,6 @@
 
   root.IBaixadorGenericAdapter = {
     scanDom,
+    extractAudioContextMeta,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

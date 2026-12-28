@@ -1,4 +1,4 @@
-# Atualização na Chrome Web Store — iBaixador (`v1.6.5`)
+# Atualização na Chrome Web Store — iBaixador (`v1.6.6`)
 
 - **Console do Desenvolvedor:** https://chrome.google.com/webstore/devconsole/<PUBLISHER_UUID>/omnhhjpikolmkjkineepggcepfkcboba/edit
 - **ID da extensão:** `omnhhjpikolmkjkineepggcepfkcboba`
@@ -10,7 +10,7 @@
 ## 1. Aba `Pacote`
 
 1. Faça upload do arquivo:
-   `dist/ibaixador-v1.6.5.zip`
+   `dist/ibaixador-v1.6.6.zip`
 2. Os campos **Título do pacote** e **Resumo do pacote** serão atualizados automaticamente a partir do `manifest.json` + `_locales/`:
    - `en`: `iBaixador — Media Gallery & Downloader` / `Browse, preview, bookmark, and batch-download images, GIFs, and videos from web pages, with X.com post capture and site folders.`
    - `pt_BR`: `iBaixador — Galeria & Download de Mídias` / `Liste, visualize, favorite e baixe imagens, GIFs e vídeos de páginas web em lote, com captura de posts no X e pastas por site.`

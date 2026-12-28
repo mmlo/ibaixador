@@ -13,7 +13,7 @@ import { t } from './i18n.js';
 
 export function createClipRecorderController(deps) {
   const {
-    Sites, U, canRecordClipOrStream, countSavedClipsForItem, dataUrlToBlob, decryptSunoItem, exportBlobViaBackground, ext, getCurrentLightboxItem, getSelectedAudioTrackIdForItem, getSelectedUrlForItem, getSelectedVariantForItem, isMseOnlyItem, isSingleVideoPage, isYouTubeVodItem, lbLiveBadge, lbRecord, lightbox, liveRecordBar, loadRecordings, mediaGrid, mode, openSavedRecordingById, recActiveBanner, renderActiveRecordingBannerInRecordings, renderGallery, renderRecordings, resolveRecordingPlaybackBlob, resolveYouTubeVodForItem, sendTabFetchFromGallery, showToast, state, syncRecordingHeaderIndicator, tryWriteToCustomFolder,
+    Sites, U, canRecordClipOrStream, countSavedClipsForItem, dataUrlToBlob, decryptSunoItem, exportBlobViaBackground, ext, getCachedTabBlobAudio, getCurrentLightboxItem, getSelectedAudioTrackIdForItem, getSelectedUrlForItem, getSelectedVariantForItem, isMseOnlyItem, isSingleVideoPage, isYouTubeVodItem, lbLiveBadge, lbRecord, lightbox, liveRecordBar, loadRecordings, mediaGrid, mode, openSavedRecordingById, recActiveBanner, renderActiveRecordingBannerInRecordings, renderGallery, renderRecordings, resolveRecordingPlaybackBlob, resolveYouTubeVodForItem, sendTabFetchFromGallery, showToast, state, syncRecordingHeaderIndicator, tryWriteToCustomFolder,
   } = deps;
 
 function isRecordingActive(rec = state.recording) {
@@ -818,39 +818,47 @@ async function cutAndDownloadAudioClip(item, startSec, endSec, btnEl = null) {
       const targetUrl = getSelectedUrlForItem(item) || item.url || item.mediaUrl || '';
       if (!targetUrl) throw new Error(t('uiMediaUrlMissing', 'URL do áudio indisponível.'));
       if (targetUrl.startsWith('blob:')) {
-        const alloc = await ext.runtime.sendMessage({
-          type: 'ALLOCATE_TEMP_BLOB_ID',
-          tabId: state.tabId,
-        });
-        const allocatedTmpId = alloc?.ok && alloc.tmpId ? alloc.tmpId : '';
-        try {
-          const resp = await ext.tabs.sendMessage(state.tabId, {
-            type: 'FETCH_BLOB_DATA_URL',
-            url: targetUrl,
-            filename: item.filename || 'audio.mp3',
-            tmpId: allocatedTmpId,
+        const cachedBlobAudio = typeof getCachedTabBlobAudio === 'function' ? getCachedTabBlobAudio(targetUrl) : null;
+        if (cachedBlobAudio?.blob) {
+          rawBytes = new Uint8Array(await cachedBlobAudio.blob.arrayBuffer());
+          mimeHint = cachedBlobAudio.mimeType || cachedBlobAudio.blob.type || mimeHint;
+          extHint = cachedBlobAudio.ext || extHint;
+        } else {
+          const alloc = await ext.runtime.sendMessage({
+            type: 'ALLOCATE_TEMP_BLOB_ID',
+            tabId: state.tabId,
           });
-          if (!resp?.ok || (!resp.dataUrl && !resp.tmpRecordingId)) {
-            throw new Error(resp?.error || t('uiBlobReadFail', 'Não foi possível ler o áudio da página.'));
-          }
-          let blob = null;
-          if (resp.tmpRecordingId) {
-            if (!allocatedTmpId || resp.tmpRecordingId !== allocatedTmpId) {
-              throw new Error(t('uiBlobInvalidId', 'Identificador de mídia temporária inválido.'));
+          const allocatedTmpId = alloc?.ok && alloc.tmpId ? alloc.tmpId : '';
+          try {
+            const resp = await ext.tabs.sendMessage(state.tabId, {
+              type: 'FETCH_BLOB_DATA_URL',
+              url: targetUrl,
+              filename: item.filename || 'audio.mp3',
+              tmpId: allocatedTmpId,
+            });
+            if (!resp?.ok || (!resp.dataUrl && !resp.tmpRecordingId)) {
+              throw new Error(resp?.error || t('uiBlobReadFail', 'Não foi possível ler o áudio da página.'));
             }
-            blob = await readRecordingAsBlob(resp.tmpRecordingId, resp.mimeType || mimeHint || 'audio/mpeg');
-            await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
-          } else {
-            blob = dataUrlToBlob(resp.dataUrl);
-          }
-          if (!blob || blob.size === 0) throw new Error(t('uiClipAudioEmpty', 'Áudio da página vazio.'));
-          rawBytes = new Uint8Array(await blob.arrayBuffer());
-          mimeHint = resp.mimeType || mimeHint;
-        } finally {
-          if (allocatedTmpId) {
-            ext.runtime
-              .sendMessage({ type: 'RELEASE_TEMP_BLOB_ID', tmpId: allocatedTmpId, deleteChunks: true })
-              .catch(() => {});
+            let blob = null;
+            if (resp.tmpRecordingId) {
+              if (!allocatedTmpId || resp.tmpRecordingId !== allocatedTmpId) {
+                throw new Error(t('uiBlobInvalidId', 'Identificador de mídia temporária inválido.'));
+              }
+              blob = await readRecordingAsBlob(resp.tmpRecordingId, resp.mimeType || mimeHint || 'audio/mpeg');
+              await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
+            } else {
+              blob = dataUrlToBlob(resp.dataUrl);
+            }
+            if (!blob || blob.size === 0) throw new Error(t('uiClipAudioEmpty', 'Áudio da página vazio.'));
+            rawBytes = new Uint8Array(await blob.arrayBuffer());
+            mimeHint = resp.mimeType || mimeHint;
+            if (resp.detectedExt) extHint = resp.detectedExt;
+          } finally {
+            if (allocatedTmpId) {
+              ext.runtime
+                .sendMessage({ type: 'RELEASE_TEMP_BLOB_ID', tmpId: allocatedTmpId, deleteChunks: true })
+                .catch(() => {});
+            }
           }
         }
       } else {

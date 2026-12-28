@@ -1479,6 +1479,7 @@
         if (routeChangedPath) {
           if (typeof stopActiveMsePreview === 'function') stopActiveMsePreview();
           if (typeof stopActiveMseCapture === 'function') stopActiveMseCapture();
+          if (typeof clearCapturedAudioState === 'function') clearCapturedAudioState();
         }
         emit('ROUTE_CHANGE', { url: current });
         if (isYouTubeHost()) {
@@ -2079,6 +2080,430 @@
   let mseCapture = null;
   let msePreview = null;
 
+  // Generic captured audio Blob / HTMLAudioElement tracking (non-dedicated hosts)
+  const audioBlobByUrl = new Map(); // blobUrl -> { blob, blobRef, mimeType, sizeBytes, createdAt }
+  const untypedBlobByUrl = new Map(); // blobUrl -> { blobRef, sizeBytes, createdAt }
+  const boundAudioEls = new WeakSet();
+  const lastEmittedAudioKey = new WeakMap();
+  const recentAudioRefs = []; // WeakRef<HTMLAudioElement> (bounded to 20)
+  const MAX_AUDIO_BLOBS = 12;
+  const MAX_AUDIO_BLOB_TOTAL_BYTES = 48 * 1024 * 1024;
+  const MAX_SINGLE_STRONG_BLOB_BYTES = 32 * 1024 * 1024;
+  const MAX_UNTYPED_BLOBS = 32;
+  const MAX_RECENT_AUDIO_ELS = 20;
+  const MAX_READ_CAPTURED_BLOB_BYTES = 24 * 1024 * 1024;
+  let audioBlobStrongBytes = 0;
+
+  function isDedicatedHost() {
+    return isXHost() || isYouTubeHost() || isInstagramHost() || isSunoHost();
+  }
+
+  function clearCapturedAudioState() {
+    audioBlobByUrl.clear();
+    untypedBlobByUrl.clear();
+    recentAudioRefs.length = 0;
+    audioBlobStrongBytes = 0;
+  }
+
+  function unwrapBlobEntry(entry) {
+    if (!entry) return null;
+    if (entry.blob) return entry.blob;
+    if (entry.blobRef && typeof entry.blobRef.deref === 'function') {
+      return entry.blobRef.deref() || null;
+    }
+    return null;
+  }
+
+  function evictAudioBlobEntries(neededStrongBytes = 0) {
+    while (
+      audioBlobByUrl.size > 0 &&
+      (audioBlobByUrl.size >= MAX_AUDIO_BLOBS || audioBlobStrongBytes + neededStrongBytes > MAX_AUDIO_BLOB_TOTAL_BYTES)
+    ) {
+      const oldestKey = audioBlobByUrl.keys().next().value;
+      if (oldestKey === undefined) break;
+      const old = audioBlobByUrl.get(oldestKey);
+      if (old?.blob) {
+        audioBlobStrongBytes = Math.max(0, audioBlobStrongBytes - (Number(old.sizeBytes) || 0));
+      }
+      audioBlobByUrl.delete(oldestKey);
+    }
+  }
+
+  function rememberAudioBlob(blobUrl, blobObj, mimeType, sizeBytes) {
+    if (!blobUrl || !blobObj) return;
+    const prev = audioBlobByUrl.get(blobUrl);
+    if (prev) {
+      if (prev.blob) {
+        audioBlobStrongBytes = Math.max(0, audioBlobStrongBytes - (Number(prev.sizeBytes) || 0));
+      }
+      audioBlobByUrl.delete(blobUrl);
+    }
+    const sz = Math.max(0, Number(sizeBytes) || 0);
+    const keepStrong = sz <= MAX_SINGLE_STRONG_BLOB_BYTES;
+    evictAudioBlobEntries(keepStrong ? sz : 0);
+    const entry = origObjectCreate(null);
+    if (keepStrong && audioBlobStrongBytes + sz <= MAX_AUDIO_BLOB_TOTAL_BYTES) {
+      entry.blob = blobObj;
+      entry.blobRef = null;
+      audioBlobStrongBytes += sz;
+    } else {
+      entry.blob = null;
+      entry.blobRef = typeof WeakRef === 'function' ? new WeakRef(blobObj) : null;
+    }
+    entry.mimeType = String(mimeType || '');
+    entry.sizeBytes = sz;
+    entry.createdAt = Date.now();
+    audioBlobByUrl.set(blobUrl, entry);
+  }
+
+  function rememberUntypedBlob(blobUrl, blobObj, sizeBytes) {
+    if (!blobUrl || !blobObj || typeof WeakRef !== 'function') return;
+    if (untypedBlobByUrl.has(blobUrl)) untypedBlobByUrl.delete(blobUrl);
+    while (untypedBlobByUrl.size >= MAX_UNTYPED_BLOBS) {
+      const oldestKey = untypedBlobByUrl.keys().next().value;
+      if (oldestKey === undefined) break;
+      untypedBlobByUrl.delete(oldestKey);
+    }
+    const entry = origObjectCreate(null);
+    entry.blobRef = new WeakRef(blobObj);
+    entry.sizeBytes = Math.max(0, Number(sizeBytes) || 0);
+    entry.createdAt = Date.now();
+    untypedBlobByUrl.set(blobUrl, entry);
+  }
+
+  function detectAudioSigBytes(bytes, assumeAudio) {
+    if (!bytes || bytes.byteLength < 4) return null;
+    const b0 = bytes[0];
+    const b1 = bytes[1];
+    const b2 = bytes[2];
+    const b3 = bytes[3];
+    if (b0 === 0x49 && b1 === 0x44 && b2 === 0x33) return 'audio/mpeg';
+    if (b0 === 0x4f && b1 === 0x67 && b2 === 0x67 && b3 === 0x53) return 'audio/ogg';
+    if (b0 === 0x66 && b1 === 0x4c && b2 === 0x61 && b3 === 0x43) return 'audio/flac';
+    if (
+      bytes.byteLength >= 12 &&
+      b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45
+    ) {
+      return 'audio/wav';
+    }
+    if (
+      bytes.byteLength >= 12 &&
+      bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
+    ) {
+      const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+      if (brand === 'M4A ' || brand === 'M4B ' || assumeAudio) return 'audio/mp4';
+    }
+    if (assumeAudio && b0 === 0x1a && b1 === 0x45 && b2 === 0xdf && b3 === 0xa3) {
+      return 'audio/webm';
+    }
+    if (b0 === 0xff && (b1 === 0xf1 || b1 === 0xf9)) return 'audio/aac';
+    if (
+      b0 === 0xff &&
+      (b1 & 0xe0) === 0xe0 &&
+      (b1 & 0x18) !== 0x08 &&
+      (b1 & 0x06) === 0x02 &&
+      (b2 & 0xf0) !== 0xf0 &&
+      (b2 & 0x0c) !== 0x0c
+    ) {
+      return 'audio/mpeg';
+    }
+    return null;
+  }
+
+  function sniffAudioBlobHeader(blob, assumeAudio) {
+    try {
+      if (!blob || typeof blob.slice !== 'function') return Promise.resolve('');
+      const headBlob = blob.slice(0, 16);
+      if (!headBlob || typeof headBlob.arrayBuffer !== 'function') return Promise.resolve('');
+      return headBlob
+        .arrayBuffer()
+        .then((buf) => detectAudioSigBytes(new Uint8Array(buf), Boolean(assumeAudio)) || '')
+        .catch(() => '');
+    } catch {
+      return Promise.resolve('');
+    }
+  }
+
+  function getSafePageOrigin() {
+    try {
+      return new URL(location.href).origin;
+    } catch {
+      return '';
+    }
+  }
+
+  function isAudioElementNode(el) {
+    if (!el || typeof el !== 'object') return false;
+    if (typeof HTMLAudioElement === 'function' && el instanceof HTMLAudioElement) return true;
+    return String(el.tagName || '').toUpperCase() === 'AUDIO';
+  }
+
+  function registerRecentAudioEl(el) {
+    if (!el || typeof WeakRef !== 'function') return;
+    for (let i = recentAudioRefs.length - 1; i >= 0; i--) {
+      const ref = recentAudioRefs[i];
+      const cur = typeof ref?.deref === 'function' ? ref.deref() : null;
+      if (!cur) {
+        recentAudioRefs.splice(i, 1);
+      } else if (cur === el) {
+        return;
+      }
+    }
+    recentAudioRefs.push(new WeakRef(el));
+    if (recentAudioRefs.length > MAX_RECENT_AUDIO_ELS) {
+      recentAudioRefs.shift();
+    }
+  }
+
+  function inspectAudioElement(el, triggerSource) {
+    try {
+      if (isDedicatedHost() || !isAudioElementNode(el)) return;
+      registerRecentAudioEl(el);
+      if (!boundAudioEls.has(el)) {
+        boundAudioEls.add(el);
+        const onAudioEv = () => inspectAudioElement(el, 'audio-event');
+        try {
+          if (typeof rawAddEv === 'function') {
+            rawAddEv.call(el, 'loadedmetadata', onAudioEv);
+            rawAddEv.call(el, 'loadstart', onAudioEv);
+          } else if (typeof el.addEventListener === 'function') {
+            el.addEventListener('loadedmetadata', onAudioEv);
+            el.addEventListener('loadstart', onAudioEv);
+          }
+        } catch {
+          try {
+            if (typeof el.addEventListener === 'function') {
+              el.addEventListener('loadedmetadata', onAudioEv);
+              el.addEventListener('loadstart', onAudioEv);
+            }
+          } catch {
+            // ignore mock or locked element
+          }
+        }
+      }
+
+      let rawSrc = el.currentSrc || el.src || (typeof el.getAttribute === 'function' ? el.getAttribute('src') : '') || '';
+      let sourceType = '';
+      if (!rawSrc && typeof el.querySelector === 'function') {
+        const sEl = el.querySelector('source[src]');
+        if (sEl) {
+          rawSrc = (typeof sEl.getAttribute === 'function' ? sEl.getAttribute('src') : '') || sEl.src || '';
+          sourceType = (typeof sEl.getAttribute === 'function' ? sEl.getAttribute('type') : '') || '';
+        }
+      }
+      rawSrc = typeof rawSrc === 'string' ? rawSrc.trim() : '';
+      if (!rawSrc) return;
+      if (msByBlobUrl.has(rawSrc)) return;
+      if (el.srcObject && !rawSrc) return;
+
+      let resolvedUrl = '';
+      if (rawSrc.startsWith('blob:')) {
+        const pageOrigin = getSafePageOrigin();
+        try {
+          const innerOrigin = new URL(rawSrc.slice(5)).origin;
+          if (!pageOrigin || innerOrigin !== pageOrigin) return;
+          resolvedUrl = rawSrc;
+        } catch {
+          return;
+        }
+      } else if (/^data:audio\//i.test(rawSrc)) {
+        if (rawSrc.length < 256) return;
+        resolvedUrl = rawSrc;
+      } else {
+        try {
+          const parsed = new URL(rawSrc, location.href);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+          resolvedUrl = parsed.href;
+        } catch {
+          return;
+        }
+        if (isIgnoredStreamOrSegment(resolvedUrl)) return;
+      }
+
+      let mimeType = String(sourceType || '').toLowerCase().split(';')[0].trim();
+      let sizeBytes = 0;
+      let needsAsyncSniff = null;
+      if (resolvedUrl.startsWith('blob:')) {
+        const known = audioBlobByUrl.get(resolvedUrl);
+        if (known) {
+          mimeType = known.mimeType || mimeType;
+          sizeBytes = Number(known.sizeBytes) || 0;
+        } else {
+          const untyped = untypedBlobByUrl.get(resolvedUrl);
+          const blobObj = unwrapBlobEntry(untyped);
+          if (blobObj) {
+            sizeBytes = Number(untyped.sizeBytes) || Number(blobObj.size) || 0;
+            rememberAudioBlob(resolvedUrl, blobObj, mimeType, sizeBytes);
+            untypedBlobByUrl.delete(resolvedUrl);
+            if (!mimeType) {
+              needsAsyncSniff = blobObj;
+            }
+          }
+        }
+      } else if (/^data:audio\//i.test(resolvedUrl)) {
+        const m = resolvedUrl.match(/^data:(audio\/[a-z0-9+.-]+)[;,]/i);
+        if (m) mimeType = m[1].toLowerCase();
+      }
+
+      const rawDur = Number(el.duration);
+      const durationMs = Number.isFinite(rawDur) && rawDur > 0 && rawDur < 86400 * 3 ? Math.round(rawDur * 1000) : 0;
+      const title = String(
+        (typeof el.getAttribute === 'function' ? (el.getAttribute('title') || el.getAttribute('aria-label')) : '') || ''
+      ).trim().slice(0, 200);
+      const dedupKey = `${resolvedUrl}|${Math.round(durationMs / 1000)}|${mimeType}`;
+      if (lastEmittedAudioKey.get(el) !== dedupKey) {
+        lastEmittedAudioKey.set(el, dedupKey);
+        const payload = origObjectCreate(null);
+        payload.url = resolvedUrl;
+        payload.mimeType = mimeType;
+        payload.sizeBytes = sizeBytes;
+        payload.durationMs = durationMs;
+        payload.title = title;
+        payload.source = triggerSource || 'audio-el';
+        emit('PAGE_AUDIO_MEDIA', payload);
+      }
+
+      if (needsAsyncSniff) {
+        sniffAudioBlobHeader(needsAsyncSniff, true).then((sniffedMime) => {
+          if (!sniffedMime) return;
+          const cur = audioBlobByUrl.get(resolvedUrl);
+          if (cur) cur.mimeType = sniffedMime;
+          const nextKey = `${resolvedUrl}|${Math.round(durationMs / 1000)}|${sniffedMime}`;
+          if (lastEmittedAudioKey.get(el) === nextKey) return;
+          lastEmittedAudioKey.set(el, nextKey);
+          const payload = origObjectCreate(null);
+          payload.url = resolvedUrl;
+          payload.mimeType = sniffedMime;
+          payload.sizeBytes = sizeBytes;
+          payload.durationMs = durationMs;
+          payload.title = title;
+          payload.source = 'audio-sniff';
+          emit('PAGE_AUDIO_MEDIA', payload);
+        });
+      }
+    } catch {
+      // Never break host page audio
+    }
+  }
+
+  function handleReadCapturedBlob(msg) {
+    const reqId = origHasOwn.call(msg, 'reqId') ? String(msg.reqId || '') : '';
+    const url = origHasOwn.call(msg, 'url') ? String(msg.url || '') : '';
+    const respond = (ok, extra) => {
+      const env = origObjectCreate(null);
+      env.reqId = reqId;
+      env.ok = Boolean(ok);
+      if (extra && typeof extra === 'object') {
+        const keys = origObjectKeys(extra);
+        for (let i = 0; i < keys.length; i++) {
+          env[keys[i]] = extra[keys[i]];
+        }
+      }
+      emit('CAPTURED_BLOB_RES', env);
+    };
+    if (!reqId || !url) {
+      respond(false, { error: 'Requisição de blob inválida.' });
+      return;
+    }
+    const entry = audioBlobByUrl.get(url);
+    const blob = unwrapBlobEntry(entry);
+    if (!blob || typeof blob.arrayBuffer !== 'function') {
+      respond(false, { error: 'Áudio blob expirado ou indisponível.' });
+      return;
+    }
+    const sz = Number(blob.size) || Number(entry?.sizeBytes) || 0;
+    if (sz <= 0 || sz > MAX_READ_CAPTURED_BLOB_BYTES) {
+      respond(false, { error: 'Áudio blob excede o limite de leitura.' });
+      return;
+    }
+    blob.arrayBuffer().then((buf) => {
+      const bytes = new Uint8Array(buf);
+      let mimeType = String(entry?.mimeType || blob.type || '').toLowerCase().split(';')[0].trim();
+      if (!mimeType || mimeType === 'application/octet-stream' || mimeType === 'binary/octet-stream') {
+        mimeType = detectAudioSigBytes(bytes, true) || mimeType;
+      }
+      if (entry && mimeType && !entry.mimeType) entry.mimeType = mimeType;
+      respond(true, {
+        base64: bytesToBase64(bytes),
+        mimeType,
+        size: bytes.byteLength,
+      });
+    }).catch(() => {
+      respond(false, { error: 'Falha ao ler áudio blob capturado.' });
+    });
+  }
+
+  function installAudioHooks() {
+    origWinAddEventListener('pagehide', () => {
+      try { clearCapturedAudioState(); } catch { /* ignore */ }
+    });
+
+    if (
+      typeof HTMLMediaElement === 'function' &&
+      HTMLMediaElement.prototype &&
+      typeof HTMLMediaElement.prototype.play === 'function' &&
+      !hookedFns.has(HTMLMediaElement.prototype.play)
+    ) {
+      const origPlay = HTMLMediaElement.prototype.play;
+      const wrappedPlay = function play() {
+        try {
+          if (isAudioElementNode(this)) {
+            inspectAudioElement(this, 'audio-play');
+          }
+        } catch {
+          // ignore
+        }
+        return origPlay.apply(this, arguments);
+      };
+      HTMLMediaElement.prototype.play = maskWrappedFunction(wrappedPlay, origPlay);
+    }
+
+    if (typeof window.Audio === 'function' && !hookedFns.has(window.Audio)) {
+      const OrigAudio = window.Audio;
+      const WrappedAudio = function Audio(src) {
+        const inst = arguments.length > 0 ? new OrigAudio(src) : new OrigAudio();
+        try {
+          inspectAudioElement(inst, 'audio-ctor');
+        } catch {
+          // ignore
+        }
+        return inst;
+      };
+      try {
+        WrappedAudio.prototype = OrigAudio.prototype;
+        Object.setPrototypeOf(WrappedAudio, OrigAudio);
+      } catch {
+        // ignore in locked environments
+      }
+      window.Audio = maskWrappedFunction(WrappedAudio, OrigAudio);
+    }
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onDocAudioEvent = (ev) => {
+        try {
+          const target = ev && ev.target;
+          if (target && isAudioElementNode(target)) {
+            inspectAudioElement(target, 'dom-audio-event');
+          }
+        } catch {
+          // ignore
+        }
+      };
+      try {
+        if (typeof rawAddEv === 'function') {
+          rawAddEv.call(document, 'loadedmetadata', onDocAudioEvent, true);
+          rawAddEv.call(document, 'play', onDocAudioEvent, true);
+        } else {
+          document.addEventListener('loadedmetadata', onDocAudioEvent, true);
+          document.addEventListener('play', onDocAudioEvent, true);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   function unwrapMsRef(ref) {
     if (!ref) return null;
     if (typeof ref.deref === 'function') return ref.deref() || null;
@@ -2278,6 +2703,29 @@
             if (msByBlobUrl.size > MAX_MS_TRACKED) {
               const oldestKey = msByBlobUrl.keys().next().value;
               if (oldestKey !== undefined) msByBlobUrl.delete(oldestKey);
+            }
+            if (!isDedicatedHost()) {
+              const mseMsg = origObjectCreate(null);
+              mseMsg.url = res;
+              emit('MSE_BLOB_URL', mseMsg);
+            }
+          } else if (typeof Blob === 'function' && obj instanceof Blob && typeof res === 'string' && res.startsWith('blob:')) {
+            const rawType = String(obj.type || '').toLowerCase().split(';')[0].trim();
+            const size = Number(obj.size) || 0;
+            if (rawType.startsWith('audio/') || rawType === 'application/ogg') {
+              rememberAudioBlob(res, obj, rawType, size);
+              if (size >= 2048 && !isDedicatedHost()) {
+                const audMsg = origObjectCreate(null);
+                audMsg.url = res;
+                audMsg.mimeType = rawType;
+                audMsg.sizeBytes = size;
+                audMsg.durationMs = 0;
+                audMsg.title = '';
+                audMsg.source = 'blob-url';
+                emit('PAGE_AUDIO_MEDIA', audMsg);
+              }
+            } else if ((!rawType || rawType === 'application/octet-stream' || rawType === 'binary/octet-stream') && size >= 2048) {
+              rememberUntypedBlob(res, obj, size);
             }
           }
         } catch {
@@ -2706,6 +3154,30 @@
   }
 
   function scanGenericPlayerInternals() {
+    if (!isDedicatedHost()) {
+      for (let i = recentAudioRefs.length - 1; i >= 0; i--) {
+        const ref = recentAudioRefs[i];
+        const el = typeof ref?.deref === 'function' ? ref.deref() : null;
+        if (!el) {
+          recentAudioRefs.splice(i, 1);
+          continue;
+        }
+        inspectAudioElement(el, 'audio-rescan');
+      }
+      for (const [blobUrl, entry] of audioBlobByUrl.entries()) {
+        if (!entry || !entry.mimeType || !(entry.mimeType.startsWith('audio/') || entry.mimeType === 'application/ogg')) continue;
+        if ((Number(entry.sizeBytes) || 0) < 2048) continue;
+        const audMsg = origObjectCreate(null);
+        audMsg.url = blobUrl;
+        audMsg.mimeType = entry.mimeType;
+        audMsg.sizeBytes = Number(entry.sizeBytes) || 0;
+        audMsg.durationMs = 0;
+        audMsg.title = '';
+        audMsg.source = 'blob-url-rescan';
+        emit('PAGE_AUDIO_MEDIA', audMsg);
+      }
+    }
+
     const resolved = resolveActiveMseTarget({ autoPlayVideo: false });
     if (resolved?.targetMs) {
       emitMseStreamActiveForMs(resolved.targetMs, true);
@@ -2826,6 +3298,7 @@
   }
 
   installMseHooks();
+  installAudioHooks();
 
   onBridgeCommand = (msg) => {
     if (!msg || typeof msg !== 'object') return;
@@ -2834,6 +3307,8 @@
     const prevId = origHasOwn.call(msg, 'previewId') ? msg.previewId : '';
     if (cmd === 'SCAN_PAGE_DATA') {
       scanCurrentPageInternals();
+    } else if (cmd === 'READ_CAPTURED_BLOB') {
+      handleReadCapturedBlob(msg);
     } else if (cmd === 'START_MSE_CAPTURE') {
       handleStartMseCapture(msg);
     } else if (cmd === 'STOP_MSE_CAPTURE') {

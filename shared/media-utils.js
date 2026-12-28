@@ -308,7 +308,7 @@
   function isAudioUrlLike(urlString, mimeType = '') {
     if (mimeType && typeof mimeType === 'string') {
       const m = mimeType.toLowerCase().split(';')[0].trim();
-      if (m.startsWith('audio/')) return true;
+      if (m.startsWith('audio/') || m === 'application/ogg') return true;
     }
     if (!urlString || typeof urlString !== 'string') return false;
     const trimmed = urlString.trim();
@@ -1032,10 +1032,14 @@
     }
 
     if (trimmed.startsWith('data:')) {
-      if (!trimmed.startsWith('data:image/')) return true;
-      // Ignore tiny inline SVG/1x1 data placeholders
-      if (trimmed.length < 180) return true;
-      return false;
+      if (trimmed.startsWith('data:image/')) {
+        // Ignore tiny inline SVG/1x1 data placeholders
+        return trimmed.length < 180;
+      }
+      if (trimmed.startsWith('data:audio/')) {
+        return trimmed.length < 256 || !isSafeMediaDataUrl(trimmed);
+      }
+      return true;
     }
 
     if (trimmed.startsWith('blob:')) {
@@ -1303,6 +1307,104 @@
     );
   }
 
+  function detectAudioSignature(input, { assumeAudio = false } = {}) {
+    if (!input) return null;
+    const bytes = input instanceof Uint8Array
+      ? input
+      : input instanceof ArrayBuffer
+        ? new Uint8Array(input)
+        : ArrayBuffer.isView(input)
+          ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+          : null;
+    if (!bytes || bytes.byteLength < 4) return null;
+
+    const b0 = bytes[0];
+    const b1 = bytes[1];
+    const b2 = bytes[2];
+    const b3 = bytes[3];
+
+    // ID3v2 MP3 tag
+    if (b0 === 0x49 && b1 === 0x44 && b2 === 0x33) {
+      return { ext: 'mp3', mimeType: 'audio/mpeg' };
+    }
+    // Ogg container
+    if (b0 === 0x4f && b1 === 0x67 && b2 === 0x67 && b3 === 0x53) {
+      return { ext: 'ogg', mimeType: 'audio/ogg' };
+    }
+    // FLAC
+    if (b0 === 0x66 && b1 === 0x4c && b2 === 0x61 && b3 === 0x43) {
+      return { ext: 'flac', mimeType: 'audio/flac' };
+    }
+    // RIFF WAVE
+    if (
+      bytes.byteLength >= 12 &&
+      b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45
+    ) {
+      return { ext: 'wav', mimeType: 'audio/wav' };
+    }
+    // ISO BMFF ftyp (M4A/M4B or generic ftyp when assumeAudio)
+    if (
+      bytes.byteLength >= 12 &&
+      bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
+    ) {
+      const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+      if (brand === 'M4A ' || brand === 'M4B ' || assumeAudio) {
+        return { ext: 'm4a', mimeType: 'audio/mp4' };
+      }
+    }
+    // EBML (WebM/Matroska) when assumeAudio
+    if (assumeAudio && b0 === 0x1a && b1 === 0x45 && b2 === 0xdf && b3 === 0xa3) {
+      return { ext: 'weba', mimeType: 'audio/webm' };
+    }
+    // ADTS AAC sync
+    if (b0 === 0xff && (b1 === 0xf1 || b1 === 0xf9)) {
+      return { ext: 'aac', mimeType: 'audio/aac' };
+    }
+    // Raw MPEG Layer III frame sync (without ID3)
+    if (
+      b0 === 0xff &&
+      (b1 & 0xe0) === 0xe0 &&
+      (b1 & 0x18) !== 0x08 &&
+      (b1 & 0x06) === 0x02 &&
+      (b2 & 0xf0) !== 0xf0 &&
+      (b2 & 0x0c) !== 0x0c
+    ) {
+      return { ext: 'mp3', mimeType: 'audio/mpeg' };
+    }
+    return null;
+  }
+
+  function parseContentDispositionFilename(headerValue) {
+    if (!headerValue || typeof headerValue !== 'string') return '';
+    const raw = headerValue.slice(0, 1024);
+    let candidate = '';
+    const extMatch = raw.match(/filename\*\s*=\s*(?:UTF-8|utf-8|iso-8859-1)?'[^']*'([^;\r\n]+)/i);
+    if (extMatch && extMatch[1]) {
+      const encoded = extMatch[1].trim().replace(/^["']|["']$/g, '');
+      try {
+        candidate = decodeURIComponent(encoded);
+      } catch {
+        candidate = encoded;
+      }
+    } else {
+      const quoted = raw.match(/filename\s*=\s*"([^"\r\n]+)"/i);
+      if (quoted && quoted[1]) {
+        candidate = quoted[1].trim();
+      } else {
+        const bare = raw.match(/filename\s*=\s*([^;\r\n]+)/i);
+        if (bare && bare[1]) {
+          candidate = bare[1].trim().replace(/^['"]|['"]$/g, '');
+        }
+      }
+    }
+    if (!candidate) return '';
+    candidate = candidate.slice(0, 512).replace(CONTROL_AND_BIDI_RE, '');
+    const parts = candidate.split(/[/\\]+/).filter(Boolean);
+    const leaf = (parts[parts.length - 1] || '').trim();
+    return leaf.slice(0, 512);
+  }
+
   function getExtensionFromUrlOrMime(urlString, mimeType) {
     if (mimeType && typeof mimeType === 'string') {
       const m = mimeType.toLowerCase().split(';')[0].trim();
@@ -1315,13 +1417,13 @@
       if (m === 'video/mp4') return 'mp4';
       if (m === 'video/webm') return 'webm';
       if (m === 'video/quicktime') return 'mov';
-      if (m === 'audio/mpeg' || m === 'audio/mp3') return 'mp3';
-      if (m === 'audio/mp4' || m === 'audio/x-m4a' || m === 'audio/m4a') return 'm4a';
-      if (m === 'audio/wav' || m === 'audio/x-wav' || m === 'audio/wave') return 'wav';
-      if (m === 'audio/ogg' || m === 'application/ogg') return 'ogg';
-      if (m === 'audio/opus') return 'opus';
+      if (m === 'audio/mpeg' || m === 'audio/mp3' || m === 'audio/x-mpeg' || m === 'audio/mpeg3' || m === 'audio/x-mpeg-3') return 'mp3';
+      if (m === 'audio/mp4' || m === 'audio/x-m4a' || m === 'audio/m4a' || m === 'audio/x-mp4') return 'm4a';
+      if (m === 'audio/wav' || m === 'audio/x-wav' || m === 'audio/wave' || m === 'audio/vnd.wave' || m === 'audio/l16') return 'wav';
+      if (m === 'audio/ogg' || m === 'application/ogg' || m === 'audio/vorbis' || m === 'audio/x-ogg' || m === 'audio/oga') return 'ogg';
+      if (m === 'audio/opus' || m === 'audio/x-opus') return 'opus';
       if (m === 'audio/flac' || m === 'audio/x-flac') return 'flac';
-      if (m === 'audio/aac' || m === 'audio/aacp') return 'aac';
+      if (m === 'audio/aac' || m === 'audio/aacp' || m === 'audio/x-aac' || m === 'audio/mp4a-latm') return 'aac';
       if (m === 'audio/webm') return 'weba';
       if (m === 'application/x-mpegurl' || m === 'application/vnd.apple.mpegurl') return 'm3u8';
       if (m === 'application/dash+xml') return 'mpd';
@@ -1333,6 +1435,12 @@
         if (dm) {
           const e = dm[1].toLowerCase();
           return e === 'jpeg' ? 'jpg' : e === 'svg+xml' ? 'svg' : e;
+        }
+      }
+      if (urlString.startsWith('data:audio/')) {
+        const dm = urlString.match(/^data:(audio\/[a-z0-9+.-]+)[;,]/i);
+        if (dm) {
+          return getExtensionFromUrlOrMime('', dm[1]);
         }
       }
       const u = safeParseUrl(urlString);
@@ -1388,8 +1496,8 @@
     if (GIF_EXTS.has(ext)) return 'gif';
     if (AUDIO_EXTS.has(ext)) return 'audio';
     if (h.mimeType) {
-      const mt = h.mimeType.toLowerCase();
-      if (mt.startsWith('audio/')) return 'audio';
+      const mt = h.mimeType.toLowerCase().split(';')[0].trim();
+      if (mt.startsWith('audio/') || mt === 'application/ogg') return 'audio';
     }
     if (h.tagHint === 'audio') return 'audio';
     if (VIDEO_EXTS.has(ext) || STREAM_EXTS.has(ext)) return 'video';
@@ -1851,8 +1959,19 @@
       resolvedEngine = 'mse';
     }
 
-    const bestExt = winner.ext || getExtensionFromUrlOrMime(bestUrl, winner.mimeType) || other.ext || '';
     const bestMime = winner.mimeType || other.mimeType || '';
+    const mimeExt = bestMime ? getExtensionFromUrlOrMime('', bestMime) : '';
+    const urlHasExt = (() => {
+      if (!bestUrl || bestUrl.startsWith('blob:') || bestUrl.startsWith('data:')) return false;
+      const p = safeParseUrl(bestUrl);
+      return Boolean(p && /\.[a-z0-9]{2,5}$/i.test(p.pathname));
+    })();
+    const bestExt =
+      ((!urlHasExt && mimeExt) ? mimeExt : '') ||
+      winner.ext ||
+      getExtensionFromUrlOrMime(bestUrl, winner.mimeType) ||
+      other.ext ||
+      '';
     const isGenericBrandLogo = (u) => /youtube\.com\/(?:img\/desktop\/yt_|yts\/img\/)/i.test(String(u || ''));
     const isNonAvPreview = (prevUrl) =>
       Boolean(prevUrl) &&
@@ -1875,12 +1994,19 @@
         ? incoming.site
         : (existing.site || incoming.site || '');
 
-    const isGenericFn = (fn) => !fn || /^media_\d+\./i.test(fn) || /\.m3u8$/i.test(fn);
-    const filename = !isGenericFn(winner.filename)
+    const isGenericFn = (fn) => !fn || /^(?:media|audio)_\d+\./i.test(fn) || /\.m3u8$/i.test(fn);
+    let filename = !isGenericFn(winner.filename)
       ? winner.filename
       : !isGenericFn(other.filename)
         ? other.filename
         : (winner.filename || other.filename || '');
+    if (filename && !urlHasExt && mimeExt && (winner.kind === 'audio' || other.kind === 'audio')) {
+      const fnDot = filename.lastIndexOf('.');
+      const fnExt = fnDot > 0 ? filename.slice(fnDot + 1).toLowerCase() : '';
+      if (fnExt && fnExt !== mimeExt && ALLOWED_DOWNLOAD_EXTS.has(mimeExt)) {
+        filename = sanitizeFilename(`${filename.slice(0, fnDot)}.${mimeExt}`, mimeExt);
+      }
+    }
 
     // Priority for variants: live -> [] ; else probed (/probe) > detected (YT_PLAYER_DATA, preserving richer list) > fallback DOM presets
     const hasProbed = (vList) => (vList || []).some((v) => v.probed);
@@ -2019,6 +2145,7 @@
       caption: bestCaption,
       sunoClipId: incoming.sunoClipId || existing.sunoClipId || '',
       sunoEncrypted: Boolean(existing.sunoEncrypted || incoming.sunoEncrypted),
+      sizeBytes: Math.max(Number(existing.sizeBytes) || 0, Number(incoming.sizeBytes) || 0),
       filename,
       orderIndex: existing.orderIndex !== undefined ? existing.orderIndex : incoming.orderIndex,
       discoveredAt: Math.min(existing.discoveredAt || Date.now(), incoming.discoveredAt || Date.now()),
@@ -2225,6 +2352,8 @@
     isXAuxiliaryImageUrl,
     isAuxiliaryAssetUrl,
     querySelectorAllDeep,
+    detectAudioSignature,
+    parseContentDispositionFilename,
     getExtensionFromUrlOrMime,
     classifyMediaUrl,
     parseDimensionsFromUrl,

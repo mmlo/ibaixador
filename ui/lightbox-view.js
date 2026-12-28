@@ -19,7 +19,7 @@ export function resolveCurrentLightboxItem(state, getLightboxList) {
 
 export function createLightboxController(deps) {
   const {
-    U, applyPayload, attachImageWithFallback, btnRescan, btnSettings, buildFallbackNode, dataUrlToBlob, decryptSunoItem, ext, favGrid, getFilteredFavorites, getFilteredItems, getFilteredRecordings, getKindLabel, getSelectedUrlForItem, getSunoClipId, isActiveSourceTabVideoItem, isLiveStreamItem, isMseOnlyItem, isRecordingMatchingItem, isSafePreviewSrc, isYouTubeVodItem, lbAudioTrack, lbCapturePost, lbClose, lbCopyUrl, lbDelete, lbDownload, lbFav, lbKind, lbMediaHost, lbNext, lbPostLink, lbPrev, lbQuality, lbSpecs, lbTitle, lightbox, mediaGrid, mode, mountCustomAudioPlayer, mountCustomVideoPlayer, needsDirectDiskPermission, populateLightboxAudioSelect, populateLightboxQualitySelect, recGrid, resolveRecordingPlaybackBlob, resolveYouTubeVodForItem, settingsPopover, showToast, startRecordingStream, startSynchronizedTabClipRecording, state, stopRecordingStream, sunoDecryptCache, syncLightboxDownloadState, syncLightboxRecordButton, viewTabFavorites, viewTabRecordings,
+    U, applyPayload, attachImageWithFallback, btnRescan, btnSettings, buildFallbackNode, dataUrlToBlob, decryptSunoItem, ext, favGrid, getCachedTabBlobAudio, getFilteredFavorites, getFilteredItems, getFilteredRecordings, getKindLabel, getSelectedUrlForItem, getSunoClipId, isActiveSourceTabVideoItem, isLiveStreamItem, isMseOnlyItem, isRecordingMatchingItem, isSafePreviewSrc, isYouTubeVodItem, lbAudioTrack, lbCapturePost, lbClose, lbCopyUrl, lbDelete, lbDownload, lbFav, lbKind, lbMediaHost, lbNext, lbPostLink, lbPrev, lbQuality, lbSpecs, lbTitle, lightbox, mediaGrid, mode, mountCustomAudioPlayer, mountCustomVideoPlayer, needsDirectDiskPermission, populateLightboxAudioSelect, populateLightboxQualitySelect, recGrid, resolveRecordingPlaybackBlob, resolveTabBlobAudio, resolveYouTubeVodForItem, settingsPopover, showToast, startRecordingStream, startSynchronizedTabClipRecording, state, stopRecordingStream, sunoDecryptCache, syncLightboxDownloadState, syncLightboxRecordButton, viewTabFavorites, viewTabRecordings,
   } = deps;
 
 function cleanupLightboxMedia() {
@@ -616,6 +616,77 @@ function renderLightboxMedia(item, opts = {}) {
         mode: 'direct',
       });
     }
+    return;
+  }
+
+  if (item.kind === 'audio' && chosenUrl && chosenUrl.startsWith('blob:') && !isSafePreviewSrc(chosenUrl)) {
+    const itemId = item.id;
+    const pageOrigin = U.safeParseUrl(state.pageUrl)?.origin || '';
+    const blobOrigin = U.safeParseUrl(chosenUrl.slice(5))?.origin || '';
+    const originMismatch = Boolean(item.isFavorite && (!pageOrigin || !blobOrigin || pageOrigin !== blobOrigin));
+    if (!state.tabId || originMismatch || typeof resolveTabBlobAudio !== 'function') {
+      const targetPage = item.postUrl || item.pageUrl || '';
+      renderPosterWithOverlay(
+        item,
+        t('uiLbOpenOriginalTab', 'Abrir na aba original'),
+        Boolean(targetPage && U.isSafeHttpUrl(targetPage)),
+        targetPage && U.isSafeHttpUrl(targetPage)
+          ? () => ext.runtime.sendMessage({ type: 'NAVIGATE_SOURCE_TAB', tabId: state.tabId, url: targetPage })
+          : null,
+        t('uiLbAudioBlobExpiredHint', 'Áudio blob: pertence à aba original. Abra a página novamente para reproduzir ou baixar.')
+      );
+      return;
+    }
+
+    const mountLocalAudioBlob = (resolved) => {
+      const playbackUrl = URL.createObjectURL(resolved.blob);
+      try {
+        mountCustomAudioPlayer(item, playbackUrl);
+      } catch (mountErr) {
+        try { URL.revokeObjectURL(playbackUrl); } catch { /* ignore */ }
+        throw mountErr;
+      }
+      const prevCleanup = state.activeLightboxCleanup;
+      state.activeLightboxCleanup = () => {
+        try {
+          prevCleanup?.();
+        } finally {
+          try {
+            URL.revokeObjectURL(playbackUrl);
+          } catch {
+            // ignore
+          }
+        }
+      };
+    };
+
+    const cached = typeof getCachedTabBlobAudio === 'function' ? getCachedTabBlobAudio(chosenUrl) : null;
+    if (cached) {
+      state.activeLightboxMountedUrl = chosenUrl;
+      mountLocalAudioBlob(cached);
+      return;
+    }
+
+    state.activeLightboxMountedUrl = chosenUrl;
+    renderPosterWithOverlay(item, t('uiLbLoadingAudio', 'Carregando áudio...'), false);
+    resolveTabBlobAudio(item, chosenUrl)
+      .then((resolved) => {
+        if (lightbox.hidden || state.lightboxItemId !== itemId || state.lightboxRenderSeq !== renderSeq) return;
+        cleanupLightboxMedia();
+        updateLightboxSpecs(item);
+        mountLocalAudioBlob(resolved);
+      })
+      .catch((err) => {
+        if (lightbox.hidden || state.lightboxItemId !== itemId || state.lightboxRenderSeq !== renderSeq) return;
+        cleanupLightboxMedia();
+        renderPosterWithOverlay(
+          item,
+          t('uiLbAudioRetry', 'Falha ao carregar o áudio — clique para tentar de novo'),
+          true,
+          () => renderLightboxMedia(item),
+          String(err?.message || err || '')
+        );
+      });
     return;
   }
 

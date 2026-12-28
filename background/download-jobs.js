@@ -539,6 +539,21 @@ async function performSingleDirectItemDownload(item, { tabId, settings, saveAs }
     const blobRes = await ext.tabs
       .sendMessage(tabId, { type: 'FETCH_BLOB_DATA_URL', url: rawUrl, filename: segs.filename, tmpId: allocatedTmpId })
       .catch(() => null);
+    if (
+      blobRes?.ok &&
+      blobRes.detectedExt &&
+      U.ALLOWED_DOWNLOAD_EXTS?.has(String(blobRes.detectedExt).toLowerCase()) &&
+      String(blobRes.detectedExt).toLowerCase() !== String(item.ext || '').toLowerCase()
+    ) {
+      const safeExt = String(blobRes.detectedExt).toLowerCase();
+      const nextBase = U.sanitizeFilename(
+        String(segs.filename || item.filename || 'media').replace(/\.[a-z0-9]{2,5}$/i, '') + `.${safeExt}`,
+        safeExt
+      );
+      segs.filename = nextBase;
+      segs.relativePath = [...(segs.folders || []), nextBase].filter(Boolean).join('/');
+      filename = segs.relativePath;
+    }
     if (blobRes?.ok && blobRes.tmpRecordingId === allocatedTmpId) {
       releaseAuthorizedTempBlob(allocatedTmpId, { deleteChunks: false });
       sunoTmpRecId = allocatedTmpId;
