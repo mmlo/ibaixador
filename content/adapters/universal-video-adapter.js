@@ -206,6 +206,8 @@
     return '';
   }
 
+  const scannedJsonLdScripts = new WeakMap();
+
   function findJsonLdVideoObjects() {
     const scripts = document.querySelectorAll?.('script[type="application/ld+json"]') || [];
     const found = [];
@@ -215,6 +217,19 @@
     for (const sc of scripts) {
       const raw = (sc.textContent || '').trim();
       if (!raw || raw.length > 300000) continue;
+      const fp = raw.length > 128 ? raw.slice(0, 64) + raw.slice(-64) : raw;
+      const cached = scannedJsonLdScripts.get(sc);
+      if (cached && cached.len === raw.length && cached.fp === fp) {
+        for (const node of cached.nodes) {
+          if (!seenNodes.has(node)) {
+            seenNodes.add(node);
+            found.push(node);
+            if (found.length >= 12) return found;
+          }
+        }
+        continue;
+      }
+      const scriptNodes = [];
       try {
         const parsed = JSON.parse(raw);
         const queue = Array.isArray(parsed) ? [...parsed] : [parsed];
@@ -228,8 +243,12 @@
           const rawType = node['@type'];
           const types = Array.isArray(rawType) ? rawType.map(String) : [String(rawType || '')];
           if (types.some((t) => t === 'VideoObject' || t.toLowerCase().includes('videoobject'))) {
+            scriptNodes.push(node);
             found.push(node);
-            if (found.length >= 12) return found;
+            if (found.length >= 12) {
+              scannedJsonLdScripts.set(sc, { len: raw.length, fp, nodes: scriptNodes });
+              return found;
+            }
             continue;
           }
           if (Array.isArray(node['@graph'])) {
@@ -245,6 +264,7 @@
       } catch {
         // Ignore invalid JSON-LD blocks
       }
+      scannedJsonLdScripts.set(sc, { len: raw.length, fp, nodes: scriptNodes });
     }
     return found;
   }
@@ -433,29 +453,30 @@
         continue;
       }
       const txt = sc.textContent || '';
+      const fp = txt.length > 128 ? txt.slice(0, 64) + txt.slice(-64) : txt;
       const cached = scannedInlineScripts.get(sc);
-      if (cached && cached.len === txt.length) {
-        if (cached.hlsUrl) considerMediaUrl(cached.hlsUrl, 'HLS', 'application/vnd.apple.mpegurl');
+      if (cached && cached.len === txt.length && cached.fp === fp) {
+        for (const h of cached.hlsUrls) considerMediaUrl(h, 'HLS', 'application/vnd.apple.mpegurl');
         for (const v of cached.variants) considerMediaUrl(v.url, v.label, v.mimeType);
-        if (cached.posterUrl) considerPosterUrl(cached.posterUrl);
+        for (const p of cached.posterUrls) considerPosterUrl(p);
         if (!inlineTitle && cached.title) inlineTitle = cached.title;
         continue;
       }
       if (!txt || txt.length > 180000 || !/(?:\.m3u8|\.mp4|\.webm)\b/i.test(txt) || !INLINE_PLAYER_HINT_RE.test(txt)) {
-        scannedInlineScripts.set(sc, { len: txt.length, hlsUrl: '', variants: [], posterUrl: '', title: '' });
+        scannedInlineScripts.set(sc, { len: txt.length, fp, hlsUrls: [], variants: [], posterUrls: [], title: '' });
         continue;
       }
 
-      let scHls = '';
+      const scHlsUrls = [];
       const scVariants = [];
-      let scPoster = '';
+      const scPosterUrls = [];
       let scTitle = '';
       const recordMedia = (rawUrl, label = '', mimeHint = '') => {
         const cleaned = String(rawUrl || '').replace(/\\\//g, '/').trim();
         if (!cleaned) return;
         const lowMime = String(mimeHint || '').toLowerCase();
         if (/\.m3u8(?:[?#]|$)/i.test(cleaned) || lowMime.includes('mpegurl')) {
-          if (!scHls) scHls = cleaned;
+          scHlsUrls.push(cleaned);
         } else {
           scVariants.push({ url: cleaned, label, mimeType: mimeHint });
         }
@@ -463,7 +484,7 @@
       };
       const recordPoster = (rawUrl) => {
         const cleaned = String(rawUrl || '').replace(/\\\//g, '/').trim();
-        if (cleaned && !scPoster) scPoster = cleaned;
+        if (cleaned) scPosterUrls.push(cleaned);
         considerPosterUrl(rawUrl);
       };
 
@@ -500,9 +521,10 @@
 
       scannedInlineScripts.set(sc, {
         len: txt.length,
-        hlsUrl: scHls,
+        fp,
+        hlsUrls: scHlsUrls,
         variants: scVariants,
-        posterUrl: scPoster,
+        posterUrls: scPosterUrls,
         title: scTitle,
       });
     }
@@ -665,23 +687,64 @@
     // Pass 1: Active watch page detection
     const urlMatch = U.matchVideoPageUrl(currentUrl);
     const ogType = (document.querySelector('meta[property="og:type"]')?.getAttribute('content') || '').trim();
-    const ogVideo = (document.querySelector('meta[property="og:video"], meta[property="og:video:secure_url"], meta[property="og:video:url"]')?.getAttribute('content') || '').trim();
-    const ogVideoType = (document.querySelector('meta[property="og:video:type"]')?.getAttribute('content') || '').trim().toLowerCase();
-    const ogVideoParsed = ogVideo ? U.safeParseUrl(ogVideo, currentUrl) : null;
-    const isHtmlEmbedOgVideo = Boolean(
-      ogVideoType === 'text/html' ||
-      (ogVideoParsed && /\/(?:embed|player|watch|iframe)\b/i.test(ogVideoParsed.pathname) && !/\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:$)/i.test(ogVideoParsed.pathname))
-    );
-    const hasDirectOgVideo = Boolean(
-      ogVideoParsed &&
-      !U.isIgnoredMediaUrl(ogVideoParsed.href) &&
-      !isHtmlEmbedOgVideo &&
-      (ogVideoType.startsWith('video/') ||
-        ogVideoType.includes('mpegurl') ||
-        ogVideoType.includes('dash') ||
-        U.classifyMediaUrl(ogVideoParsed.href) === 'video' ||
-        /\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:[?#]|$)/i.test(ogVideoParsed.href))
-    );
+    const ogVideoEls = [...(document.querySelectorAll?.('meta[property="og:video"], meta[property="og:video:secure_url"], meta[property="og:video:url"]') || [])];
+    const ogVideoTypeEls = [...(document.querySelectorAll?.('meta[property="og:video:type"]') || [])];
+    let ogVideo = '';
+    let ogVideoType = '';
+    let ogVideoParsed = null;
+    let isHtmlEmbedOgVideo = false;
+    let hasDirectOgVideo = false;
+    for (let i = 0; i < ogVideoEls.length; i++) {
+      const el = ogVideoEls[i];
+      const candUrl = (el.getAttribute?.('content') || '').trim();
+      const candParsed = candUrl ? U.safeParseUrl(candUrl, currentUrl) : null;
+      if (!candParsed || U.isIgnoredMediaUrl(candParsed.href)) continue;
+      let candType = '';
+      let sib = el.nextElementSibling;
+      while (sib) {
+        const prop = (sib.getAttribute?.('property') || '').toLowerCase();
+        if (prop === 'og:video:type') {
+          candType = (sib.getAttribute?.('content') || '').trim().toLowerCase();
+          break;
+        }
+        if (prop === 'og:video' || prop === 'og:video:secure_url' || prop === 'og:video:url') break;
+        sib = sib.nextElementSibling;
+      }
+      if (!candType && ogVideoTypeEls[i]) {
+        candType = (ogVideoTypeEls[i].getAttribute?.('content') || '').trim().toLowerCase();
+      } else if (!candType && ogVideoEls.length === 1 && ogVideoTypeEls[0]) {
+        candType = (ogVideoTypeEls[0].getAttribute?.('content') || '').trim().toLowerCase();
+      }
+      const lowPath = candParsed.pathname.toLowerCase();
+      const hasMediaExt = /\.(?:m3u8|mpd|mp4|webm|m4v|mov)$/i.test(lowPath);
+      const isHtmlCand = Boolean(
+        candType === 'text/html' ||
+        candType === 'application/x-shockwave-flash' ||
+        (/\/(?:embed|player|watch|iframe)\b/i.test(lowPath) && !hasMediaExt)
+      );
+      const isDirectCand = Boolean(
+        !isHtmlCand &&
+        (candType.startsWith('video/') ||
+          candType.includes('mpegurl') ||
+          candType.includes('dash') ||
+          hasMediaExt ||
+          U.classifyMediaUrl(candParsed.href) === 'video')
+      );
+      if (isDirectCand) {
+        ogVideo = candUrl;
+        ogVideoType = candType;
+        ogVideoParsed = candParsed;
+        isHtmlEmbedOgVideo = false;
+        hasDirectOgVideo = true;
+        break;
+      }
+      if (!ogVideoParsed) {
+        ogVideo = candUrl;
+        ogVideoType = candType;
+        ogVideoParsed = candParsed;
+        isHtmlEmbedOgVideo = isHtmlCand;
+      }
+    }
     const jsonLdRawList = findJsonLdVideoObjects();
     const jsonLdMetas = jsonLdRawList.map((n) => parseJsonLdVideoMeta(n, currentUrl)).filter(Boolean);
     const primaryJsonLd = jsonLdMetas[0] || null;

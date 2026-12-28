@@ -41,48 +41,12 @@ import {
 import { mountCustomAudioPlayer as mountAudioPlayerModule } from './audio-player.js';
 import { createRecordingsViewController } from './recordings-view.js';
 import { createFavoritesViewController } from './favorites-view.js';
+import { t, applyStaticI18n, getYouTubeLocaleParams } from './i18n.js';
 
 const B = globalThis.IBaixadorBrowser;
 const ext = B.getExtApi();
 const U = globalThis.IBaixadorUtils;
 const Sites = globalThis.IBaixadorSites;
-
-const pendingUiBlobUrlsByDownloadId = new Map();
-
-function revokeUiBlobUrl(downloadId) {
-  const entry = pendingUiBlobUrlsByDownloadId.get(downloadId);
-  if (!entry) return;
-  pendingUiBlobUrlsByDownloadId.delete(downloadId);
-  if (entry.timerId) clearTimeout(entry.timerId);
-  try {
-    URL.revokeObjectURL(entry.blobUrl);
-  } catch {
-    // ignore
-  }
-}
-
-function trackUiBlobUrl(downloadId, blobUrl) {
-  if (typeof downloadId !== 'number') {
-    setTimeout(() => {
-      try {
-        URL.revokeObjectURL(blobUrl);
-      } catch {
-        // ignore
-      }
-    }, 5 * 60 * 1000);
-    return;
-  }
-  const timerId = setTimeout(() => revokeUiBlobUrl(downloadId), 5 * 60 * 1000);
-  pendingUiBlobUrlsByDownloadId.set(downloadId, { blobUrl, timerId });
-}
-
-ext?.downloads?.onChanged?.addListener?.((delta) => {
-  if (!delta || typeof delta.id !== 'number') return;
-  const st = delta.state?.current;
-  if (st === 'complete' || st === 'interrupted') {
-    revokeUiBlobUrl(delta.id);
-  }
-});
 
 const params = new URLSearchParams(location.search);
 const mode = ['popup', 'sidepanel', 'tab'].includes(params.get('mode')) ? params.get('mode') : 'popup';
@@ -141,6 +105,7 @@ const state = {
   bgBatch: null,
   favorites: [],
   favoritesById: new Map(),
+  recentlyRemovedFavoritesById: new Map(),
   favSiteFilter: 'all',
   favKindFilter: 'all',
   favSearch: '',
@@ -155,7 +120,6 @@ const state = {
   lightboxSource: 'gallery', // gallery | recordings | favorites
   activeLightboxCleanup: null,
   activeLightboxVideoCtrl: null,
-  batchAbortController: null,
   settings: {
     baseSubfolder: 'iBaixador',
     organizeBySite: true,
@@ -324,17 +288,18 @@ const toastRegion = document.getElementById('toast-region');
 function showToast(text, tone = 'info') {
   const el = document.createElement('div');
   el.className = `toast${tone === 'error' ? ' is-error' : tone === 'success' ? ' is-success' : ''}`;
+  el.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   el.textContent = text;
   toastRegion.appendChild(el);
   setTimeout(() => el.remove(), 3400);
 }
 
 function getKindLabel(kind) {
-  if (kind === 'video') return 'Vídeo';
-  if (kind === 'audio') return 'Áudio';
-  if (kind === 'gif') return 'GIF';
-  if (kind === 'post-capture') return 'Captura do Post';
-  return 'Imagem';
+  if (kind === 'video') return t('uiKindVideo', 'Vídeo');
+  if (kind === 'audio') return t('uiKindAudio', 'Áudio');
+  if (kind === 'gif') return t('uiKindGif', 'GIF');
+  if (kind === 'post-capture') return t('uiKindPostCapture', 'Captura do Post');
+  return t('uiKindImage', 'Imagem');
 }
 
 // --- Suno DRM (mango/rights) helpers ---
@@ -348,7 +313,7 @@ const sunoDecryptPending = new Map(); // clipId -> Promise
 
 function dataUrlToBlob(dataUrl) {
   const match = /^data:([^;,]*)(;base64)?,(.*)$/s.exec(String(dataUrl || ''));
-  if (!match) throw new Error('Dados de áudio inválidos.');
+  if (!match) throw new Error(t('uiInvalidMediaData', 'Dados de áudio inválidos.'));
   const mimeType = match[1] || 'application/octet-stream';
   const binary = match[2] ? atob(match[3]) : decodeURIComponent(match[3]);
   const bytes = new Uint8Array(binary.length);
@@ -415,7 +380,7 @@ async function exportBlobViaBackground(blob, { item, ext: outExt, mimeType, file
     });
     if (!dlRes?.ok) {
       await deleteRecordingChunks(tmpId).catch(() => {});
-      throw new Error(dlRes?.error || 'Falha ao salvar arquivo.');
+      throw new Error(dlRes?.error || t('uiSaveFileFail', 'Falha ao salvar arquivo.'));
     }
     return dlRes;
   } catch (err) {
@@ -426,7 +391,7 @@ async function exportBlobViaBackground(blob, { item, ext: outExt, mimeType, file
 
 async function decryptSunoItem(item, { force = false } = {}) {
   const clipId = getSunoClipId(item);
-  if (!clipId) throw new Error('Faixa do Suno sem identificador.');
+  if (!clipId) throw new Error(t('uiSunoNoId', 'Faixa do Suno sem identificador.'));
   if (!force && sunoDecryptCache.has(clipId)) return sunoDecryptCache.get(clipId);
 
   if (!force && sunoDecryptPending.has(clipId)) return sunoDecryptPending.get(clipId);
@@ -439,7 +404,7 @@ async function decryptSunoItem(item, { force = false } = {}) {
       url: /^https?:\/\//i.test(url) ? url : '',
     });
     if (!resp?.ok || (!resp.dataUrl && !resp.tmpRecordingId)) {
-      throw new Error(resp?.error || 'Não foi possível carregar esta faixa do Suno.');
+      throw new Error(resp?.error || t('uiSunoLoadFail', 'Não foi possível carregar esta faixa do Suno.'));
     }
     const mimeType = resp.mimeType || 'audio/mp4';
     let blob = null;
@@ -447,7 +412,7 @@ async function decryptSunoItem(item, { force = false } = {}) {
       blob = await readRecordingAsBlob(resp.tmpRecordingId, mimeType);
       await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
       if (!blob || blob.size === 0) {
-        throw new Error('Falha ao ler faixa de áudio do armazenamento temporário.');
+        throw new Error(t('uiSunoTmpFail', 'Falha ao ler faixa de áudio do armazenamento temporário.'));
       }
     } else if (resp.dataUrl) {
       blob = dataUrlToBlob(resp.dataUrl);
@@ -542,7 +507,9 @@ function getEffectiveVariantsForItem(item) {
       : [
           {
             key: 'video_default',
-            label: item.height ? `Vídeo (${item.height}p)` : (isHls ? 'Vídeo MP4 (HLS)' : 'Vídeo MP4'),
+            label: item.height
+              ? t('uiVideoHeightLabel', 'Vídeo ($1p)', [String(item.height)])
+              : (isHls ? t('uiVideoHlsMp4Label', 'Vídeo MP4 (HLS)') : t('uiVideoMp4Label', 'Vídeo MP4')),
             url: primaryUrl,
             hlsMasterUrl: isHls ? (item.hlsUrl || primaryUrl) : '',
             ext: 'mp4',
@@ -552,7 +519,7 @@ function getEffectiveVariantsForItem(item) {
 
   baseList.push({
     key: 'extract_audio_m4a',
-    label: '🎵 Somente Áudio (M4A)',
+    label: t('uiAudioOnlyM4aLabel', '🎵 Somente Áudio (M4A)'),
     url: primaryUrl,
     hlsMasterUrl: baseList[0]?.hlsMasterUrl || (isHls ? (item.hlsUrl || primaryUrl) : ''),
     ext: 'm4a',
@@ -690,10 +657,10 @@ const YT_VOD_UI_FALLBACK_TTL_MS = 20 * 60 * 1000;
 const YT_VOD_NEGATIVE_CACHE_TTL_MS = 90 * 1000;
 
 async function resolveYouTubeVodForItem(item, force = false) {
-  if (!item) return { ok: false, error: 'Item inválido.' };
+  if (!item) return { ok: false, error: t('uiYtInvalidItem', 'Item inválido.') };
   const candidateUrl = item.postUrl || item.pageUrl || item.url || item.mediaUrl || '';
   const videoId = item.postId || extractYouTubeVodId(candidateUrl);
-  if (!videoId) return { ok: false, error: 'ID de vídeo do YouTube não encontrado.' };
+  if (!videoId) return { ok: false, error: t('uiYtNoId', 'ID de vídeo do YouTube não encontrado.') };
 
   const now = Date.now();
   if (!force) {
@@ -711,23 +678,23 @@ async function resolveYouTubeVodForItem(item, force = false) {
         return {
           ok: false,
           status: cached.status || '',
-          error: cached.error || 'Não foi possível carregar este vídeo do YouTube.',
+          error: cached.error || t('uiYtLoadVideoFail', 'Não foi possível carregar este vídeo do YouTube.'),
         };
       }
       state.ytVodCacheById.delete(item.id);
     }
   }
 
+  const ytLocale = getYouTubeLocaleParams(ext);
   const res = await ext.runtime
     .sendMessage({
       type: 'RESOLVE_YOUTUBE_VOD',
       videoId,
       url: candidateUrl,
       forceRefresh: Boolean(force),
-      hl: 'pt-BR',
-      gl: 'BR',
+      ...ytLocale,
     })
-    .catch((err) => ({ ok: false, error: String(err?.message || err || 'Falha de comunicação.') }));
+    .catch((err) => ({ ok: false, error: String(err?.message || err || t('uiYtCommFail', 'Falha de comunicação.')) }));
 
   if (res?.isLive) {
     item.isLiveStream = true;
@@ -740,7 +707,7 @@ async function resolveYouTubeVodForItem(item, force = false) {
     }
     renderLiveRecordBar();
     renderGallery();
-    return { ok: false, isLive: true, error: res.error || 'Transmissão ao vivo.' };
+    return { ok: false, isLive: true, error: res.error || t('uiYtLiveStream', 'Transmissão ao vivo.') };
   }
 
   if (!res?.ok) {
@@ -751,10 +718,10 @@ async function resolveYouTubeVodForItem(item, force = false) {
     state.ytVodCacheById.set(item.id, {
       ok: false,
       status: res?.status || '',
-      error: res?.error || 'Não foi possível carregar este vídeo do YouTube.',
+      error: res?.error || t('uiYtLoadVideoFail', 'Não foi possível carregar este vídeo do YouTube.'),
       cachedAt: now,
     });
-    return { ok: false, status: res?.status || '', error: res?.error || 'Não foi possível carregar este vídeo do YouTube.' };
+    return { ok: false, status: res?.status || '', error: res?.error || t('uiYtLoadVideoFail', 'Não foi possível carregar este vídeo do YouTube.') };
   }
 
   if (state.ytVodCacheById.size >= YT_VOD_UI_CACHE_MAX) {
@@ -816,7 +783,24 @@ async function selectAudioTrackForItem(item, trackId) {
   const prevTrackId = getSelectedAudioTrackIdForItem(item);
   state.selectedAudioTrackById.set(item.id, trackId);
   if (prevTrackId !== trackId && isItemDownloaded(item)) {
-    state.reDownloadDirtyIds.add(item.id);
+    const selMeta = getDownloadSelectionMeta(item);
+    const dlEntry = state.downloadedMap.get(item.id);
+    const dlVars = Array.isArray(dlEntry?.downloadedVariants) ? dlEntry.downloadedVariants : [];
+    const matchedDownloaded = dlVars.some((dv) => {
+      if (!dv || typeof dv !== 'object') return false;
+      const varOk =
+        (dv.variantKey && selMeta.variantKey && dv.variantKey === selMeta.variantKey) ||
+        (Boolean(dv.isDefaultVariant) && selMeta.isDefaultVariant);
+      const audOk =
+        (dv.audioTrackId && selMeta.audioTrackId && dv.audioTrackId === selMeta.audioTrackId) ||
+        (Boolean(dv.isDefaultAudio) && selMeta.isDefaultAudio);
+      return varOk && audOk;
+    });
+    if ((selMeta.isDefaultVariant && selMeta.isDefaultAudio && dlVars.length === 0) || matchedDownloaded) {
+      state.reDownloadDirtyIds.delete(item.id);
+    } else {
+      state.reDownloadDirtyIds.add(item.id);
+    }
     const cardDlBtn = mediaGrid?.querySelector(`.media-card[data-id="${CSS.escape(item.id)}"] .card-download-btn`);
     if (cardDlBtn && !cardDlBtn.classList.contains('is-progress')) {
       bindAndSyncDownloadButton(cardDlBtn, {
@@ -866,7 +850,7 @@ async function selectAudioTrackForItem(item, trackId) {
     }
   }
   if (chosenTrack?.label) {
-    showToast(`Áudio: ${chosenTrack.label}`, 'info');
+    showToast(t('uiAudioToast', 'Áudio: $1', [chosenTrack.label]), 'info');
   }
 }
 
@@ -938,7 +922,7 @@ function isSingleVideoPage() {
 }
 
 function canRecordClipOrStream(item, context = 'card') {
-  if (!item || item.isSavedRecording || item.kind !== 'video') return false;
+  if (!item || item.isSavedRecording || item.isFavorite || item.kind !== 'video') return false;
   if (isLiveStreamItem(item)) return true;
   if (isMseOnlyItem(item)) return Boolean(item.isPrimaryVideo);
   if (context === 'lightbox') {
@@ -1022,7 +1006,9 @@ function updateClearDlHistoryBtn() {
   const n = state.downloadedMap.size;
   btnClearDlHistory.disabled = n === 0;
   btnClearDlHistory.textContent =
-    n > 0 ? `Zerar marcações "Baixado ✓" (${n})` : 'Zerar marcações "Baixado ✓"';
+    n > 0
+      ? t('uiClearDlMarksCount', 'Zerar marcações "Baixado ✓" ($1)', [String(n)])
+      : t('uiClearDlMarks', 'Zerar marcações "Baixado ✓"');
 }
 
 function notifyFavoritesChanged() {
@@ -1038,7 +1024,7 @@ async function unmarkSingleDownloadedItem(itemId) {
   renderGallery();
   if (state.view === 'favorites') renderFavorites();
   syncLightboxDownloadState();
-  showToast('Marcação "Baixado ✓" removida deste item.', 'info');
+  showToast(t('uiUnmarkedToast', 'Marcação "Baixado ✓" removida deste item.'), 'info');
 }
 
 function bindAndSyncDownloadButton(
@@ -1050,12 +1036,12 @@ function bindAndSyncDownloadButton(
     btnEl.dataset.dlHoverBound = '1';
     const showHoverLabel = () => {
       if (btnEl.classList.contains('is-done') && !btnEl.disabled) {
-        btnEl.textContent = btnEl.dataset.redownloadLabel || 'Baixar de novo ↻';
+        btnEl.textContent = btnEl.dataset.redownloadLabel || t('uiDownloadAgain', 'Baixar de novo ↻');
       }
     };
     const showRestLabel = () => {
       if (btnEl.classList.contains('is-done') && !btnEl.disabled) {
-        btnEl.textContent = btnEl.dataset.doneLabel || 'Baixado ✓';
+        btnEl.textContent = btnEl.dataset.doneLabel || t('uiDownloaded', 'Baixado ✓');
       }
     };
     btnEl.addEventListener('mouseenter', showHoverLabel);
@@ -1072,11 +1058,11 @@ function bindAndSyncDownloadButton(
   }
 
   const isAudioExtract = Boolean(item && item.kind === 'video' && getDownloadSelectionMeta(item).audioOnly);
-  const doneLabel = isLightbox ? 'Baixado ✓ (D)' : 'Baixado ✓';
-  const redownloadLabel = isLightbox ? 'Baixar de novo ↻ (D)' : 'Baixar de novo ↻';
+  const doneLabel = isLightbox ? t('uiDownloadedShortcut', 'Baixado ✓ (D)') : t('uiDownloaded', 'Baixado ✓');
+  const redownloadLabel = isLightbox ? t('uiDownloadAgainShortcut', 'Baixar de novo ↻ (D)') : t('uiDownloadAgain', 'Baixar de novo ↻');
   const defaultLabel = isAudioExtract
-    ? (isLightbox ? 'Baixar áudio (D)' : 'Baixar áudio')
-    : (isLightbox ? 'Baixar (D)' : 'Baixar');
+    ? (isLightbox ? t('uiDownloadAudioShortcut', 'Baixar áudio (D)') : t('uiDownloadAudio', 'Baixar áudio'))
+    : (isLightbox ? t('uiDownloadShortcut', 'Baixar (D)') : t('uiDownload', 'Baixar'));
 
   btnEl.dataset.itemId = item?.id || '';
   btnEl.dataset.doneLabel = doneLabel;
@@ -1087,11 +1073,11 @@ function bindAndSyncDownloadButton(
     btnEl.classList.remove('is-done');
     btnEl.classList.add('is-progress');
     btnEl.textContent = formatBgJobButtonLabel(activeJob);
-    btnEl.title = 'Download já está em andamento em segundo plano';
+    btnEl.title = t('uiBtnRunningTitle', 'Download já está em andamento em segundo plano');
   } else if (waitingStream) {
     btnEl.disabled = true;
     btnEl.classList.remove('is-done', 'is-progress');
-    btnEl.textContent = 'Aguardando stream';
+    btnEl.textContent = t('uiWaitingStream', 'Aguardando stream');
     btnEl.title = '';
   } else if (isDone) {
     btnEl.disabled = false;
@@ -1099,7 +1085,7 @@ function bindAndSyncDownloadButton(
     btnEl.classList.add('is-done');
     const hovered = typeof btnEl.matches === 'function' && btnEl.matches(':hover');
     btnEl.textContent = hovered ? redownloadLabel : doneLabel;
-    btnEl.title = 'Vídeo completo já baixado — clique para baixar de novo (botão direito para desmarcar)';
+    btnEl.title = t('uiBtnDoneTitle', 'Vídeo completo já baixado — clique para baixar de novo (botão direito para desmarcar)');
   } else {
     btnEl.disabled = false;
     btnEl.classList.remove('is-done', 'is-progress');
@@ -1134,20 +1120,30 @@ function getRunningFullBgJobForItem(itemId) {
 function formatBgJobButtonLabel(job) {
   const pct = Number(job?.progress?.percent) || 0;
   if (job?.jobType === 'mp4-audio') {
-    return pct > 0 ? `Extraindo ${pct}%...` : 'Extraindo áudio...';
+    return pct > 0
+      ? t('uiExtractingAudioPct', 'Extraindo $1%...', [String(pct)])
+      : t('uiExtractingAudio', 'Extraindo áudio...');
   }
-  return pct > 0 ? `Baixando ${pct}%...` : 'Baixando...';
+  return pct > 0
+    ? t('uiDownloadingPct', 'Baixando $1%...', [String(pct)])
+    : t('uiDownloading', 'Baixando...');
 }
 
 function formatBgJobBannerLabel(job) {
   const pct = Number(job?.progress?.percent) || 0;
   if (isClipBgJob(job)) {
-    return pct > 0 ? `Recortando trecho (${pct}%)...` : 'Recortando trecho...';
+    return pct > 0
+      ? t('uiBgTrimmingPct', 'Recortando trecho ($1%)...', [String(pct)])
+      : t('uiBgTrimming', 'Recortando trecho...');
   }
   if (job?.jobType === 'mp4-audio') {
-    return pct > 0 ? `Extraindo áudio (${pct}%)...` : 'Extraindo áudio...';
+    return pct > 0
+      ? t('uiBgExtractingPct', 'Extraindo áudio ($1%)...', [String(pct)])
+      : t('uiBgExtracting', 'Extraindo áudio...');
   }
-  return pct > 0 ? `Baixando vídeo em segundo plano (${pct}%)...` : 'Baixando vídeo em segundo plano...';
+  return pct > 0
+    ? t('uiBgDownloadingPct', 'Baixando vídeo em segundo plano ($1%)...', [String(pct)])
+    : t('uiBgDownloading', 'Baixando vídeo em segundo plano...');
 }
 
 function syncLightboxDownloadState(item = getCurrentLightboxItem()) {
@@ -1167,7 +1163,7 @@ function syncLightboxDownloadState(item = getCurrentLightboxItem()) {
     lbDownload.hidden = false;
     lbDownload.disabled = false;
     lbDownload.classList.remove('is-done', 'is-progress');
-    lbDownload.textContent = 'Salvar cópia (D)';
+    lbDownload.textContent = t('uiRecSaveCopyShortcut', 'Salvar cópia (D)');
     lbDownload.title = '';
     return;
   }
@@ -1294,7 +1290,7 @@ function updateCounts() {
 
   const visible = getFilteredItems(false);
   const batchDownloadable = visible.filter(isBatchDownloadableItem);
-  btnDownloadAll.textContent = `Baixar todos (${batchDownloadable.length})`;
+  btnDownloadAll.textContent = t('uiDownloadAllCount', 'Baixar todos ($1)', [String(batchDownloadable.length)]);
   btnDownloadAll.disabled = batchDownloadable.length === 0;
 
   const hasDownloadedInGallery = state.items.some((it) => (state.showAuxiliary || !it.isAuxiliary) && isItemDownloaded(it));
@@ -1304,15 +1300,24 @@ function updateCounts() {
   updateClearDlHistoryBtn();
 }
 
+function getActiveSelectedItems() {
+  return getFilteredItems(true).filter((it) => state.selectedIds.has(it.id));
+}
+
 function updateBatchBar() {
   const showBar = state.selectMode || state.selectedIds.size > 0;
   batchBar.hidden = !showBar;
   document.body.classList.toggle('select-mode-on', showBar);
-  const count = state.selectedIds.size;
-  selectionSummaryEl.textContent = count === 1 ? '1 item selecionado' : `${count} itens selecionados`;
-  btnDownloadSelected.textContent = `Baixar selecionados (${count})`;
-  btnDownloadSelected.disabled = count === 0;
-  btnDeleteSelected.textContent = `Remover selecionados (${count})`;
+  const selected = getActiveSelectedItems();
+  const count = selected.length;
+  const downloadableCount = selected.filter(isBatchDownloadableItem).length;
+  selectionSummaryEl.textContent =
+    count === 1
+      ? t('uiSelectedCountOne', '1 item selecionado')
+      : t('uiSelectedCountMany', '$1 itens selecionados', [String(count)]);
+  btnDownloadSelected.textContent = t('uiDownloadSelectedCount', 'Baixar selecionados ($1)', [String(downloadableCount)]);
+  btnDownloadSelected.disabled = downloadableCount === 0;
+  btnDeleteSelected.textContent = t('uiRemoveSelectedCount', 'Remover selecionados ($1)', [String(count)]);
   btnDeleteSelected.disabled = count === 0;
   btnFavSelected.disabled = count === 0;
 }
@@ -1322,20 +1327,31 @@ function renderDirStatus() {
   if (state.settings.baseSubfolder.trim()) segs.push(state.settings.baseSubfolder.trim());
   if (state.settings.organizeBySite) segs.push('<site>');
   if (state.settings.organizeByAuthor) segs.push('<autor>');
+  const relPath = segs.length ? `${segs.join('/')}/` : '';
 
   if (!B.supportsDirectoryPicker()) {
     btnPickDir.hidden = true;
     btnResetDir.hidden = true;
-    dirStatusEl.textContent = `Pasta ${B.getBrowserLabel()}: Downloads/${segs.length ? `${segs.join('/')}/` : ''} (personalize a subpasta abaixo ou ative "Perguntar onde salvar")`;
+    dirStatusEl.textContent = t(
+      'uiDirStatusNoPicker',
+      'Pasta $1: Downloads/$2 (personalize a subpasta abaixo ou ative "Perguntar onde salvar")',
+      [B.getBrowserLabel(), relPath]
+    );
     return;
   }
 
   btnPickDir.hidden = false;
   if (state.customDirHandle) {
-    dirStatusEl.textContent = `Pasta no PC: ${state.customDirHandle.name}/${state.settings.organizeBySite ? '<site>/' : ''}`;
+    dirStatusEl.textContent = t('uiDirStatusCustom', 'Pasta no PC: $1/$2', [
+      state.customDirHandle.name,
+      state.settings.organizeBySite ? '<site>/' : '',
+    ]);
     btnResetDir.hidden = false;
   } else {
-    dirStatusEl.textContent = `Padrão ${B.getBrowserLabel()}: Downloads/${segs.length ? `${segs.join('/')}/` : ''}`;
+    dirStatusEl.textContent = t('uiDirStatusDefaultBrowser', 'Padrão $1: Downloads/$2', [
+      B.getBrowserLabel(),
+      relPath,
+    ]);
     btnResetDir.hidden = true;
   }
 }
@@ -1495,6 +1511,10 @@ function getFavoritesViewCtrl() {
       getRunningFullBgJobForItem,
       formatBgJobButtonLabel,
       bindAndSyncDownloadButton,
+      getEffectiveVariantsForItem,
+      getSelectedVariantForItem,
+      getVariantKey,
+      syncLightboxDownloadState,
       createSiteIconImg,
       attachImageWithFallback,
       buildFallbackNode,
@@ -1518,9 +1538,12 @@ function renderFavorites() {
 // --- Favorite Creation & Editing ---
 
 async function buildFavoriteRecordFromGalleryItem(item) {
-  const siteInfo = Sites.resolveSiteInfo(item.postUrl || item.site || state.pageUrl || item.url);
-  const pageSiteInfo = state.pageUrl ? Sites.resolveSiteInfo(state.pageUrl) : null;
+  const isDetachedFav = Boolean(item?.isFavorite);
+  const priorFav = state.favoritesById.get(item.id) || state.recentlyRemovedFavoritesById.get(item.id) || (isDetachedFav ? item : null);
+  const siteInfo = Sites.resolveSiteInfo(item.postUrl || item.pageUrl || item.site || (isDetachedFav ? '' : state.pageUrl) || item.url);
+  const pageSiteInfo = !isDetachedFav && state.pageUrl ? Sites.resolveSiteInfo(state.pageUrl) : null;
   const sameDomain = Boolean(
+    !isDetachedFav &&
     state.pageFaviconUrl &&
     pageSiteInfo &&
     pageSiteInfo.siteDomain &&
@@ -1528,26 +1551,30 @@ async function buildFavoriteRecordFromGalleryItem(item) {
   );
   const fallbackFaviconUrl = sameDomain
     ? state.pageFaviconUrl
-    : siteInfo.fallbackFaviconUrl;
-  const previewSrc = item.previewUrl || item.posterUrl || (item.kind === 'image' ? item.url : '');
-  const thumbDataUrl = previewSrc && previewSrc.startsWith('data:image/')
+    : (priorFav?.fallbackFaviconUrl || siteInfo.fallbackFaviconUrl);
+  const previewSrc = item.previewUrl || item.posterUrl || (item.kind === 'image' ? item.url : '') || priorFav?.previewUrl || '';
+  let thumbDataUrl = previewSrc && previewSrc.startsWith('data:image/')
     ? previewSrc
     : await generateOfflineThumbnail(previewSrc, 480);
+  if (!thumbDataUrl && priorFav?.thumbDataUrl) {
+    thumbDataUrl = priorFav.thumbDataUrl;
+  }
 
   const dlRecord = state.downloadedMap.get(item.id);
+  const rawSavedAt = Number(priorFav?.savedAt);
   return {
     id: item.id,
     kind: item.source === 'post-capture' ? 'post-capture' : item.kind,
-    engine: item.engine || '',
+    engine: item.engine || priorFav?.engine || '',
     ...siteInfo,
     fallbackFaviconUrl,
-    pageUrl: item.postUrl || state.pageUrl || item.url,
-    mediaUrl: getSelectedUrlForItem(item),
+    pageUrl: item.postUrl || item.pageUrl || (isDetachedFav ? '' : state.pageUrl) || item.url,
+    mediaUrl: getSelectedUrlForItem(item) || priorFav?.mediaUrl || '',
     previewUrl: previewSrc,
     thumbDataUrl,
-    title: item.caption || item.filename || state.pageTitle || siteInfo.siteName,
-    author: item.author || '',
-    authorName: item.authorName || '',
+    title: priorFav?.title || item.caption || item.title || item.filename || (isDetachedFav ? '' : state.pageTitle) || siteInfo.siteName,
+    author: item.author || priorFav?.author || '',
+    authorName: item.authorName || priorFav?.authorName || '',
     authorUrl: item.author
       ? (() => {
           const cleanHandle = String(item.author || '').trim().replace(/^@+/, '');
@@ -1556,36 +1583,53 @@ async function buildFavoriteRecordFromGalleryItem(item) {
           if (siteInfo.siteKey === 'instagram') return `https://www.instagram.com/${encodeURIComponent(cleanHandle)}/`;
           return '';
         })()
-      : '',
-    postId: item.postId || '',
-    width: item.width || 0,
-    height: item.height || 0,
-    durationMs: item.durationMs || 0,
-    ext: item.ext || '',
-    filename: item.filename || '',
-    sunoClipId: getSunoClipId(item),
-    sunoEncrypted: Boolean(item.sunoEncrypted),
-    tags: [],
-    collection: 'Geral',
-    downloaded: Boolean(dlRecord),
-    downloadId: dlRecord?.downloadId || null,
-    localPath: dlRecord?.localPath || '',
+      : (priorFav?.authorUrl || ''),
+    postId: item.postId || priorFav?.postId || '',
+    width: item.width || priorFav?.width || 0,
+    height: item.height || priorFav?.height || 0,
+    durationMs: item.durationMs || priorFav?.durationMs || 0,
+    ext: item.ext || priorFav?.ext || '',
+    filename: item.filename || priorFav?.filename || '',
+    sunoClipId: getSunoClipId(item) || priorFav?.sunoClipId || '',
+    sunoEncrypted: Boolean(item.sunoEncrypted || priorFav?.sunoEncrypted),
+    tags: Array.isArray(priorFav?.tags) ? [...priorFav.tags] : [],
+    collection: priorFav?.collection || t('uiDefaultCollection', 'Geral'),
+    note: priorFav?.note || '',
+    downloaded: Boolean(dlRecord || priorFav?.downloaded),
+    downloadId: dlRecord?.downloadId ?? priorFav?.downloadId ?? null,
+    localPath: dlRecord?.localPath || priorFav?.localPath || '',
+    ...(Number.isFinite(rawSavedAt) && rawSavedAt > 0 ? { savedAt: rawSavedAt } : {}),
   };
+}
+
+function rememberRecentlyRemovedFavorite(fav) {
+  if (!fav?.id) return;
+  if (state.recentlyRemovedFavoritesById.has(fav.id)) {
+    state.recentlyRemovedFavoritesById.delete(fav.id);
+  }
+  state.recentlyRemovedFavoritesById.set(fav.id, { ...fav });
+  while (state.recentlyRemovedFavoritesById.size > 20) {
+    const oldest = state.recentlyRemovedFavoritesById.keys().next().value;
+    if (oldest === undefined) break;
+    state.recentlyRemovedFavoritesById.delete(oldest);
+  }
 }
 
 async function toggleFavoriteFromItem(item, openEditorOnNew = false) {
   if (state.favoritesById.has(item.id)) {
+    rememberRecentlyRemovedFavorite(state.favoritesById.get(item.id));
     await deleteFavorite(item.id);
     notifyFavoritesChanged();
     await loadFavoritesAndDownloads();
     renderGallery();
     renderFavorites();
-    showToast('Removido dos Favoritos.');
+    showToast(t('uiFavRemovedToast', 'Removido dos Favoritos.'));
     return;
   }
 
   const record = await buildFavoriteRecordFromGalleryItem(item);
   const saved = await putFavorite(record);
+  state.recentlyRemovedFavoritesById.delete(item.id);
   notifyFavoritesChanged();
 
   const autoMode = state.settings.favoriteAutoDownload || 'demand';
@@ -1600,7 +1644,7 @@ async function toggleFavoriteFromItem(item, openEditorOnNew = false) {
   await loadFavoritesAndDownloads();
   renderGallery();
   renderFavorites();
-  showToast('Salvo nos Favoritos ★', 'success');
+  showToast(t('uiFavSavedToast', 'Salvo nos Favoritos ★'), 'success');
   if (openEditorOnNew) openFavoriteModal(saved.id);
 }
 
@@ -1609,37 +1653,47 @@ async function favoriteCurrentPage() {
   const siteInfo = Sites.resolveSiteInfo(state.pageUrl);
   const primaryCandidate = state.items.find((i) => !i.isAuxiliary && (i.previewUrl || i.posterUrl || i.url));
   const previewSrc = primaryCandidate ? (primaryCandidate.previewUrl || primaryCandidate.posterUrl || primaryCandidate.url) : '';
-  const thumbDataUrl = previewSrc ? await generateOfflineThumbnail(previewSrc, 480) : '';
   const pageId = `page:${U.normalizeUrlKey(state.pageUrl)}`;
+  const existing = state.favoritesById.get(pageId) || null;
+  let thumbDataUrl = previewSrc ? await generateOfflineThumbnail(previewSrc, 480) : '';
+  if (!thumbDataUrl && existing?.thumbDataUrl) {
+    thumbDataUrl = existing.thumbDataUrl;
+  }
 
+  const dlRecord = state.downloadedMap.get(pageId);
   const saved = await putFavorite({
     id: pageId,
-    kind: primaryCandidate?.kind || 'video',
-    engine: primaryCandidate?.engine || '',
+    kind: primaryCandidate?.kind || existing?.kind || 'video',
+    engine: primaryCandidate?.engine || existing?.engine || '',
     ...siteInfo,
-    fallbackFaviconUrl: state.pageFaviconUrl || siteInfo.fallbackFaviconUrl,
+    fallbackFaviconUrl: state.pageFaviconUrl || existing?.fallbackFaviconUrl || siteInfo.fallbackFaviconUrl,
     pageUrl: state.pageUrl,
-    mediaUrl: primaryCandidate ? getSelectedUrlForItem(primaryCandidate) : '',
-    previewUrl: previewSrc,
+    mediaUrl: primaryCandidate ? getSelectedUrlForItem(primaryCandidate) : (existing?.mediaUrl || ''),
+    previewUrl: previewSrc || existing?.previewUrl || '',
     thumbDataUrl,
-    title: state.pageTitle || siteInfo.siteName,
-    author: primaryCandidate?.author || '',
-    postId: primaryCandidate?.postId || '',
-    width: primaryCandidate?.width || 0,
-    height: primaryCandidate?.height || 0,
-    durationMs: primaryCandidate?.durationMs || 0,
-    ext: primaryCandidate?.ext || '',
-    filename: primaryCandidate?.filename || '',
-    sunoClipId: getSunoClipId(primaryCandidate),
-    sunoEncrypted: Boolean(primaryCandidate?.sunoEncrypted),
-    tags: [siteInfo.siteKey],
-    collection: 'Geral',
+    title: existing?.title || state.pageTitle || siteInfo.siteName,
+    author: primaryCandidate?.author || existing?.author || '',
+    postId: primaryCandidate?.postId || existing?.postId || '',
+    width: primaryCandidate?.width || existing?.width || 0,
+    height: primaryCandidate?.height || existing?.height || 0,
+    durationMs: primaryCandidate?.durationMs || existing?.durationMs || 0,
+    ext: primaryCandidate?.ext || existing?.ext || '',
+    filename: primaryCandidate?.filename || existing?.filename || '',
+    sunoClipId: getSunoClipId(primaryCandidate) || existing?.sunoClipId || '',
+    sunoEncrypted: Boolean(primaryCandidate?.sunoEncrypted || existing?.sunoEncrypted),
+    tags: Array.isArray(existing?.tags) && existing.tags.length > 0 ? existing.tags : [siteInfo.siteKey],
+    collection: existing?.collection || t('uiDefaultCollection', 'Geral'),
+    note: existing?.note || '',
+    downloaded: Boolean(dlRecord || existing?.downloaded),
+    downloadId: dlRecord?.downloadId ?? existing?.downloadId ?? null,
+    localPath: dlRecord?.localPath || existing?.localPath || '',
+    ...(existing?.savedAt ? { savedAt: existing.savedAt } : {}),
   });
   notifyFavoritesChanged();
 
   await loadFavoritesAndDownloads();
   renderFavorites();
-  showToast('Página salva nos Favoritos ★', 'success');
+  showToast(t('uiPageFavSavedToast', 'Página salva nos Favoritos ★'), 'success');
   openFavoriteModal(saved.id);
 }
 
@@ -1772,7 +1826,6 @@ function getRecordingsViewCtrl() {
       isRecordingActive,
       formatRecordingStats,
       stopRecordingStream,
-      trackUiBlobUrl,
       showToast,
       openConfirmModal,
       openLightbox,
@@ -1799,6 +1852,9 @@ function getFilteredRecordings() {
 }
 function loadRecordings() {
   return getRecordingsViewCtrl().loadRecordings();
+}
+function needsDirectDiskPermission(rec) {
+  return getRecordingsViewCtrl().needsDirectDiskPermission(rec);
 }
 function resolveRecordingPlaybackBlob(rec, opts) {
   return getRecordingsViewCtrl().resolveRecordingPlaybackBlob(rec, opts);
@@ -1855,6 +1911,7 @@ function get__lightboxCtrl() {
         dataUrlToBlob,
         decryptSunoItem,
         ext,
+        favGrid,
         getFilteredFavorites,
         getFilteredItems,
         getFilteredRecordings,
@@ -1887,8 +1944,10 @@ function get__lightboxCtrl() {
         mode,
         mountCustomAudioPlayer,
         mountCustomVideoPlayer,
+        needsDirectDiskPermission,
         populateLightboxAudioSelect,
         populateLightboxQualitySelect,
+        recGrid,
         resolveRecordingPlaybackBlob,
         resolveYouTubeVodForItem,
         settingsPopover,
@@ -1900,6 +1959,8 @@ function get__lightboxCtrl() {
         sunoDecryptCache,
         syncLightboxDownloadState,
         syncLightboxRecordButton,
+        viewTabFavorites,
+        viewTabRecordings,
     });
   }
   return _lightboxCtrl;
@@ -1917,6 +1978,40 @@ function getCurrentLightboxItem(...args) { return get__lightboxCtrl().getCurrent
 
 // --- Data & View Sync ---
 
+function syncTablistRoving(tabs, activeBtn) {
+  if (!Array.isArray(tabs) || tabs.length === 0) return;
+  for (const tab of tabs) {
+    if (!tab) continue;
+    const isActive = tab === activeBtn;
+    tab.classList.toggle('is-active', isActive);
+    tab.setAttribute('aria-selected', String(isActive));
+    tab.setAttribute('tabindex', isActive ? '0' : '-1');
+  }
+}
+
+function initTablistKeyboardNav() {
+  for (const tablist of document.querySelectorAll('[role="tablist"]')) {
+    tablist.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]:not([disabled]):not([hidden])'));
+      if (tabs.length === 0) return;
+      const curIdx = tabs.indexOf(e.target);
+      if (curIdx === -1) return;
+      e.preventDefault();
+      let nextIdx = curIdx;
+      if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabs.length - 1;
+      const nextTab = tabs[nextIdx];
+      if (!nextTab) return;
+      syncTablistRoving(tabs, nextTab);
+      nextTab.focus();
+      nextTab.click();
+    });
+  }
+}
+
 function switchView(nextView) {
   state.view =
     nextView === 'favorites'
@@ -1928,14 +2023,8 @@ function switchView(nextView) {
   const isRec = state.view === 'recordings';
   const isFav = state.view === 'favorites';
 
-  viewTabGallery.classList.toggle('is-active', isGal);
-  viewTabGallery.setAttribute('aria-selected', String(isGal));
-  if (viewTabRecordings) {
-    viewTabRecordings.classList.toggle('is-active', isRec);
-    viewTabRecordings.setAttribute('aria-selected', String(isRec));
-  }
-  viewTabFavorites.classList.toggle('is-active', isFav);
-  viewTabFavorites.setAttribute('aria-selected', String(isFav));
+  const activeViewTab = isFav ? viewTabFavorites : isRec ? (viewTabRecordings || viewTabGallery) : viewTabGallery;
+  syncTablistRoving([viewTabGallery, viewTabRecordings, viewTabFavorites].filter(Boolean), activeViewTab);
 
   galleryViewEl.hidden = !isGal;
   if (recordingsViewEl) recordingsViewEl.hidden = !isRec;
@@ -1983,7 +2072,7 @@ function applyPayload(payload) {
     }
   }
 
-  sourceLabelEl.textContent = state.pageTitle || state.site || state.pageUrl || 'Página atual';
+  sourceLabelEl.textContent = state.pageTitle || state.site || state.pageUrl || t('uiCurrentPageFallback', 'Página atual');
   sourceLabelEl.title = state.pageUrl;
   renderGallery();
   proactivelyResolvePrimaryYouTubeVod();
@@ -2102,7 +2191,9 @@ async function removeGalleryItems(ids, alsoClearHistory = false) {
     renderGallery();
   }
   showToast(
-    ids.length === 1 ? 'Item removido da galeria.' : `${ids.length} itens removidos da galeria.`,
+    ids.length === 1
+      ? t('uiRemovedGalleryOne', 'Item removido da galeria.')
+      : t('uiRemovedGalleryMany', '$1 itens removidos da galeria.', [String(ids.length)]),
     'success'
   );
 }
@@ -2112,10 +2203,10 @@ function openConfirmModal({
   message,
   showClearHistory = false,
   defaultClearHistory = false,
-  okText = 'Confirmar remoção',
+  okText = t('uiConfirmRemoveBtn', 'Confirmar remoção'),
   onConfirm,
 }) {
-  confirmModalTitle.textContent = title || 'Confirmar remoção';
+  confirmModalTitle.textContent = title || t('uiConfirmRemoveTitle', 'Confirmar remoção');
   confirmModalDesc.textContent = message || '';
   confirmClearDlWrap.hidden = !showClearHistory;
   confirmClearDl.checked = Boolean(showClearHistory && defaultClearHistory);
@@ -2141,15 +2232,19 @@ function confirmAndRemoveItems(items, title, { defaultClearHistory = false } = {
   const ids = items.map((it) => it.id);
   const anyDownloaded = items.some((it) => isItemDownloaded(it));
   const msg = items.length === 1
-    ? 'Este item será removido da galeria atual (seus favoritos e arquivos já salvos no disco não são apagados).'
-    : `${items.length} itens serão removidos da galeria atual (favoritos e arquivos no disco não são apagados).`;
+    ? t('uiRemoveGalleryMsgOne', 'Este item será removido da galeria atual (seus favoritos e arquivos já salvos no disco não são apagados).')
+    : t('uiRemoveGalleryMsgMany', '$1 itens serão removidos da galeria atual (favoritos e arquivos no disco não são apagados).', [String(items.length)]);
 
   openConfirmModal({
-    title: title || (items.length === 1 ? 'Remover item da galeria?' : `Remover ${items.length} itens da galeria?`),
+    title: title || (items.length === 1
+      ? t('uiRemoveGalleryTitleOne', 'Remover item da galeria?')
+      : t('uiRemoveGalleryTitleMany', 'Remover $1 itens da galeria?', [String(items.length)])),
     message: msg,
     showClearHistory: anyDownloaded,
     defaultClearHistory,
-    okText: items.length === 1 ? 'Remover item' : `Remover (${items.length})`,
+    okText: items.length === 1
+      ? t('uiRemoveGalleryOkOne', 'Remover item')
+      : t('uiRemoveGalleryOkMany', 'Remover ($1)', [String(items.length)]),
     onConfirm: async (clearHistory) => {
       await removeGalleryItems(ids, clearHistory);
       if (!lightbox.hidden) closeLightbox();
@@ -2159,7 +2254,7 @@ function confirmAndRemoveItems(items, title, { defaultClearHistory = false } = {
 
 async function triggerXPostCapture(postId = '') {
   if (!state.tabId) return;
-  showToast('Capturando post do X.com...');
+  showToast(t('uiCaptureStartToast', 'Capturando post do X.com...'));
   try {
     const res = await ext.runtime.sendMessage({
       type: 'CAPTURE_X_POST_FROM_GALLERY',
@@ -2167,7 +2262,7 @@ async function triggerXPostCapture(postId = '') {
       postId,
     });
     if (!res?.ok || !res.capture) {
-      showToast(res?.error || 'Não foi possível capturar o post.', 'error');
+      showToast(res?.error || t('uiCaptureFailToast', 'Não foi possível capturar o post.'), 'error');
       return;
     }
     const cap = res.capture;
@@ -2184,7 +2279,7 @@ async function triggerXPostCapture(postId = '') {
         filename: cap.filename,
       });
     }
-    showToast('Captura do post concluída e adicionada à galeria!', 'success');
+    showToast(t('uiCaptureDoneToast', 'Captura do post concluída e adicionada à galeria!'), 'success');
   } catch (err) {
     showToast(String(err?.message || err), 'error');
   }
@@ -2208,12 +2303,7 @@ viewTabFavorites.addEventListener('click', () => {
 
 recTypeTabs.forEach((btn) => {
   btn.addEventListener('click', () => {
-    recTypeTabs.forEach((b) => {
-      b.classList.remove('is-active');
-      b.setAttribute('aria-selected', 'false');
-    });
-    btn.classList.add('is-active');
-    btn.setAttribute('aria-selected', 'true');
+    syncTablistRoving(recTypeTabs, btn);
     state.recFilter = btn.dataset.recFilter || 'all';
     renderRecordings();
   });
@@ -2230,12 +2320,7 @@ btnClearRecordings?.addEventListener('click', () => {
 
 tabButtons.forEach((btn) => {
   btn.addEventListener('click', () => {
-    tabButtons.forEach((b) => {
-      b.classList.remove('is-active');
-      b.setAttribute('aria-selected', 'false');
-    });
-    btn.classList.add('is-active');
-    btn.setAttribute('aria-selected', 'true');
+    syncTablistRoving(tabButtons, btn);
     state.activeTab = btn.dataset.tab || 'all';
     renderGallery();
   });
@@ -2283,7 +2368,7 @@ btnFavSelected.addEventListener('click', async () => {
   favBatchInFlight = true;
   btnFavSelected.disabled = true;
   try {
-    const selected = getFilteredItems(true).filter((it) => state.selectedIds.has(it.id));
+    const selected = getActiveSelectedItems();
     for (const it of selected) {
       if (!state.favoritesById.has(it.id)) {
         const rec = await buildFavoriteRecordFromGalleryItem(it);
@@ -2294,9 +2379,9 @@ btnFavSelected.addEventListener('click', async () => {
     await loadFavoritesAndDownloads();
     renderGallery();
     renderFavorites();
-    showToast(`${selected.length} itens salvos nos Favoritos ★`, 'success');
+    showToast(t('uiFavBatchSavedToast', '$1 itens salvos nos Favoritos ★', [String(selected.length)]), 'success');
   } catch (err) {
-    showToast(String(err?.message || err || 'Falha ao favoritar itens.'), 'error');
+    showToast(String(err?.message || err || t('uiFavSaveErr', 'Falha ao favoritar itens.')), 'error');
   } finally {
     favBatchInFlight = false;
     updateBatchBar();
@@ -2304,24 +2389,30 @@ btnFavSelected.addEventListener('click', async () => {
 });
 
 btnDeleteSelected.addEventListener('click', () => {
-  const selected = getFilteredItems(true).filter((it) => state.selectedIds.has(it.id));
-  confirmAndRemoveItems(selected, `Remover ${selected.length} selecionados?`);
+  const selected = getActiveSelectedItems();
+  confirmAndRemoveItems(selected, t('uiRemoveSelectedTitle', 'Remover $1 selecionados?', [String(selected.length)]));
 });
 
 btnClearDownloaded.addEventListener('click', () => {
   const downloaded = state.items.filter((it) => (state.showAuxiliary || !it.isAuxiliary) && isItemDownloaded(it));
-  confirmAndRemoveItems(downloaded, `Remover ${downloaded.length} itens já baixados?`, { defaultClearHistory: true });
+  confirmAndRemoveItems(
+    downloaded,
+    t('uiRemoveDownloadedTitle', 'Remover $1 itens já baixados?', [String(downloaded.length)]),
+    { defaultClearHistory: true }
+  );
 });
 
 btnClearDlHistory?.addEventListener('click', () => {
   settingsPopover.hidden = true;
   btnSettings.setAttribute('aria-expanded', 'false');
   openConfirmModal({
-    title: 'Zerar marcações "Baixado ✓"?',
-    message:
-      'Todos os botões verdes "Baixado ✓" voltarão para "Baixar". Nenhum arquivo salvo no seu computador ou na aba Gravações será apagado.',
+    title: t('uiClearDlMarksModalTitle', 'Zerar marcações "Baixado ✓"?'),
+    message: t(
+      'uiClearDlMarksModalMsg',
+      'Todos os botões verdes "Baixado ✓" voltarão para "Baixar". Nenhum arquivo salvo no seu computador ou na aba Gravações será apagado.'
+    ),
     showClearHistory: false,
-    okText: 'Zerar marcações',
+    okText: t('uiClearDlMarksModalOk', 'Zerar marcações'),
     onConfirm: async () => {
       await clearDownloadHistory();
       notifyFavoritesChanged();
@@ -2330,18 +2421,18 @@ btnClearDlHistory?.addEventListener('click', () => {
       renderGallery();
       if (state.view === 'favorites') renderFavorites();
       syncLightboxDownloadState();
-      showToast('Marcações de "Baixado ✓" zeradas.', 'success');
+      showToast(t('uiClearDlMarksToast', 'Marcações de "Baixado ✓" zeradas.'), 'success');
     },
   });
 });
 
 btnClearCaptures.addEventListener('click', () => {
   const captures = state.items.filter((it) => it.source === 'post-capture');
-  confirmAndRemoveItems(captures, `Remover ${captures.length} capturas de post?`);
+  confirmAndRemoveItems(captures, t('uiRemoveCapturesTitle', 'Remover $1 capturas de post?', [String(captures.length)]));
 });
 
 btnDownloadSelected.addEventListener('click', () => {
-  const selected = getFilteredItems(true).filter((it) => state.selectedIds.has(it.id));
+  const selected = getActiveSelectedItems();
   runBatchDownload(selected);
 });
 
@@ -2350,7 +2441,6 @@ btnDownloadAll.addEventListener('click', () => {
 });
 
 btnCancelBatch.addEventListener('click', () => {
-  state.batchAbortController?.abort();
   ext.runtime
     .sendMessage({ type: 'CANCEL_BG_JOB', tabId: state.tabId, cancelBatch: true })
     .catch(() => {});
@@ -2363,9 +2453,9 @@ btnRescan.addEventListener('click', async () => {
   btnRescan.disabled = true;
   try {
     await loadMedia('RESCAN_TAB');
-    showToast('Página reescaneada.');
+    showToast(t('uiRescannedToast', 'Página reescaneada.'));
   } catch (err) {
-    showToast(String(err?.message || err || 'Falha ao reescanear a página.'), 'error');
+    showToast(String(err?.message || err || t('uiRescanFailToast', 'Falha ao reescanear a página.')), 'error');
   } finally {
     btnRescan.disabled = false;
   }
@@ -2380,7 +2470,7 @@ btnFulltab.addEventListener('click', async () => {
 
 btnSidepanel.addEventListener('click', () => {
   if (!B.hasSidebarApi()) {
-    showToast(`Painel lateral indisponível nesta versão do ${B.getBrowserLabel()}.`, 'error');
+    showToast(t('uiSidepanelUnavailable', 'Painel lateral indisponível nesta versão do $1.', [B.getBrowserLabel()]), 'error');
     return;
   }
   try {
@@ -2389,10 +2479,10 @@ btnSidepanel.addEventListener('click', () => {
         if (mode === 'popup') window.close();
       })
       .catch((err) => {
-        showToast(String(err?.message || err || 'Não foi possível abrir o painel lateral.'), 'error');
+        showToast(String(err?.message || err || t('uiSidepanelOpenFail', 'Não foi possível abrir o painel lateral.')), 'error');
       });
   } catch (err) {
-    showToast(String(err?.message || err || 'Não foi possível abrir o painel lateral.'), 'error');
+    showToast(String(err?.message || err || t('uiSidepanelOpenFail', 'Não foi possível abrir o painel lateral.')), 'error');
   }
 });
 
@@ -2422,7 +2512,7 @@ btnPickDir.addEventListener('click', async () => {
     if (res?.ok) {
       state.customDirHandle = res.handle;
       renderDirStatus();
-      showToast(`Pasta configurada: ${res.name}`, 'success');
+      showToast(t('uiDirConfiguredToast', 'Pasta configurada: $1', [res.name]), 'success');
     }
   } catch (err) {
     if (err?.name !== 'AbortError') showToast(String(err?.message || err), 'error');
@@ -2433,7 +2523,7 @@ btnResetDir.addEventListener('click', async () => {
   await clearSavedDirHandle();
   state.customDirHandle = null;
   renderDirStatus();
-  showToast(`Voltando para a pasta Downloads padrão do ${B.getBrowserLabel()}.`);
+  showToast(t('uiResetDirToast', 'Voltando para a pasta Downloads padrão do $1.', [B.getBrowserLabel()]));
 });
 
 optBaseSubfolder.addEventListener('input', () => {
@@ -2487,12 +2577,7 @@ optXCaptureAutoDl.addEventListener('change', () => {
 // Favorites Filter Listeners
 favTypeTabs.forEach((btn) => {
   btn.addEventListener('click', () => {
-    favTypeTabs.forEach((b) => {
-      b.classList.remove('is-active');
-      b.setAttribute('aria-selected', 'false');
-    });
-    btn.classList.add('is-active');
-    btn.setAttribute('aria-selected', 'true');
+    syncTablistRoving(favTypeTabs, btn);
     state.favKindFilter = btn.dataset.favKind || 'all';
     renderFavorites();
   });
@@ -2533,9 +2618,9 @@ btnExportFavs.addEventListener('click', async () => {
     a.download = `ibaixador_favoritos_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    showToast('Favoritos exportados em JSON.', 'success');
+    showToast(t('uiFavExportedToast', 'Favoritos exportados em JSON.'), 'success');
   } catch (err) {
-    showToast(String(err?.message || err || 'Falha ao exportar favoritos.'), 'error');
+    showToast(String(err?.message || err || t('uiFavExportFailToast', 'Falha ao exportar favoritos.')), 'error');
   }
 });
 
@@ -2557,7 +2642,7 @@ inputImportFavs.addEventListener('change', async () => {
   if (!file) return;
   try {
     if (file.size > 25 * 1024 * 1024) {
-      throw new Error('Arquivo JSON muito grande (máx. 25 MB).');
+      throw new Error(t('uiFavImportTooBig', 'Arquivo JSON muito grande (máx. 25 MB).'));
     }
     const text = await file.text();
     const count = await importFavoritesJson(text);
@@ -2565,7 +2650,7 @@ inputImportFavs.addEventListener('change', async () => {
     await loadFavoritesAndDownloads();
     renderFavorites();
     renderGallery();
-    showToast(`${count} favoritos importados com sucesso.`, 'success');
+    showToast(t('uiFavImportedToast', '$1 favoritos importados com sucesso.', [String(count)]), 'success');
   } catch (err) {
     showToast(String(err?.message || err), 'error');
   }
@@ -2590,7 +2675,7 @@ favModalForm.addEventListener('submit', async (e) => {
       .filter(Boolean);
     await updateFavoriteMeta(fav.id, {
       title: favEditTitle.value.trim() || fav.title,
-      collection: favEditCollection.value.trim() || 'Geral',
+      collection: favEditCollection.value.trim() || t('uiDefaultCollection', 'Geral'),
       tags,
       note: favEditNote.value.trim(),
     });
@@ -2598,9 +2683,9 @@ favModalForm.addEventListener('submit', async (e) => {
     await loadFavoritesAndDownloads();
     closeFavoriteModal();
     renderFavorites();
-    showToast('Favorito atualizado.', 'success');
+    showToast(t('uiFavUpdatedToast', 'Favorito atualizado.'), 'success');
   } catch (err) {
-    showToast(String(err?.message || err || 'Falha ao atualizar favorito.'), 'error');
+    showToast(String(err?.message || err || t('uiFavUpdateErr', 'Falha ao atualizar favorito.')), 'error');
   } finally {
     favModalSaving = false;
   }
@@ -2630,14 +2715,21 @@ lbQuality.addEventListener('change', () => {
     const cardSel = mediaGrid.querySelector(`.media-card[data-id="${CSS.escape(item.id)}"] .card-variant-select`);
     if (cardSel) cardSel.value = lbQuality.value;
     if (isItemDownloaded(item)) {
-      if (isDefaultSelected) {
-        const dlEntry = state.downloadedMap.get(item.id);
-        const dlVars = Array.isArray(dlEntry?.downloadedVariants) ? dlEntry.downloadedVariants : [];
-        if (dlVars.length === 0 || dlVars.some((v) => v.isDefaultVariant || v.variantKey === lbQuality.value)) {
-          state.reDownloadDirtyIds.delete(item.id);
-        } else {
-          state.reDownloadDirtyIds.add(item.id);
-        }
+      const selMeta = getDownloadSelectionMeta(item);
+      const dlEntry = state.downloadedMap.get(item.id);
+      const dlVars = Array.isArray(dlEntry?.downloadedVariants) ? dlEntry.downloadedVariants : [];
+      const matchedDownloaded = dlVars.some((dv) => {
+        if (!dv || typeof dv !== 'object') return false;
+        const varOk =
+          (dv.variantKey && selMeta.variantKey && dv.variantKey === selMeta.variantKey) ||
+          (Boolean(dv.isDefaultVariant) && isDefaultSelected);
+        const audOk =
+          (dv.audioTrackId && selMeta.audioTrackId && dv.audioTrackId === selMeta.audioTrackId) ||
+          (Boolean(dv.isDefaultAudio) && selMeta.isDefaultAudio);
+        return varOk && audOk;
+      });
+      if ((isDefaultSelected && selMeta.isDefaultAudio && dlVars.length === 0) || matchedDownloaded) {
+        state.reDownloadDirtyIds.delete(item.id);
       } else {
         state.reDownloadDirtyIds.add(item.id);
       }
@@ -2653,7 +2745,10 @@ lbQuality.addEventListener('change', () => {
     if (!chosen?.audioOnly && !isYouTubeVodItem(item) && (!state.activeLightboxVideoCtrl || (chosen?.url && chosen.url !== state.activeLightboxMountedUrl))) {
       const curSec = Number(state.activeLightboxVideoCtrl?.getCurrentTime?.() || 0);
       if (curSec > 0.5) state.pendingLightboxSeekSec = curSec;
-      openLightbox(state.lightboxIndex, state.lightboxSource);
+      state.lightboxCurrentItem = item;
+      updateLightboxSpecs(item);
+      syncLightboxDownloadState(item);
+      renderLightboxMedia(item);
     } else {
       syncLightboxDownloadState(item);
     }
@@ -2685,7 +2780,7 @@ lbDelete.addEventListener('click', () => {
     confirmDeleteRecording(item);
     return;
   }
-  confirmAndRemoveItems([item], 'Remover item da galeria?');
+  confirmAndRemoveItems([item], t('uiRemoveGalleryTitleOne', 'Remover item da galeria?'));
 });
 
 confirmModalClose.addEventListener('click', closeConfirmModal);
@@ -2703,7 +2798,7 @@ confirmModalOk.addEventListener('click', async () => {
     try {
       await cb(clearHistory);
     } catch (err) {
-      showToast(String(err?.message || err || 'Operação falhou.'), 'error');
+      showToast(String(err?.message || err || t('uiOpFailToast', 'Operação falhou.')), 'error');
     } finally {
       confirmInFlight = false;
       confirmModalOk.disabled = false;
@@ -2715,7 +2810,9 @@ lbFav.addEventListener('click', async () => {
   const item = getCurrentLightboxItem();
   if (!item) return;
   await toggleFavoriteFromItem(item);
-  lbFav.textContent = state.favoritesById.has(item.id) ? '★ Nos Favoritos' : '★ Favoritar';
+  lbFav.textContent = state.favoritesById.has(item.id)
+    ? t('uiFavoritedBtn', '★ Nos Favoritos')
+    : t('uiFavorite', '★ Favoritar');
 });
 
 lbCopyUrl.addEventListener('click', async () => {
@@ -2723,14 +2820,14 @@ lbCopyUrl.addEventListener('click', async () => {
   if (!item) return;
   const url = getSelectedUrlForItem(item) || item.pageUrl || item.postUrl || '';
   if (!url) {
-    showToast('Sem URL disponível para copiar.', 'info');
+    showToast(t('uiOpenUrlFallback', 'Sem URL disponível para copiar.'), 'info');
     return;
   }
   try {
     await navigator.clipboard.writeText(url);
-    showToast('URL copiada para a área de transferência.', 'success');
+    showToast(t('uiCopyUrlOk', 'URL copiada para a área de transferência.'), 'success');
   } catch {
-    showToast('Não foi possível copiar a URL.', 'error');
+    showToast(t('uiCopyUrlErr', 'Não foi possível copiar a URL.'), 'error');
   }
 });
 
@@ -2836,8 +2933,12 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     ctrl.seekBy(Number(state.settings.seekStepSec || 10));
   } else if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    getCurrentLightboxItem();
     openLightbox(state.lightboxIndex - 1, state.lightboxSource);
   } else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    getCurrentLightboxItem();
     openLightbox(state.lightboxIndex + 1, state.lightboxSource);
   } else if ((e.key === ' ' || k === 'k') && ctrl) {
     if (e.key === ' ' && e.target && e.target.closest('button, a, select, input, textarea, [role="button"]')) {
@@ -2865,10 +2966,10 @@ document.addEventListener('keydown', (e) => {
     ctrl.markOut();
   } else if (k === 'd') {
     const item = getCurrentLightboxItem();
-    if (!item) return;
+    if (!item || lbDownload.hidden || lbDownload.disabled) return;
     if (state.lightboxSource === 'recordings') {
       exportSavedRecording(item, lbDownload);
-    } else if (!lbDownload.hidden) {
+    } else {
       downloadSingleItem(item, lbDownload);
     }
   }
@@ -2885,7 +2986,7 @@ function syncBgJobsUi({ jobs = [], allRunningJobs = null, batch = null, event = 
     state.bgBatch = batch || null;
     if (batch && batch.active) {
       progressWrap.hidden = false;
-      progressText.textContent = `Baixando ${batch.done} de ${batch.total}...`;
+      progressText.textContent = t('uiProgressDownloading', 'Baixando $1 de $2...', [String(batch.done), String(batch.total)]);
       progressFill.style.width = `${batch.total > 0 ? Math.round((batch.done / batch.total) * 100) : 0}%`;
     } else if (runningJobs.length > 0) {
       const first = runningJobs[0];
@@ -2894,10 +2995,10 @@ function syncBgJobsUi({ jobs = [], allRunningJobs = null, batch = null, event = 
       const isClipType = isClipBgJob(first);
       const isAudioType = first.jobType === 'mp4-audio';
       progressText.textContent = isClipType
-        ? (pct > 0 ? `Recortando trecho (${pct}%)...` : 'Recortando trecho...')
+        ? (pct > 0 ? t('uiBgTrimmingPct', 'Recortando trecho ($1%)...', [String(pct)]) : t('uiBgTrimming', 'Recortando trecho...'))
         : isAudioType
-          ? (pct > 0 ? `Extraindo áudio (${pct}%)...` : 'Extraindo áudio...')
-          : (pct > 0 ? `Baixando em segundo plano (${pct}%)...` : 'Baixando em segundo plano...');
+          ? (pct > 0 ? t('uiBgExtractingPct', 'Extraindo áudio ($1%)...', [String(pct)]) : t('uiBgExtracting', 'Extraindo áudio...'))
+          : (pct > 0 ? t('uiBgDownloadingShortPct', 'Baixando em segundo plano ($1%)...', [String(pct)]) : t('uiBgDownloadingShort', 'Baixando em segundo plano...'));
       progressFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
     } else {
       progressWrap.hidden = true;
@@ -2915,7 +3016,7 @@ function syncBgJobsUi({ jobs = [], allRunningJobs = null, batch = null, event = 
         cardBtn.classList.remove('is-done');
         cardBtn.classList.add('is-progress');
         cardBtn.textContent = label;
-        cardBtn.title = 'Download já está em andamento em segundo plano';
+        cardBtn.title = t('uiBtnRunningTitle', 'Download já está em andamento em segundo plano');
       }
     }
   }
@@ -2949,8 +3050,8 @@ function syncBgJobsUi({ jobs = [], allRunningJobs = null, batch = null, event = 
     if (tabSpecific) {
       showToast(
         event.kind === 'batch-cancelled'
-          ? `Lote cancelado (${event.succeeded || 0} baixados).`
-          : `Concluído: ${event.succeeded || 0} de ${event.total || 0} baixados.`,
+          ? t('uiBatchCancelledToast', 'Lote cancelado ($1 baixados).', [String(event.succeeded || 0)])
+          : t('uiBatchDoneToast', 'Concluído: $1 de $2 baixados.', [String(event.succeeded || 0), String(event.total || 0)]),
         (event.succeeded || 0) > 0 ? 'success' : 'info'
       );
     }
@@ -2984,9 +3085,12 @@ ext.runtime.onMessage.addListener((msg, sender) => {
         renderGallery();
         if (state.view === 'recordings') renderRecordings();
       });
-      showToast(`Gravação salva em Gravações: ${state.recording.filename || state.recording.relativePath || 'stream.mp4'}`, 'success');
+      showToast(
+        t('uiRecSavedToast', 'Gravação salva em Gravações: $1', [state.recording.filename || state.recording.relativePath || 'stream.mp4']),
+        'success'
+      );
     } else if (state.recording?.status === 'error' && prevStatus !== 'error') {
-      showToast(state.recording.error || 'Falha na gravação do stream.', 'error');
+      showToast(state.recording.error || t('uiRecFailToast', 'Falha na gravação do stream.'), 'error');
       state.recording = null;
       renderLiveRecordBar();
       renderGallery();
@@ -3048,31 +3152,6 @@ ext.storage?.onChanged?.addListener?.((changes, area) => {
   if (filterChanged && state.view === 'gallery') renderGallery();
 });
 
-function applyStaticI18n() {
-  if (typeof ext?.i18n?.getMessage !== 'function') return;
-  const uiLang = String(ext.i18n.getUILanguage?.() || navigator.language || 'pt-BR');
-  if (/^pt\b/i.test(uiLang)) return;
-  document.documentElement.lang = 'en';
-  const titleMsg = ext.i18n.getMessage('uiPageTitle');
-  if (titleMsg) document.title = titleMsg;
-  for (const el of document.querySelectorAll('[data-i18n]')) {
-    const msg = ext.i18n.getMessage(el.dataset.i18n);
-    if (msg) el.textContent = msg;
-  }
-  for (const el of document.querySelectorAll('[data-i18n-title]')) {
-    const msg = ext.i18n.getMessage(el.dataset.i18nTitle);
-    if (msg) el.title = msg;
-  }
-  for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
-    const msg = ext.i18n.getMessage(el.dataset.i18nPlaceholder);
-    if (msg) el.placeholder = msg;
-  }
-  for (const el of document.querySelectorAll('[data-i18n-aria-label]')) {
-    const msg = ext.i18n.getMessage(el.dataset.i18nAriaLabel);
-    if (msg) el.setAttribute('aria-label', msg);
-  }
-}
-
 let activeTabSwitchSeq = 0;
 
 if (mode === 'sidepanel' && ext.tabs?.onActivated) {
@@ -3116,8 +3195,20 @@ if (mode === 'sidepanel' && btnSidepanel) {
   btnSidepanel.hidden = true;
 }
 
+// Ensure active MSE previews stop immediately when popup/sidepanel/tab closes
+const cleanupUiMediaOnUnload = () => {
+  try {
+    cleanupLightboxMedia();
+  } catch {
+    // ignore unload cleanup failures
+  }
+};
+window.addEventListener('pagehide', cleanupUiMediaOnUnload);
+window.addEventListener('beforeunload', cleanupUiMediaOnUnload);
+
 // Init
-applyStaticI18n();
+applyStaticI18n(document, ext);
+initTablistKeyboardNav();
 try {
   await Promise.all([
     loadSettings(),
@@ -3152,12 +3243,12 @@ try {
   if (initialAction === 'pick-dir' && mode === 'tab') {
     settingsPopover.hidden = false;
     btnSettings.setAttribute('aria-expanded', 'true');
-    showToast('Clique em "Escolher pasta no PC" para selecionar o diretório.', 'info');
+    showToast(t('uiPickDirHintToast', 'Clique em "Escolher pasta no PC" para selecionar o diretório.'), 'info');
   } else if (initialAction === 'import-favs' && mode === 'tab') {
-    showToast('Clique em "Importar JSON" para selecionar o arquivo de backup.', 'info');
+    showToast(t('uiImportFavsHintToast', 'Clique em "Importar JSON" para selecionar o arquivo de backup.'), 'info');
   } else if (initialAction === 'export-favs' && mode === 'tab') {
     btnExportFavs?.click();
   }
 } catch (err) {
-  showToast(String(err?.message || err || 'Falha ao inicializar a galeria.'), 'error');
+  showToast(String(err?.message || err || t('uiInitFailToast', 'Falha ao inicializar a galeria.')), 'error');
 }

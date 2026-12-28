@@ -1,4 +1,5 @@
 import { deleteFavorite } from '../shared/favorites-db.js';
+import { t } from './i18n.js';
 
 export function createFavoritesViewController(deps) {
   const {
@@ -13,6 +14,10 @@ export function createFavoritesViewController(deps) {
     getRunningFullBgJobForItem,
     formatBgJobButtonLabel,
     bindAndSyncDownloadButton,
+    getEffectiveVariantsForItem,
+    getSelectedVariantForItem,
+    getVariantKey,
+    syncLightboxDownloadState,
     createSiteIconImg,
     attachImageWithFallback,
     buildFallbackNode,
@@ -63,7 +68,7 @@ export function createFavoritesViewController(deps) {
     const allPill = document.createElement('button');
     allPill.type = 'button';
     allPill.className = `site-pill${state.favSiteFilter === 'all' ? ' is-active' : ''}`;
-    allPill.textContent = `Todos os sites (${state.favorites.length})`;
+    allPill.textContent = t('uiAllSitesCount', 'Todos os sites ($1)', [String(state.favorites.length)]);
     allPill.addEventListener('click', () => {
       state.favSiteFilter = 'all';
       renderFavorites();
@@ -131,7 +136,7 @@ export function createFavoritesViewController(deps) {
     favCollectionSelect.replaceChildren();
     const optAll = document.createElement('option');
     optAll.value = '';
-    optAll.textContent = 'Todas as coleções';
+    optAll.textContent = t('uiAllCollections', 'Todas as coleções');
     favCollectionSelect.appendChild(optAll);
     for (const col of [...collections].sort()) {
       const opt = document.createElement('option');
@@ -170,7 +175,7 @@ export function createFavoritesViewController(deps) {
     stage.className = 'card-stage';
     stage.tabIndex = 0;
     stage.setAttribute('role', 'button');
-    stage.setAttribute('aria-label', `Abrir ${fav.title || getKindLabel(fav.kind)}`);
+    stage.setAttribute('aria-label', t('uiCardOpenLabel', 'Abrir $1', [fav.title || getKindLabel(fav.kind)]));
     const openThisFav = () => {
       const liveIdx = getFilteredFavorites().findIndex((it) => it && it.id === fav.id);
       openLightbox(liveIdx >= 0 ? liveIdx : visibleIndex, 'favorites');
@@ -192,7 +197,7 @@ export function createFavoritesViewController(deps) {
       img.className = 'card-thumb';
       img.loading = 'lazy';
       img.alt = fav.title;
-      attachImageWithFallback(img, previewSrc, fav.pageUrl || '', () => img.replaceWith(buildFallbackNode(fav)));
+      attachImageWithFallback(img, previewSrc, fav.pageUrl || '', () => img.replaceWith(buildFallbackNode(fav)), { allowPageFallback: false });
       stage.appendChild(img);
     } else {
       stage.appendChild(buildFallbackNode(fav));
@@ -259,9 +264,61 @@ export function createFavoritesViewController(deps) {
       openLink.href = fav.pageUrl;
       openLink.target = '_blank';
       openLink.rel = 'noopener noreferrer';
-      openLink.textContent = 'Abrir ↗';
+      openLink.textContent = t('uiFavOpenLink', 'Abrir ↗');
       openLink.title = fav.pageUrl;
       actions.appendChild(openLink);
+    }
+
+    const effectiveVariants =
+      typeof getEffectiveVariantsForItem === 'function' ? getEffectiveVariantsForItem(fav) : [];
+    if (effectiveVariants.length > 1 && typeof getSelectedVariantForItem === 'function' && typeof getVariantKey === 'function') {
+      const sel = document.createElement('select');
+      sel.className = 'card-variant-select';
+      sel.setAttribute('aria-label', t('uiCardQualityAria', 'Qualidade do vídeo'));
+      const selectedVariant = getSelectedVariantForItem(fav);
+      const selectedKey = getVariantKey(selectedVariant);
+      for (const v of effectiveVariants) {
+        const vKey = getVariantKey(v);
+        const opt = document.createElement('option');
+        opt.value = vKey;
+        opt.textContent = v.label || 'MP4';
+        if (vKey === selectedKey) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => {
+        const chosen = effectiveVariants.find((v) => getVariantKey(v) === sel.value);
+        const isDefaultSelected = effectiveVariants.length > 0 && getVariantKey(effectiveVariants[0]) === sel.value;
+        state.selectedVariantKeyById.set(fav.id, sel.value);
+        if (chosen?.url) state.selectedVariantUrlById.set(fav.id, chosen.url);
+        else state.selectedVariantUrlById.delete(fav.id);
+        if (isItemDownloaded(fav)) {
+          const dlEntry = state.downloadedMap.get(fav.id);
+          const dlVars = Array.isArray(dlEntry?.downloadedVariants) ? dlEntry.downloadedVariants : [];
+          const matchedDownloaded = dlVars.some(
+            (dv) =>
+              dv &&
+              typeof dv === 'object' &&
+              ((dv.variantKey && dv.variantKey === sel.value) || (Boolean(dv.isDefaultVariant) && isDefaultSelected))
+          );
+          if ((isDefaultSelected && dlVars.length === 0) || matchedDownloaded) {
+            state.reDownloadDirtyIds.delete(fav.id);
+          } else {
+            state.reDownloadDirtyIds.add(fav.id);
+          }
+        }
+        const cardDlBtn = actions.querySelector('.card-download-btn');
+        if (cardDlBtn && !cardDlBtn.classList.contains('is-progress') && typeof bindAndSyncDownloadButton === 'function') {
+          bindAndSyncDownloadButton(cardDlBtn, {
+            item: fav,
+            isDone: typeof isEffectiveItemDownloaded === 'function' ? isEffectiveItemDownloaded(fav) : isItemDownloaded(fav),
+            isLightbox: false,
+          });
+        }
+        if (state.lightboxItemId === fav.id && typeof syncLightboxDownloadState === 'function') {
+          syncLightboxDownloadState(fav);
+        }
+      });
+      actions.appendChild(sel);
     }
 
     const dlRecord = state.downloadedMap.get(fav.id);
@@ -276,8 +333,8 @@ export function createFavoritesViewController(deps) {
       const showBtn = document.createElement('button');
       showBtn.type = 'button';
       showBtn.className = 'card-mini-btn';
-      showBtn.textContent = 'Pasta';
-      showBtn.title = fav.localPath || dlRecord?.localPath || 'Mostrar arquivo na pasta';
+      showBtn.textContent = t('uiFavFolder', 'Pasta');
+      showBtn.title = fav.localPath || dlRecord?.localPath || t('uiFavShowInFolderTitle', 'Mostrar arquivo na pasta');
       showBtn.addEventListener('click', () => {
         ext.runtime.sendMessage({
           type: 'SHOW_DOWNLOAD_IN_FOLDER',
@@ -302,12 +359,12 @@ export function createFavoritesViewController(deps) {
         dlBtn.className = 'card-download-btn is-progress';
         dlBtn.disabled = true;
         dlBtn.textContent =
-          typeof formatBgJobButtonLabel === 'function' ? formatBgJobButtonLabel(activeJob) : 'Baixando...';
-        dlBtn.title = 'Download já está em andamento em segundo plano';
+          typeof formatBgJobButtonLabel === 'function' ? formatBgJobButtonLabel(activeJob) : t('uiDownloading', 'Baixando...');
+        dlBtn.title = t('uiBtnRunningTitle', 'Download já está em andamento em segundo plano');
       } else {
         dlBtn.className = `card-download-btn${isDone ? ' is-done' : ''}`;
-        dlBtn.textContent = isDone ? 'Baixado ✓' : 'Baixar';
-        if (isDone) dlBtn.title = 'Já baixado — clique para baixar novamente';
+        dlBtn.textContent = isDone ? t('uiDownloaded', 'Baixado ✓') : t('uiDownload', 'Baixar');
+        if (isDone) dlBtn.title = t('uiBtnDoneTitle', 'Vídeo completo já baixado — clique para baixar novamente');
       }
       dlBtn.addEventListener('click', () => {
         downloadSingleItem(
@@ -317,6 +374,8 @@ export function createFavoritesViewController(deps) {
             kind: fav.kind,
             engine: fav.engine || '',
             url: fav.mediaUrl || fav.pageUrl,
+            hlsUrl: fav.hlsUrl || '',
+            variants: Array.isArray(fav.variants) ? fav.variants : [],
             postUrl: fav.pageUrl,
             pageUrl: fav.pageUrl,
             site: fav.siteDomain || fav.siteKey,
@@ -336,14 +395,14 @@ export function createFavoritesViewController(deps) {
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'card-mini-btn';
-    editBtn.textContent = 'Editar';
+    editBtn.textContent = t('uiFavEdit', 'Editar');
     editBtn.addEventListener('click', () => openFavoriteModal(fav.id));
     actions.appendChild(editBtn);
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'card-mini-btn';
-    delBtn.textContent = 'Remover';
+    delBtn.textContent = t('uiRemove', 'Remover');
     delBtn.addEventListener('click', async () => {
       const performDelete = async () => {
         await deleteFavorite(fav.id);
@@ -351,14 +410,16 @@ export function createFavoritesViewController(deps) {
         await loadFavoritesAndDownloads();
         renderGallery();
         renderFavorites();
-        showToast('Removido dos Favoritos.');
+        showToast(t('uiFavRemovedToast', 'Removido dos Favoritos.'));
       };
       if (typeof openConfirmModal === 'function') {
         openConfirmModal({
-          title: 'Remover dos Favoritos?',
-          message: `"${fav.title || fav.filename || 'Este item'}" será removido da sua lista de Favoritos (arquivos já baixados no disco não são apagados).`,
+          title: t('uiFavDeleteTitle', 'Remover dos Favoritos?'),
+          message: t('uiFavDeleteMsg', '"$1" será removido da sua lista de Favoritos (arquivos já baixados no disco não são apagados).', [
+            fav.title || fav.filename || t('uiFavThisItem', 'Este item'),
+          ]),
           showClearHistory: false,
-          okText: 'Remover favorito',
+          okText: t('uiFavDeleteOk', 'Remover favorito'),
           onConfirm: performDelete,
         });
       } else {

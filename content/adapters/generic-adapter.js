@@ -168,6 +168,7 @@
       let bestUrl = '';
       let variants = [];
       let bestScore = 0;
+      let bestWidth = 0;
 
       // Check <picture> <source> siblings first
       const picture = img.closest('picture');
@@ -179,6 +180,7 @@
           if (parsed && (!bestUrl || parsedScore > bestScore)) {
             bestUrl = parsed.url;
             bestScore = parsedScore;
+            bestWidth = parsed.width || 0;
             variants = parsed.variants;
           }
         }
@@ -191,6 +193,7 @@
         if (parsed && (!bestUrl || parsedScore > bestScore)) {
           bestUrl = parsed.url;
           bestScore = parsedScore;
+          bestWidth = parsed.width || 0;
           variants = parsed.variants;
         }
       }
@@ -746,8 +749,10 @@
     }
 
     // 5. OpenGraph / Twitter meta tags
-    const ogVideoType = (document.querySelector('meta[property="og:video:type"]')?.getAttribute('content') || '').toLowerCase();
-    const metas = document.querySelectorAll('meta[property="og:image"], meta[property="og:video"], meta[property="og:video:secure_url"], meta[name="twitter:image"]');
+    const metas = [...document.querySelectorAll('meta[property="og:image"], meta[property="og:video"], meta[property="og:video:secure_url"], meta[property="og:video:url"], meta[name="twitter:image"]')];
+    const ogVideoTypeEls = [...document.querySelectorAll('meta[property="og:video:type"]')];
+    const videoMetaCount = metas.filter((el) => (el.getAttribute('property') || el.getAttribute('name') || '').toLowerCase().includes('video')).length;
+    let videoMetaIdx = 0;
     for (const m of metas) {
       const content = m.getAttribute('content') || '';
       const parsed = U.safeParseUrl(content, baseUrl);
@@ -756,6 +761,23 @@
       const prop = (m.getAttribute('property') || m.getAttribute('name') || '').toLowerCase();
       const isVideoMeta = prop.includes('video');
       if (isVideoMeta) {
+        const curVIdx = videoMetaIdx++;
+        let ogVideoType = '';
+        let sib = m.nextElementSibling;
+        while (sib) {
+          const sp = (sib.getAttribute?.('property') || '').toLowerCase();
+          if (sp === 'og:video:type') {
+            ogVideoType = (sib.getAttribute?.('content') || '').trim().toLowerCase();
+            break;
+          }
+          if (sp === 'og:video' || sp === 'og:video:secure_url' || sp === 'og:video:url') break;
+          sib = sib.nextElementSibling;
+        }
+        if (!ogVideoType && ogVideoTypeEls[curVIdx]) {
+          ogVideoType = (ogVideoTypeEls[curVIdx].getAttribute?.('content') || '').trim().toLowerCase();
+        } else if (!ogVideoType && videoMetaCount === 1 && ogVideoTypeEls[0]) {
+          ogVideoType = (ogVideoTypeEls[0].getAttribute?.('content') || '').trim().toLowerCase();
+        }
         const lowPath = parsed.pathname.toLowerCase();
         const isHtmlEmbedMeta =
           ogVideoType.includes('text/html') ||
@@ -768,7 +790,7 @@
         }
         const claimedMeta = findClaimedItem([parsed.href]);
         if (claimedMeta) {
-          if (parsed.href.includes('.m3u8') && !claimedMeta.hlsUrl) claimedMeta.hlsUrl = parsed.href;
+          if (/\.m3u8$/i.test(lowPath) && !claimedMeta.hlsUrl) claimedMeta.hlsUrl = parsed.href;
           continue;
         }
       }
@@ -778,9 +800,9 @@
         id: U.normalizeUrlKey(parsed.href),
         kind,
         url: parsed.href,
-        previewUrl: parsed.href,
+        previewUrl: kind === 'video' ? '' : parsed.href,
         posterUrl: '',
-        hlsUrl: parsed.href.includes('.m3u8') ? parsed.href : '',
+        hlsUrl: /\.m3u8(?:[?#]|$)/i.test(parsed.pathname) ? parsed.href : '',
         mimeType: '',
         ext,
         width: 0,

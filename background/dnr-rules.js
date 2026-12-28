@@ -35,6 +35,7 @@ const SHARED_EDGE_PARENT_SUFFIXES = [
   'firebaseapp.com',
   'amazonaws.com',
   'cloudfront.net',
+  'storage.googleapis.com',
   'googleapis.com',
   'akamaized.net',
   'herokuapp.com',
@@ -43,10 +44,12 @@ const SHARED_EDGE_PARENT_SUFFIXES = [
   'netlify.app',
   'windows.net',
   'workers.dev',
+  'up.railway.app',
   'railway.app',
   'onrender.com',
   'fastly.net',
   'vercel.app',
+  'blogspot.com',
   'github.io',
   'pages.dev',
   'fbcdn.net',
@@ -103,7 +106,11 @@ export function getParentEdgeDomain(host) {
 }
 
 export function getRegistrableDomainRough(host) {
-  const h = String(host || '').toLowerCase().replace(/\.+$/, '');
+  const h = String(host || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!h) return '';
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h) || h.includes(':')) {
+    return h;
+  }
   const parts = h.split('.').filter(Boolean);
   if (parts.length <= 2) return parts.join('.');
   const regionalS3 = h.match(/(?:^|\.)([^.]+\.s3[.-][a-z0-9-]+\.amazonaws\.com)$/);
@@ -181,12 +188,12 @@ export function sanitizePayloadPostUrls(payload, trustedTabUrl) {
     if (next.frameReferer) {
       ensureCopy().frameReferer = '';
     }
-    if (next.postUrl) {
-      if (!trustedTabUrl) {
-        if (!isAllowedItemUrl(next.postUrl, false)) ensureCopy().postUrl = '';
-      } else if (!isRefererConsistentWithTab(next.postUrl, trustedTabUrl)) {
-        ensureCopy().postUrl = trustedTabUrl;
-      }
+    if (
+      next.postUrl &&
+      (!isAllowedItemUrl(next.postUrl, false) ||
+        (trustedTabUrl && !isRefererConsistentWithTab(next.postUrl, trustedTabUrl)))
+    ) {
+      ensureCopy().postUrl = trustedTabUrl || '';
     }
     if (next.pageUrl && (!isAllowedItemUrl(next.pageUrl, false) || (trustedTabUrl && !isRefererConsistentWithTab(next.pageUrl, trustedTabUrl)))) {
       ensureCopy().pageUrl = trustedTabUrl || '';
@@ -248,6 +255,9 @@ export function isRefererConsistentWithTab(candidateUrl, trustedTabUrl) {
   const tabParsed = U.safeParseUrl(trustedTabUrl);
   const candParsed = U.safeParseUrl(candidateUrl);
   if (!tabParsed || !candParsed) return false;
+  if (tabParsed.protocol !== 'http:' && tabParsed.protocol !== 'https:') return false;
+  if (candParsed.protocol !== 'http:' && candParsed.protocol !== 'https:') return false;
+  if (candParsed.username || candParsed.password) return false;
   if (candParsed.origin === tabParsed.origin) return true;
   const tabReg = getRegistrableDomainRough(tabParsed.hostname);
   const candReg = getRegistrableDomainRough(candParsed.hostname);
@@ -373,6 +383,7 @@ async function ensurePrivateNetworkBlockDnrRules() {
   privateNetBlockPromise = (async () => {
     try {
       let rulesToInstall = rules;
+      let droppedUnsupportedRule = false;
       if (typeof ext.declarativeNetRequest?.isRegexSupported === 'function') {
         const supported = [];
         for (const r of rules) {
@@ -425,6 +436,8 @@ async function ensurePrivateNetworkBlockDnrRules() {
                   },
                 }
               );
+            } else {
+              droppedUnsupportedRule = true;
             }
           } catch {
             supported.push(r);
@@ -437,8 +450,8 @@ async function ensurePrivateNetworkBlockDnrRules() {
           removeRuleIds: PRIVATE_NET_BLOCK_RULE_IDS,
           addRules: rulesToInstall,
         });
-        privateNetBlockInstalled = true;
-        return true;
+        privateNetBlockInstalled = !droppedUnsupportedRule;
+        return privateNetBlockInstalled;
       } catch (batchErr) {
         console.warn('[iBaixador DNR private-net batch fallback]', batchErr);
         let okCount = 0;
@@ -453,7 +466,8 @@ async function ensurePrivateNetworkBlockDnrRules() {
             console.warn(`[iBaixador DNR private-net rule ${r.id}]`, singleErr);
           }
         }
-        privateNetBlockInstalled = rulesToInstall.length > 0 && okCount === rulesToInstall.length;
+        privateNetBlockInstalled =
+          !droppedUnsupportedRule && rulesToInstall.length > 0 && okCount === rulesToInstall.length;
         return privateNetBlockInstalled;
       }
     } catch (err) {

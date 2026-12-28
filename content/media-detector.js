@@ -30,6 +30,7 @@
   const BRIDGE_ACK_EVT = `__ibx_ack_${randomHex(16)}`;
   const BRIDGE_TOKEN = randomHex(32);
   let handshakeDone = false;
+  let expectedBootNonce = '';
 
   function makePageEventInit(detailObj) {
     const detailStr = JSON.stringify(detailObj);
@@ -39,6 +40,7 @@
   }
 
   function disarmBootListeners() {
+    expectedBootNonce = '';
     window.removeEventListener(BOOT_REQ_EVT, onBootReq, true);
     window.removeEventListener(BRIDGE_ACK_EVT, onBootAck, true);
   }
@@ -63,6 +65,7 @@
       const req = JSON.parse(ev.detail);
       const replyEvent = typeof req?.replyEvent === 'string' ? req.replyEvent : '';
       if (!/^__ibx_r_[0-9a-f]{32}$/.test(replyEvent)) return;
+      if (expectedBootNonce && (typeof req?.nonce !== 'string' || req.nonce !== expectedBootNonce)) return;
       ev.stopImmediatePropagation();
       handshakeDone = true;
       disarmBootListeners();
@@ -85,8 +88,9 @@
   }
 
   let bootDisarmTimer = null;
-  function armBootListenerBounded(ms = 800) {
+  function armBootListenerBounded(ms = 800, nonce = '') {
     armBootListenerOnce();
+    expectedBootNonce = nonce;
     if (bootDisarmTimer) clearTimeout(bootDisarmTimer);
     bootDisarmTimer = setTimeout(() => {
       bootDisarmTimer = null;
@@ -145,6 +149,7 @@
     }
   }
   let pageHookRequested = false;
+  let pageHookPromise = null;
   let keepAlivePort = null;
   let keepAliveRetryCount = 0;
   let keepAliveRetryTimer = null;
@@ -154,24 +159,33 @@
   let pendingMseCaptureBytes = 0;
   let pendingMsePreviewBytes = 0;
   let activeMsePreviewId = '';
+  let msePreviewMissedAcks = 0;
   const pendingMseStartResolvers = new Map(); // recordingId -> { resolve, timerId }
   const pendingMsePreviewResolvers = new Map(); // previewId -> { resolve, timerId }
 
   function ensureMainPageHookIfNeeded(force = false) {
     if (handshakeDone) return Promise.resolve(true);
+    if (pageHookPromise) return pageHookPromise;
     if (pageHookRequested && !force) return Promise.resolve(true);
     pageHookRequested = true;
-    armBootListenerBounded(800);
-    return safeSendMessage({ type: 'ENSURE_MAIN_PAGE_HOOK' })
-      .then((res) => Boolean(res?.ok))
-      .catch(() => false)
+    const bootNonce = randomHex(16);
+    armBootListenerBounded(1500, bootNonce);
+    pageHookPromise = safeSendMessage({
+      type: 'ENSURE_MAIN_PAGE_HOOK',
+      force: Boolean(force),
+      bootNonce,
+    })
+      .then((res) => Boolean(handshakeDone || res?.ok))
+      .catch(() => Boolean(handshakeDone))
       .finally(() => {
         if (bootDisarmTimer) {
           clearTimeout(bootDisarmTimer);
           bootDisarmTimer = null;
         }
         disarmBootListeners();
+        pageHookPromise = null;
       });
+    return pageHookPromise;
   }
 
   const bgKeepAliveInboundPorts = new Set();
@@ -718,6 +732,17 @@
                   changedStems = true;
                 }
               }
+            } else if (it.kind === 'video') {
+              const carouselMatch = String(it.id || '').match(/^ig:video:([^:]+):\d+$/);
+              if (carouselMatch) {
+                const singleVidId = `ig:video:${carouselMatch[1]}`;
+                const staleVid = mediaMap.get(singleVidId);
+                if (staleVid) {
+                  it.orderIndex = staleVid.orderIndex ?? it.orderIndex;
+                  mediaMap.delete(singleVidId);
+                  changedStems = true;
+                }
+              }
             }
             normalized.push(it);
           }
@@ -726,9 +751,12 @@
         if (changedStems && !upserted) scheduleBackgroundSync();
       } else if (msg.type === 'SUNO_MEDIA_BATCH' && Array.isArray(msg.payload) && SunoAdapter) {
         if (!SunoAdapter.isSunoHost(location.hostname)) return;
+        const songRouteMatch = String(location.pathname || '').match(/^\/song\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/|$)/i);
+        const pageSongId = songRouteMatch ? songRouteMatch[1].toLowerCase() : '';
         const normalized = [];
         const prevProtectedSize = sunoProtectedIds.size;
         for (const clip of msg.payload.slice(0, 80)) {
+          if (pageSongId && String(clip?.id || '').toLowerCase() !== pageSongId) continue;
           const res = SunoAdapter.normalizeClipRecord(clip, nextOrder);
           if (res.protectedDetected && clip.id && sunoProtectedIds.size < 2000) {
             sunoProtectedIds.add(String(clip.id));
@@ -790,8 +818,6 @@
             ? rawP.segmentPrefixes.filter((s) => typeof s === 'string' && s.length <= 1024).slice(0, 24)
             : [],
         };
-        safeSendMessage({ type: 'MSE_STREAM_META', payload: p });
-
         const onDedicated =
           Boolean(XAdapter && XAdapter.isXHost(location.hostname)) ||
           Boolean(YTAdapter && YTAdapter.isYouTubeHost(location.hostname)) ||
@@ -800,6 +826,7 @@
         const onXv = Boolean(XVAdapter && XVAdapter.isXVideosHost(location.hostname));
 
         if (!onDedicated) {
+          safeSendMessage({ type: 'MSE_STREAM_META', payload: p });
           const existingPrimary = [...mediaMap.values()].find((it) => it && it.kind === 'video' && it.isPrimaryVideo);
           if (existingPrimary) {
             let updated = false;
@@ -1069,23 +1096,41 @@
         }
       } else if (msg.type === 'MSE_PREVIEW_CHUNK') {
         const p = msg.payload && typeof msg.payload === 'object' ? msg.payload : {};
-        if (!activeMsePreviewId || String(p.previewId || '') !== activeMsePreviewId) return;
+        const chunkPreviewId = String(p.previewId || '');
+        if (!activeMsePreviewId || chunkPreviewId !== activeMsePreviewId) return;
         const b64 = typeof p.base64 === 'string' ? p.base64 : '';
         if (!b64 || b64.length > 8 * 1024 * 1024) return;
         if (pendingMsePreviewBytes + b64.length > 8 * 1024 * 1024) return;
         pendingMsePreviewBytes += b64.length;
         safeSendMessage({
           type: 'MSE_PREVIEW_CHUNK',
-          previewId: String(p.previewId || ''),
+          previewId: chunkPreviewId,
           track: p.track === 'audio' ? 'audio' : 'video',
           seq: Number(p.seq) || 0,
           base64: b64,
-        }).finally(() => {
-          pendingMsePreviewBytes = Math.max(0, pendingMsePreviewBytes - b64.length);
-        });
+        })
+          .then((ack) => {
+            if (activeMsePreviewId !== chunkPreviewId) return;
+            if (ack?.ok) {
+              msePreviewMissedAcks = 0;
+            } else {
+              msePreviewMissedAcks++;
+              if (msePreviewMissedAcks >= 3) {
+                activeMsePreviewId = '';
+                msePreviewMissedAcks = 0;
+                sendCommandToPageHook({ cmd: 'STOP_MSE_PREVIEW', previewId: chunkPreviewId });
+              }
+            }
+          })
+          .finally(() => {
+            pendingMsePreviewBytes = Math.max(0, pendingMsePreviewBytes - b64.length);
+          });
       } else if (msg.type === 'MSE_PREVIEW_ENDED') {
         const p = msg.payload && typeof msg.payload === 'object' ? msg.payload : {};
-        if (String(p.previewId || '') === activeMsePreviewId) activeMsePreviewId = '';
+        if (String(p.previewId || '') === activeMsePreviewId) {
+          activeMsePreviewId = '';
+          msePreviewMissedAcks = 0;
+        }
         safeSendMessage({
           type: 'MSE_PREVIEW_ENDED',
           previewId: String(p.previewId || ''),
@@ -1183,9 +1228,15 @@
       clearTimeout(notifyTimer);
       notifyTimer = null;
     }
+    const compactPayload = buildPayload({ compactCaptures: true });
+    const fullCapturedItem = mediaMap.get(captureRecord.id);
+    if (fullCapturedItem && Array.isArray(compactPayload.items)) {
+      const idx = compactPayload.items.findIndex((it) => it && it.id === captureRecord.id);
+      if (idx >= 0) compactPayload.items[idx] = fullCapturedItem;
+    }
     safeSendMessage({
       type: 'CONTENT_MEDIA_UPDATED',
-      payload: buildPayload({ compactCaptures: false }),
+      payload: compactPayload,
     });
   };
 
@@ -1197,6 +1248,13 @@
     if (msg.type === 'PING') {
       sendResponse({ ok: true, hasMainHook: handshakeDone });
       return false;
+    }
+
+    if (msg.type === 'ENSURE_MAIN_HOOK_BRIDGE') {
+      ensureMainPageHookIfNeeded(true)
+        .then((ok) => sendResponse({ ok: Boolean(ok || handshakeDone), hasMainHook: handshakeDone }))
+        .catch(() => sendResponse({ ok: false, hasMainHook: handshakeDone }));
+      return true;
     }
 
     if (msg.type === 'GET_MEDIA') {
@@ -1281,10 +1339,7 @@
       const wantBinary = msg.responseType === 'arraybuffer';
       const headers = {};
       if (msg.range) headers.Range = String(msg.range);
-      const pageFetch =
-        typeof content !== 'undefined' && typeof content.fetch === 'function'
-          ? content.fetch.bind(content)
-          : window.fetch.bind(window);
+      const pageFetch = window.fetch.bind(window);
       const uint8ToBase64 = (bytes) => {
         let binary = '';
         const chunk = 0x4000;
@@ -1500,6 +1555,7 @@
     if (msg.type === 'START_MSE_PREVIEW') {
       const previewId = String(msg.previewId || `prev_${Date.now()}`);
       activeMsePreviewId = previewId;
+      msePreviewMissedAcks = 0;
       ensureMainPageHookIfNeeded(true).then(() => {
         new Promise((resolve) => {
           const prev = pendingMsePreviewResolvers.get(previewId);
@@ -1510,13 +1566,19 @@
           }
           const timerId = setTimeout(() => {
             pendingMsePreviewResolvers.delete(previewId);
-            if (activeMsePreviewId === previewId) activeMsePreviewId = '';
+            if (activeMsePreviewId === previewId) {
+              activeMsePreviewId = '';
+              msePreviewMissedAcks = 0;
+            }
             resolve({ ok: false, error: 'Tempo esgotado aguardando preview MSE.' });
           }, 2500);
           pendingMsePreviewResolvers.set(previewId, { resolve, timerId });
           sendCommandToPageHook({ cmd: 'START_MSE_PREVIEW', previewId });
         }).then((res) => {
-          if (!res?.ok && activeMsePreviewId === previewId) activeMsePreviewId = '';
+          if (!res?.ok && activeMsePreviewId === previewId) {
+            activeMsePreviewId = '';
+            msePreviewMissedAcks = 0;
+          }
           sendResponse(res);
         });
       });
@@ -1526,6 +1588,7 @@
     if (msg.type === 'STOP_MSE_PREVIEW') {
       if (!msg.previewId || String(msg.previewId) === activeMsePreviewId) {
         activeMsePreviewId = '';
+        msePreviewMissedAcks = 0;
       }
       sendCommandToPageHook({ cmd: 'STOP_MSE_PREVIEW', previewId: msg.previewId || '' });
       sendResponse({ ok: true });
@@ -1635,11 +1698,21 @@
             });
             return;
           }
+          if (isMozCapture && audioOnly && (videoEl.muted || videoEl.volume === 0)) {
+            sendResponse({
+              ok: false,
+              error: 'Ative o som do vídeo na aba para gravar somente o áudio.',
+            });
+            return;
+          }
           let stream;
           let existingMozEntry = isMozCapture ? mozCaptureByVideo.get(videoEl) : null;
           if (existingMozEntry?.stream && (existingMozEntry.stream.getTracks?.() || []).some((t) => t.readyState !== 'ended')) {
             stream = existingMozEntry.stream;
           } else {
+            if (existingMozEntry) {
+              existingMozEntry.onPageHideCleanup?.();
+            }
             existingMozEntry = null;
             try {
               stream = captureFn();
@@ -2037,10 +2110,7 @@
         sendResponse({ ok: false, error: 'Cross-origin blob URL rejected' });
         return false;
       }
-      const pageFetch =
-        typeof content !== 'undefined' && typeof content.fetch === 'function'
-          ? content.fetch.bind(content)
-          : fetch;
+      const pageFetch = window.fetch.bind(window);
       pageFetch(targetUrl)
         .then(async (res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);

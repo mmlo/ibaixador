@@ -12,9 +12,16 @@ let dbPromise = null;
 
 function openDb() {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  const nextPromise = new Promise((resolve, reject) => {
     let settled = false;
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    let req;
+    try {
+      req = indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (err) {
+      settled = true;
+      reject(err);
+      return;
+    }
     req.onupgradeneeded = (ev) => {
       const db = ev.target.result;
       if (!db.objectStoreNames.contains(STORE_FAVORITES)) {
@@ -62,6 +69,10 @@ function openDb() {
       dbPromise = null;
       reject(new Error('Armazenamento local bloqueado por outra instância.'));
     };
+  });
+  dbPromise = nextPromise;
+  nextPromise.catch(() => {
+    if (dbPromise === nextPromise) dbPromise = null;
   });
   return dbPromise;
 }
@@ -360,21 +371,47 @@ export async function importFavoritesJson(jsonText) {
     throw new Error(`Arquivo JSON excede o limite de ${MAX_FAVORITE_IMPORT_ITEMS} favoritos por importação.`);
   }
 
-  const db = await openDb();
-  const tx = db.transaction(STORE_FAVORITES, 'readwrite');
-  const store = tx.objectStore(STORE_FAVORITES);
-  let imported = 0;
-
+  const normalizedItems = [];
   for (const raw of list) {
     if (!raw || !String(raw.id || '').trim() || (!raw.pageUrl && !raw.mediaUrl && !raw.thumbDataUrl)) continue;
     const norm = normalizeFavoriteRecord(raw, { fromImport: true });
     if (!norm.id || (!norm.pageUrl && !norm.mediaUrl && !norm.thumbDataUrl)) continue;
-    store.put(norm);
-    imported++;
+    normalizedItems.push(norm);
   }
 
-  await awaitTx(tx, 'Falha ao importar favoritos.');
-  return imported;
+  const writeImportBatch = async (stripThumbs) => {
+    const db = await openDb();
+    const tx = db.transaction(STORE_FAVORITES, 'readwrite');
+    const txDone = awaitTx(tx, 'Falha ao importar favoritos.');
+    const store = tx.objectStore(STORE_FAVORITES);
+    let imported = 0;
+
+    for (const norm of normalizedItems) {
+      const existing = (await txRequest(store.get(norm.id))) || null;
+      const merged = existing
+        ? {
+            ...norm,
+            downloaded: Boolean(existing.downloaded),
+            downloadId: existing.downloadId ?? null,
+            localPath: String(existing.localPath || ''),
+          }
+        : norm;
+      store.put(stripThumbs ? { ...merged, thumbDataUrl: '' } : merged);
+      imported++;
+    }
+
+    await txDone;
+    return imported;
+  };
+
+  try {
+    return await writeImportBatch(false);
+  } catch (err) {
+    if (err?.name === 'QuotaExceededError') {
+      return await writeImportBatch(true);
+    }
+    throw err;
+  }
 }
 
 export async function getAllDownloads() {

@@ -9,6 +9,7 @@ import {
   deleteRecording,
   clearAllRecordings,
 } from '../shared/recording-store.js';
+import { t, isPortugueseLocale } from './i18n.js';
 
 const MAX_POSTER_EXTRACT_BYTES = 120 * 1024 * 1024;
 
@@ -81,8 +82,12 @@ export function createRecordingsViewController(deps) {
     const label = document.createElement('strong');
     label.textContent =
       rec.status === 'stopping'
-        ? (rec.isClip ? 'Salvando trecho...' : 'Finalizando gravação...')
-        : (rec.isClip ? 'Gravando trecho agora' : 'Gravando live agora');
+        ? (rec.isClip
+            ? t('uiRecActiveSavingClip', 'Salvando trecho...')
+            : t('uiRecActiveFinalizing', 'Finalizando gravação...'))
+        : (rec.isClip
+            ? t('uiRecActiveRecordingClip', 'Gravando trecho agora')
+            : t('uiRecActiveRecordingLive', 'Gravando live agora'));
     const titleEl = document.createElement('span');
     titleEl.className = 'live-record-title';
     titleEl.textContent = rec.title || '';
@@ -98,7 +103,9 @@ export function createRecordingsViewController(deps) {
     stopBtn.type = 'button';
     stopBtn.className = 'record-btn is-recording';
     stopBtn.disabled = rec.status === 'stopping';
-    stopBtn.textContent = rec.status === 'stopping' ? 'Salvando...' : '■ Parar e salvar';
+    stopBtn.textContent = rec.status === 'stopping'
+      ? t('uiRecBtnSaving', 'Salvando...')
+      : t('uiRecBtnStopSave', '■ Parar e salvar');
     stopBtn.addEventListener('click', () => stopRecordingStream());
     actions.appendChild(stopBtn);
 
@@ -117,15 +124,17 @@ export function createRecordingsViewController(deps) {
       d.getFullYear() === now.getFullYear() &&
       d.getMonth() === now.getMonth() &&
       d.getDate() === now.getDate();
-    if (sameDay) return `Hoje, ${hhmm}`;
+    if (sameDay) return t('uiRecTodayTime', 'Hoje, $1', [hhmm]);
     const yesterday = new Date(now);
     yesterday.setDate(now.getDate() - 1);
     const isYesterday =
       d.getFullYear() === yesterday.getFullYear() &&
       d.getMonth() === yesterday.getMonth() &&
       d.getDate() === yesterday.getDate();
-    if (isYesterday) return `Ontem, ${hhmm}`;
-    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${hhmm}`;
+    if (isYesterday) return t('uiRecYesterdayTime', 'Ontem, $1', [hhmm]);
+    return isPortugueseLocale(ext)
+      ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${hhmm}`
+      : `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${hhmm}`;
   }
 
   function getFilteredRecordings() {
@@ -151,6 +160,30 @@ export function createRecordingsViewController(deps) {
       state.recordingsById = new Map();
     }
     syncRecordingHeaderIndicator();
+  }
+
+  async function needsDirectDiskPermission(rec) {
+    if (!rec?.directDisk) return false;
+    if (rec.fileHandle && typeof rec.fileHandle.queryPermission === 'function') {
+      try {
+        const perm = await rec.fileHandle.queryPermission({ mode: 'read' });
+        if (perm === 'prompt') return true;
+      } catch {
+        // Check root dir below
+      }
+    }
+    if (rec.customDirSubpath) {
+      try {
+        const root = state.customDirHandle || (await getSavedDirHandle().catch(() => null));
+        if (root && typeof root.queryPermission === 'function') {
+          const perm = await root.queryPermission({ mode: 'read' });
+          if (perm === 'prompt') return true;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return false;
   }
 
   async function resolveRecordingPlaybackBlob(rec, { requestPermission = true } = {}) {
@@ -338,7 +371,7 @@ export function createRecordingsViewController(deps) {
           if (stage && fallback) {
             const img = document.createElement('img');
             img.className = 'card-thumb';
-            img.alt = rec.title || 'Gravação';
+            img.alt = rec.title || t('uiRecKindVideo', 'Gravação');
             img.src = extracted.thumbDataUrl;
             fallback.replaceWith(img);
           }
@@ -380,7 +413,7 @@ export function createRecordingsViewController(deps) {
     const prevText = btnEl ? btnEl.textContent : '';
     if (btnEl) {
       btnEl.disabled = true;
-      btnEl.textContent = 'Preparando...';
+      btnEl.textContent = t('uiRecPreparing', 'Preparando...');
     }
     let tmpId = '';
     try {
@@ -403,18 +436,18 @@ export function createRecordingsViewController(deps) {
           skipRecord: true,
         });
         if (expRes?.ok) {
-          showToast(`Salvando cópia: ${rec.filename || 'gravacao.mp4'}`, 'success');
+          showToast(t('uiRecExportingToast', 'Salvando cópia: $1', [rec.filename || 'gravacao.mp4']), 'success');
           return true;
         }
         if (/cancel/i.test(String(expRes?.error || ''))) {
           return false;
         }
-        throw new Error(expRes?.error || 'Falha ao exportar gravação.');
+        throw new Error(expRes?.error || t('uiRecExportFail', 'Falha ao exportar gravação.'));
       }
 
       const blob = await resolveRecordingPlaybackBlob(rec, { requestPermission: state.mode !== 'popup' });
       if (!blob) {
-        showToast('Arquivo original não encontrado na biblioteca ou no disco.', 'error');
+        showToast(t('uiRecFileNotFound', 'Arquivo original não encontrado na biblioteca ou no disco.'), 'error');
         return false;
       }
       // Route via temporary IndexedDB storage + SW/Offscreen so popup close on Save As never revokes blob URL
@@ -445,10 +478,10 @@ export function createRecordingsViewController(deps) {
         await deleteRecordingChunks(tmpId).catch(() => {});
         tmpId = '';
         if (/cancel/i.test(String(dlRes?.error || ''))) return false;
-        throw new Error(dlRes?.error || 'Falha ao salvar cópia da gravação.');
+        throw new Error(dlRes?.error || t('uiRecCopySaveFail', 'Falha ao salvar cópia da gravação.'));
       }
       tmpId = '';
-      showToast(`Salvando cópia: ${rec.filename || 'gravacao.mp4'}`, 'success');
+      showToast(t('uiRecExportingToast', 'Salvando cópia: $1', [rec.filename || 'gravacao.mp4']), 'success');
       return true;
     } catch (err) {
       if (tmpId) {
@@ -459,19 +492,24 @@ export function createRecordingsViewController(deps) {
     } finally {
       if (btnEl) {
         btnEl.disabled = false;
-        btnEl.textContent = prevText || 'Baixar';
+        btnEl.textContent = prevText || t('uiDownload', 'Baixar');
       }
     }
   }
 
   function confirmDeleteRecording(rec) {
     if (!rec) return;
-    const freedText = rec.storedBytes > 0 ? ` e libera ${U.formatBytes(rec.storedBytes)} da extensão` : '';
+    const freedText = rec.storedBytes > 0
+      ? t('uiRecDeleteFreed', ' e libera $1 da extensão', [U.formatBytes(rec.storedBytes)])
+      : '';
     openConfirmModal({
-      title: 'Excluir gravação da biblioteca?',
-      message: `"${rec.title || rec.filename}" será removida da aba Gravações${freedText}. O arquivo já salvo na sua pasta Downloads/PC não será apagado.`,
+      title: t('uiRecDeleteTitle', 'Excluir gravação da biblioteca?'),
+      message: t('uiRecDeleteMsg', '"$1" será removida da aba Gravações$2. O arquivo já salvo na sua pasta Downloads/PC não será apagado.', [
+        rec.title || rec.filename,
+        freedText,
+      ]),
       showClearHistory: false,
-      okText: 'Excluir',
+      okText: t('uiRecDeleteOk', 'Excluir'),
       onConfirm: async () => {
         await deleteRecording(rec.id).catch(() => {});
         ext.runtime?.sendMessage?.({ type: 'RECORDINGS_UPDATED' })?.catch?.(() => {});
@@ -481,7 +519,7 @@ export function createRecordingsViewController(deps) {
         if (!lightbox.hidden && state.lightboxSource === 'recordings' && state.lightboxItemId === rec.id) {
           closeLightbox();
         }
-        showToast('Gravação removida da biblioteca.', 'success');
+        showToast(t('uiRecDeletedToast', 'Gravação removida da biblioteca.'), 'success');
       },
     });
   }
@@ -489,12 +527,14 @@ export function createRecordingsViewController(deps) {
   function confirmClearAllRecordings() {
     if (state.recordings.length === 0) return;
     const totalStored = state.recordings.reduce((acc, r) => acc + (Number(r.storedBytes) || 0), 0);
-    const spacePart = totalStored > 0 ? ` e liberar ${U.formatBytes(totalStored)} de espaço interno` : '';
+    const spacePart = totalStored > 0
+      ? t('uiRecClearFreed', ' e liberar $1 de espaço interno', [U.formatBytes(totalStored)])
+      : '';
     openConfirmModal({
-      title: `Limpar ${state.recordings.length} gravações da biblioteca?`,
-      message: `Isso vai limpar toda a aba Gravações${spacePart}. Os arquivos já salvos na sua pasta Downloads ou na pasta personalizada do PC não serão apagados.`,
+      title: t('uiRecClearTitle', 'Limpar $1 gravações da biblioteca?', [String(state.recordings.length)]),
+      message: t('uiRecClearMsg', 'Isso vai limpar toda a aba Gravações$1. Os arquivos já salvos na sua pasta Downloads ou na pasta personalizada do PC não serão apagados.', [spacePart]),
       showClearHistory: false,
-      okText: 'Limpar biblioteca',
+      okText: t('uiClearLibrary', 'Limpar biblioteca'),
       onConfirm: async () => {
         await clearAllRecordings().catch(() => {});
         ext.runtime?.sendMessage?.({ type: 'RECORDINGS_UPDATED' })?.catch?.(() => {});
@@ -505,7 +545,7 @@ export function createRecordingsViewController(deps) {
         if (!lightbox.hidden && state.lightboxSource === 'recordings') {
           closeLightbox();
         }
-        showToast('Biblioteca de gravações limpa.', 'success');
+        showToast(t('uiRecClearedToast', 'Biblioteca de gravações limpa.'), 'success');
       },
     });
   }
@@ -530,7 +570,7 @@ export function createRecordingsViewController(deps) {
     if (idx >= 0) {
       openLightbox(idx, 'recordings');
     } else {
-      showToast('Gravação ainda não disponível na biblioteca.', 'info');
+      showToast(t('uiRecNotReadyToast', 'Gravação ainda não disponível na biblioteca.'), 'info');
     }
   }
 
@@ -544,12 +584,16 @@ export function createRecordingsViewController(deps) {
     stage.className = 'card-stage';
     stage.tabIndex = 0;
     stage.setAttribute('role', 'button');
-    stage.setAttribute('aria-label', `Reproduzir ${rec.title || rec.filename || 'gravação'}`);
-    stage.addEventListener('click', () => openLightbox(visibleIndex, 'recordings'));
+    stage.setAttribute('aria-label', t('uiRecPlayAria', 'Reproduzir $1', [rec.title || rec.filename || t('uiRecUntitled', 'gravação')]));
+    const openThisRec = () => {
+      const liveIdx = getFilteredRecordings().findIndex((it) => it && it.id === rec.id);
+      openLightbox(liveIdx >= 0 ? liveIdx : visibleIndex, 'recordings');
+    };
+    stage.addEventListener('click', openThisRec);
     stage.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        openLightbox(visibleIndex, 'recordings');
+        openThisRec();
       }
     });
 
@@ -558,11 +602,11 @@ export function createRecordingsViewController(deps) {
       const img = document.createElement('img');
       img.className = 'card-thumb';
       img.loading = 'lazy';
-      img.alt = rec.title || 'Gravação';
+      img.alt = rec.title || t('uiRecKindVideo', 'Gravação');
       attachImageWithFallback(img, previewSrc, rec.pageUrl || '', () => {
         img.replaceWith(buildFallbackNode(rec));
         enqueueRecordingPosterExtraction(rec);
-      });
+      }, { allowPageFallback: false });
       stage.appendChild(img);
     } else {
       stage.appendChild(buildFallbackNode(rec));
@@ -574,20 +618,20 @@ export function createRecordingsViewController(deps) {
     const siteIcon = createSiteIconImg(rec.iconUrl, rec.fallbackFaviconUrl, rec.siteName);
     if (siteIcon) originBadge.appendChild(siteIcon);
     const siteTxt = document.createElement('span');
-    siteTxt.textContent = rec.siteName || rec.siteKey || 'Gravação';
+    siteTxt.textContent = rec.siteName || rec.siteKey || t('uiRecKindVideo', 'Gravação');
     originBadge.appendChild(siteTxt);
     stage.appendChild(originBadge);
 
     const typeBadge = document.createElement('span');
     if (rec.isClip) {
       typeBadge.className = 'card-rec-badge is-clip';
-      typeBadge.textContent = 'TRECHO';
+      typeBadge.textContent = t('uiRecBadgeClip', 'TRECHO');
     } else if (rec.isLive) {
       typeBadge.className = 'card-rec-badge is-live';
       typeBadge.textContent = 'LIVE';
     } else {
       typeBadge.className = 'card-rec-badge is-video';
-      typeBadge.textContent = rec.kind === 'audio' ? 'ÁUDIO' : 'VÍDEO';
+      typeBadge.textContent = rec.kind === 'audio' ? t('uiRecBadgeAudio', 'ÁUDIO') : t('uiRecBadgeVideo', 'VÍDEO');
     }
     stage.appendChild(typeBadge);
 
@@ -608,7 +652,7 @@ export function createRecordingsViewController(deps) {
     meta.className = 'card-meta';
     const dateEl = document.createElement('span');
     dateEl.className = 'card-kind-label';
-    dateEl.textContent = formatRecordingTimestamp(rec.createdAt) || (rec.isClip ? 'Trecho' : 'Gravação');
+    dateEl.textContent = formatRecordingTimestamp(rec.createdAt) || (rec.isClip ? t('uiRecKindClip', 'Trecho gravado') : t('uiRecKindVideo', 'Gravação'));
 
     const specsParts = [];
     const dims = U.formatDimensions(rec.width, rec.height);
@@ -632,10 +676,10 @@ export function createRecordingsViewController(deps) {
     const playBtn = document.createElement('button');
     playBtn.type = 'button';
     playBtn.className = 'card-download-btn';
-    playBtn.textContent = '▶ Assistir';
+    playBtn.textContent = t('uiRecWatch', '▶ Assistir');
     playBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      openLightbox(visibleIndex, 'recordings');
+      openThisRec();
     });
     actions.appendChild(playBtn);
 
@@ -643,8 +687,8 @@ export function createRecordingsViewController(deps) {
       const folderBtn = document.createElement('button');
       folderBtn.type = 'button';
       folderBtn.className = 'card-mini-btn';
-      folderBtn.textContent = 'Pasta';
-      folderBtn.title = rec.relativePath || 'Mostrar arquivo na pasta';
+      folderBtn.textContent = t('uiFavFolder', 'Pasta');
+      folderBtn.title = rec.relativePath || t('uiFavShowInFolderTitle', 'Mostrar arquivo na pasta');
       folderBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         ext.runtime.sendMessage({ type: 'SHOW_DOWNLOAD_IN_FOLDER', downloadId: rec.downloadId }).catch(() => {});
@@ -655,8 +699,8 @@ export function createRecordingsViewController(deps) {
     const dlCopyBtn = document.createElement('button');
     dlCopyBtn.type = 'button';
     dlCopyBtn.className = 'card-mini-btn';
-    dlCopyBtn.textContent = 'Baixar';
-    dlCopyBtn.title = 'Salvar uma nova cópia deste vídeo';
+    dlCopyBtn.textContent = t('uiDownload', 'Baixar');
+    dlCopyBtn.title = t('uiRecCopyTitle', 'Salvar uma nova cópia deste vídeo');
     dlCopyBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       exportSavedRecording(rec, dlCopyBtn);
@@ -666,8 +710,8 @@ export function createRecordingsViewController(deps) {
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'card-icon-btn is-delete';
-    delBtn.title = 'Excluir da biblioteca';
-    delBtn.setAttribute('aria-label', 'Excluir gravação da biblioteca');
+    delBtn.title = t('uiRecDeleteAria', 'Excluir gravação da biblioteca');
+    delBtn.setAttribute('aria-label', t('uiRecDeleteAria', 'Excluir gravação da biblioteca'));
     delBtn.appendChild(createTrashSvg());
     delBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -701,10 +745,10 @@ export function createRecordingsViewController(deps) {
     if (recStorageInfoEl) {
       recStorageInfoEl.textContent =
         totalStoredBytes > 0
-          ? `Biblioteca: ${U.formatBytes(totalStoredBytes)}`
+          ? t('uiRecStorageDefault', 'Biblioteca: $1', [U.formatBytes(totalStoredBytes)])
           : hasAnyDirectDisk
-            ? 'Biblioteca: Pasta no PC'
-            : 'Biblioteca: 0 B';
+            ? t('uiRecStoragePc', 'Biblioteca: Pasta no PC')
+            : t('uiRecStorageDefault', 'Biblioteca: $1', ['0 B']);
     }
     if (btnClearRecordings) {
       btnClearRecordings.disabled = state.recordings.length === 0;
@@ -718,11 +762,11 @@ export function createRecordingsViewController(deps) {
       recEmptyState.hidden = false;
       if (recEmptyTitle && recEmptyDesc) {
         if (state.recordings.length > 0) {
-          recEmptyTitle.textContent = 'Nenhuma gravação encontrada com esse filtro';
-          recEmptyDesc.textContent = 'Limpe a busca ou alterne entre Todas, Lives e Trechos.';
+          recEmptyTitle.textContent = t('uiRecEmptyFilterTitle', 'Nenhuma gravação encontrada com esse filtro');
+          recEmptyDesc.textContent = t('uiRecEmptyFilterDesc', 'Limpe a busca ou alterne entre Todas, Lives e Trechos.');
         } else {
-          recEmptyTitle.textContent = 'Nenhuma gravação salva ainda';
-          recEmptyDesc.textContent = 'Use "● Gravar live" em transmissões ao vivo ou "● Gravar trecho" / "✂ Recortar" em vídeos para assistir suas gravações aqui a qualquer momento.';
+          recEmptyTitle.textContent = t('uiRecEmptyTitle', 'Nenhuma gravação salva ainda');
+          recEmptyDesc.textContent = t('uiRecEmptyDesc', 'Use "● Gravar live" em transmissões ao vivo ou "● Gravar trecho" / "✂ Recortar" em vídeos para assistir suas gravações aqui a qualquer momento.');
         }
       }
       return;
@@ -740,6 +784,7 @@ export function createRecordingsViewController(deps) {
     formatRecordingTimestamp,
     getFilteredRecordings,
     loadRecordings,
+    needsDirectDiskPermission,
     resolveRecordingPlaybackBlob,
     extractVideoPosterFromBlob,
     enqueueRecordingPosterExtraction,

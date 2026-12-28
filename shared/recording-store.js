@@ -9,9 +9,16 @@ let dbPromise = null;
 
 function openRecordingDb() {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  const nextPromise = new Promise((resolve, reject) => {
     let settled = false;
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    let req;
+    try {
+      req = indexedDB.open(DB_NAME, DB_VERSION);
+    } catch (err) {
+      settled = true;
+      reject(err);
+      return;
+    }
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -50,6 +57,10 @@ function openRecordingDb() {
       dbPromise = null;
       reject(new Error('Armazenamento de gravações bloqueado por outra instância.'));
     };
+  });
+  dbPromise = nextPromise;
+  nextPromise.catch(() => {
+    if (dbPromise === nextPromise) dbPromise = null;
   });
   return dbPromise;
 }
@@ -237,7 +248,7 @@ export function normalizeRecordingRecord(record, existing = null) {
   };
 }
 
-export async function appendRecordingChunk(recordingId, seq, bytes) {
+export async function appendRecordingChunk(recordingId, seq, bytes, options = {}) {
   const recId = String(recordingId || '');
   const seqNum = Number(seq);
   if (!recId) throw new Error('ID de gravação inválido.');
@@ -260,9 +271,30 @@ export async function appendRecordingChunk(recordingId, seq, bytes) {
     await writeOnce();
   } catch (err) {
     if (err?.name === 'QuotaExceededError') {
-      await pruneRecordingStorage({ activeRecordingIds: [recId], minOrphanAgeMs: 15 * 60 * 1000 }).catch(() => {});
-      await writeOnce();
-      return;
+      const activeIds = [
+        recId,
+        ...(Array.isArray(options?.activeRecordingIds) ? options.activeRecordingIds : []),
+      ];
+      await pruneRecordingStorage({
+        activeRecordingIds: activeIds,
+        minOrphanAgeMs: 15 * 60 * 1000,
+        evictAtLeastBytes: Math.max(u8.byteLength * 4, 32 * 1024 * 1024),
+      }).catch(() => {});
+      try {
+        await writeOnce();
+        return;
+      } catch (retryErr) {
+        if (retryErr?.name === 'QuotaExceededError') {
+          await pruneRecordingStorage({
+            activeRecordingIds: activeIds,
+            minOrphanAgeMs: 15 * 60 * 1000,
+            evictAtLeastBytes: Number.MAX_SAFE_INTEGER,
+          }).catch(() => {});
+          await writeOnce();
+          return;
+        }
+        throw retryErr;
+      }
     }
     throw err;
   }
@@ -422,6 +454,7 @@ export async function pruneRecordingStorage({
   maxStoredBytes = 1024 * 1024 * 1024,
   activeRecordingIds = [],
   minOrphanAgeMs = 0,
+  evictAtLeastBytes = 0,
 } = {}) {
   const db = await openRecordingDb();
   const activeSet = new Set((activeRecordingIds || []).map((id) => String(id)));
@@ -561,12 +594,17 @@ export async function pruneRecordingStorage({
     }
   }
 
-  // 2. Evict oldest already-downloaded recording chunks if over budget (never destroy undownloaded recordings)
+  // 2. Evict oldest already-downloaded recording chunks if over budget or under quota pressure (never destroy undownloaded recordings)
   let evictedCount = 0;
-  if (maxStoredBytes > 0 && totalStoredBytes > maxStoredBytes) {
+  let evictedBytes = 0;
+  const needBudgetTrim = maxStoredBytes > 0 && totalStoredBytes > maxStoredBytes;
+  const targetEvictBytes = Math.max(0, Number(evictAtLeastBytes) || 0);
+  if (needBudgetTrim || targetEvictBytes > 0) {
     storedCompleted.sort((a, b) => a.createdAt - b.createdAt);
     for (const rec of storedCompleted) {
-      if (totalStoredBytes <= maxStoredBytes) break;
+      const budgetSatisfied = !needBudgetTrim || totalStoredBytes <= maxStoredBytes;
+      const targetSatisfied = targetEvictBytes === 0 || evictedBytes >= targetEvictBytes;
+      if (budgetSatisfied && targetSatisfied) break;
       if (activeSet.has(rec.id)) continue;
       if (rec.downloadId === null && !rec.directDisk) continue;
       try {
@@ -579,6 +617,7 @@ export async function pruneRecordingStorage({
           evTx.objectStore(STORE_NAME).delete(range);
           metaStore.put(normalizeRecordingRecord({ ...metaNow, hasStoredMedia: false, storedBytes: 0 }, metaNow));
           totalStoredBytes = Math.max(0, totalStoredBytes - rec.storedBytes);
+          evictedBytes += Math.max(rec.storedBytes, 1);
           evictedCount++;
         }
         await evDone;
@@ -588,5 +627,5 @@ export async function pruneRecordingStorage({
     }
   }
 
-  return { orphanCount: orphanIds.size, evictedCount, remainingStoredBytes: totalStoredBytes };
+  return { orphanCount: orphanIds.size, evictedCount, evictedBytes, remainingStoredBytes: totalStoredBytes };
 }

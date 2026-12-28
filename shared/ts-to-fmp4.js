@@ -119,6 +119,14 @@ function findTsSyncOffset(bytes) {
 
 const UNSUPPORTED_AUDIO_STREAM_TYPES = new Set([0x03, 0x04, 0x06, 0x11, 0x81, 0x87]);
 
+function payloadsEqual(a, b) {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 function demuxMpegTs(bytes, state) {
   const sync = findTsSyncOffset(bytes);
   if (sync < 0) return { videoPes: [], audioPes: [], hasUnsupportedAudio: false };
@@ -126,6 +134,7 @@ function demuxMpegTs(bytes, state) {
   const videoPes = [];
   const audioPes = [];
   const pesAccum = new Map(); // pid -> Uint8Array[]
+  const lastPktByPid = new Map(); // pid -> { cc, payload, dupSkipped }
 
   const flushPid = (pid) => {
     const chunks = pesAccum.get(pid);
@@ -139,13 +148,16 @@ function demuxMpegTs(bytes, state) {
 
   for (let pos = sync; pos + 188 <= bytes.byteLength; pos += 188) {
     if (bytes[pos] !== 0x47) continue;
+    if ((bytes[pos + 1] & 0x80) !== 0) continue; // TEI (transport_error_indicator)
+    if ((bytes[pos + 3] & 0xc0) !== 0) continue; // transport_scrambling_control
     const pusi = (bytes[pos + 1] & 0x40) !== 0;
     const pid = ((bytes[pos + 1] & 0x1f) << 8) | bytes[pos + 2];
     const afc = (bytes[pos + 3] >> 4) & 0x03;
     if (afc === 0 || afc === 2) continue;
     let payloadPos = pos + 4;
+    let afLen = 0;
     if (afc === 3) {
-      const afLen = bytes[pos + 4];
+      afLen = bytes[pos + 4];
       payloadPos = pos + 5 + afLen;
     }
     const pktEnd = pos + 188;
@@ -211,6 +223,18 @@ function demuxMpegTs(bytes, state) {
     }
 
     if (pid === state.videoPid || pid === state.audioPid) {
+      const hasDiscIndicator = afc === 3 && afLen > 0 && (bytes[pos + 5] & 0x80) !== 0;
+      if (hasDiscIndicator) {
+        lastPktByPid.delete(pid);
+      } else {
+        const cc = bytes[pos + 3] & 0x0f;
+        const prev = lastPktByPid.get(pid);
+        if (prev && prev.cc === cc && !prev.dupSkipped && payloadsEqual(prev.payload, payload)) {
+          prev.dupSkipped = true;
+          continue;
+        }
+        lastPktByPid.set(pid, { cc, payload, dupSkipped: false });
+      }
       if (pusi) {
         flushPid(pid);
         pesAccum.set(pid, [payload]);
@@ -680,6 +704,7 @@ function skipId3AndExtractPts(bytes) {
 function parseAdtsFrames(bytes, startOffset = 0) {
   const frames = [];
   let config = null;
+  let remainder = null;
   let pos = startOffset;
 
   while (pos + 7 <= bytes.byteLength) {
@@ -697,7 +722,15 @@ function parseAdtsFrames(bytes, startOffset = 0) {
       (bytes[pos + 4] << 3) |
       ((bytes[pos + 5] >> 5) & 0x07);
     const sampleRate = ADTS_SAMPLE_RATES[freqIdx];
-    if (frameLength <= headerLen || pos + frameLength > bytes.byteLength || !sampleRate) {
+    if (frameLength <= headerLen || !sampleRate) {
+      pos++;
+      continue;
+    }
+    if (pos + frameLength > bytes.byteLength) {
+      if (frameLength <= 8192) {
+        remainder = bytes.slice(pos);
+        break;
+      }
       if (frames.length === 0) {
         pos++;
         continue;
@@ -713,7 +746,13 @@ function parseAdtsFrames(bytes, startOffset = 0) {
     pos += frameLength;
   }
 
-  return { frames, config };
+  if (!remainder && pos < bytes.byteLength && bytes[pos] === 0xff) {
+    if (pos + 1 === bytes.byteLength || (bytes[pos + 1] & 0xf6) === 0xf0) {
+      remainder = bytes.slice(pos);
+    }
+  }
+
+  return { frames, config, remainder };
 }
 
 function buildAvccBuffer(nals) {
@@ -743,6 +782,8 @@ export function createTsToFmp4Transmuxer() {
   let audioConfig = null;
   let videoInitSent = false;
   let audioInitSent = false;
+  let videoAudioAdtsCarry = null;
+  let separateAudioAdtsCarry = null;
   let videoSeq = 1;
   let audioSeq = 1;
   let lastVideoDts = null;
@@ -874,14 +915,21 @@ export function createTsToFmp4Transmuxer() {
     return { videoInit, videoFragment };
   }
 
-  function processAudioChunks(audioChunks) {
+  function processAudioChunks(audioChunks, carryKey = 'video') {
     let audioInit = null;
     const allFrames = [];
     let firstRawPts90k = null;
+    let carry = carryKey === 'audio' ? separateAudioAdtsCarry : videoAudioAdtsCarry;
 
     for (const chunk of audioChunks) {
       const prevSampleRate = audioConfig ? audioConfig.sampleRate : 0;
-      const { frames, config } = parseAdtsFrames(chunk.payload, chunk.offset || 0);
+      const rawSlice = (chunk.offset || 0) > 0 ? chunk.payload.subarray(chunk.offset) : chunk.payload;
+      let parseInput = rawSlice;
+      if (carry && carry.byteLength > 0 && carry.byteLength <= 8192) {
+        parseInput = concatBytes([carry, rawSlice]);
+      }
+      const { frames, config, remainder } = parseAdtsFrames(parseInput, 0);
+      carry = remainder && remainder.byteLength <= 8192 ? remainder : null;
       if (config && (!audioConfig || audioDiscontinuityPending)) {
         const changed =
           !audioConfig ||
@@ -902,6 +950,8 @@ export function createTsToFmp4Transmuxer() {
       }
       for (const f of frames) allFrames.push(f);
     }
+    if (carryKey === 'audio') separateAudioAdtsCarry = carry;
+    else videoAudioAdtsCarry = carry;
 
     if (allFrames.length === 0 || !audioConfig) {
       return { audioInit: null, audioFragment: null };
@@ -958,10 +1008,14 @@ export function createTsToFmp4Transmuxer() {
       videoTsState.videoPid = -1;
       videoTsState.audioPid = -1;
       videoTsState.unsupportedVideoStreamType = 0;
+      videoTsState.unsupportedAudioStreamType = 0;
       audioTsState.pmtPid = -1;
       audioTsState.videoPid = -1;
       audioTsState.audioPid = -1;
       audioTsState.unsupportedVideoStreamType = 0;
+      audioTsState.unsupportedAudioStreamType = 0;
+      videoAudioAdtsCarry = null;
+      separateAudioAdtsCarry = null;
     },
     transmuxVideoTs(buf, opts = {}) {
       const bytes = toU8(buf);
@@ -994,7 +1048,7 @@ export function createTsToFmp4Transmuxer() {
       }
       const vRes = processVideoPesList(videoPes);
       const aRes = !opts?.ignoreEmbeddedAudio && audioPes.length > 0
-        ? processAudioChunks(audioPes.map((p) => ({ payload: p.payload, pts: p.pts, offset: 0 })))
+        ? processAudioChunks(audioPes.map((p) => ({ payload: p.payload, pts: p.pts, offset: 0 })), 'video')
         : { audioInit: null, audioFragment: null };
       if (!vRes.videoFragment && !aRes.audioFragment && !sps) {
         return { unsupported: true, videoInit: null, audioInit: null, videoFragment: null, audioFragment: null };
@@ -1015,12 +1069,12 @@ export function createTsToFmp4Transmuxer() {
         if (audioPes.length === 0) {
           return { unsupported: true, audioInit: null, audioFragment: null };
         }
-        const aRes = processAudioChunks(audioPes.map((p) => ({ payload: p.payload, pts: p.pts, offset: 0 })));
+        const aRes = processAudioChunks(audioPes.map((p) => ({ payload: p.payload, pts: p.pts, offset: 0 })), 'audio');
         return { unsupported: !aRes.audioFragment, ...aRes };
       }
       if (kind === 'adts') {
         const { offset, pts } = skipId3AndExtractPts(bytes);
-        const aRes = processAudioChunks([{ payload: bytes, pts, offset }]);
+        const aRes = processAudioChunks([{ payload: bytes, pts, offset }], 'audio');
         return { unsupported: !aRes.audioFragment, ...aRes };
       }
       return { unsupported: true, audioInit: null, audioFragment: null };

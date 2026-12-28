@@ -516,6 +516,10 @@
         // Suno's player keeps a looping silence track attached to <audio>: it is
         // not an audible source and must not shadow the real clip.
         if (c.url.includes('sil-100.mp3')) continue;
+        if (pageSongId) {
+          const urlClipMatch = String(c.url).match(/\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i);
+          if (urlClipMatch && urlClipMatch[1].toLowerCase() !== pageSongId) continue;
+        }
         const ext = U.getExtensionFromUrlOrMime(c.url, c.mimeType) || 'mp3';
         const durMs = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.duration * 1000) : 0;
         const title = audio.getAttribute?.('title') || audio.getAttribute?.('aria-label') || document.title || 'Suno Track';

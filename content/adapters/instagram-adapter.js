@@ -583,15 +583,19 @@
     const { knownImageStems, knownVideoShortcodes, knownPostShortcodes } = collectExistingIndex(existingMediaMap);
     const usedAsPosterImgs = new Set();
 
-    // 1. Videos in active scope (Feed articles, Modal dialog, Reels viewport, Post page)
+    // 1. Videos in active scope (Feed articles, Modal dialog, Reels/Story viewport, Post page)
     const rawVideos = [...(scopeRoot.querySelectorAll?.('video') || [])];
     const bestReelVideo = routeCtx.mode === 'reels' ? pickBestViewportVideo(rawVideos) : null;
+    const bestStoryVideo = routeCtx.mode === 'story' ? pickBestViewportVideo(rawVideos) : null;
     const bestPostVideo = routeCtx.mode === 'post' ? pickBestViewportVideo(rawVideos) : null;
+    const igTypeHint = routeCtx.mode === 'story' ? 'story' : (routeCtx.mode === 'reels' ? 'clips' : '');
     const videos = routeCtx.mode === 'reels'
       ? (bestReelVideo ? [bestReelVideo] : [])
-      : (routeCtx.mode === 'post' && bestPostVideo
-          ? [bestPostVideo, ...rawVideos.filter((v) => v !== bestPostVideo)]
-          : rawVideos);
+      : routeCtx.mode === 'story'
+        ? (bestStoryVideo ? [bestStoryVideo] : [])
+        : (routeCtx.mode === 'post' && bestPostVideo
+            ? [bestPostVideo, ...rawVideos.filter((v) => v !== bestPostVideo)]
+            : rawVideos);
     const seenDomVideoShortcodes = new Set();
     for (const video of videos) {
       const article = video.closest?.('article, [role="dialog"]');
@@ -634,7 +638,7 @@
             id: `ig:video:${shortcode}`,
             kind: 'video',
             engine: 'mse',
-            url: postInfo.postUrl || buildIgCanonicalPostUrl(shortcode, routeCtx.mode === 'reels' ? 'clips' : '', postInfo.author),
+            url: postInfo.postUrl || buildIgCanonicalPostUrl(shortcode, igTypeHint, postInfo.author),
             previewUrl: validPoster,
             posterUrl: validPoster,
             hlsUrl: '',
@@ -649,7 +653,7 @@
             author: postInfo.author || '',
             authorName: '',
             postId: shortcode,
-            postUrl: postInfo.postUrl || buildIgCanonicalPostUrl(shortcode, routeCtx.mode === 'reels' ? 'clips' : '', postInfo.author),
+            postUrl: postInfo.postUrl || buildIgCanonicalPostUrl(shortcode, igTypeHint, postInfo.author),
             caption: '',
             filename: buildIgFilename(postInfo.author, shortcode, 'mp4', w, h, 0),
             needsResolve: false,
@@ -664,7 +668,7 @@
       if (shortcode) seenDomVideoShortcodes.add(shortcode);
 
       const canonicalUrl = shortcode
-        ? (postInfo.postUrl || buildIgCanonicalPostUrl(shortcode, routeCtx.mode === 'reels' ? 'clips' : '', postInfo.author))
+        ? (postInfo.postUrl || buildIgCanonicalPostUrl(shortcode, igTypeHint, postInfo.author))
         : validDirect;
 
       if (validDirect) {
@@ -672,7 +676,10 @@
           id: shortcode ? `ig:video:${shortcode}` : U.normalizeUrlKey(validDirect),
           kind: 'video',
           engine: '',
-          isPrimaryVideo: (routeCtx.mode === 'post' && video === bestPostVideo) || (routeCtx.mode === 'reels' && shortcode === routeCtx.activeShortcode),
+          isPrimaryVideo:
+            (routeCtx.mode === 'post' && video === bestPostVideo) ||
+            (routeCtx.mode === 'reels' && shortcode === routeCtx.activeShortcode) ||
+            (routeCtx.mode === 'story' && video === bestStoryVideo),
           url: validDirect,
           previewUrl: validPoster,
           posterUrl: validPoster,
@@ -701,7 +708,10 @@
           id: `ig:video:${shortcode}`,
           kind: 'video',
           engine: 'mse',
-          isPrimaryVideo: (routeCtx.mode === 'post' && video === bestPostVideo) || (routeCtx.mode === 'reels' && shortcode === routeCtx.activeShortcode),
+          isPrimaryVideo:
+            (routeCtx.mode === 'post' && video === bestPostVideo) ||
+            (routeCtx.mode === 'reels' && shortcode === routeCtx.activeShortcode) ||
+            (routeCtx.mode === 'story' && video === bestStoryVideo),
           url: canonicalUrl,
           previewUrl: validPoster,
           posterUrl: validPoster,

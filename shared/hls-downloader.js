@@ -528,7 +528,10 @@ export async function downloadHlsToBlob(m3u8Url, options = {}) {
   const safeMasterUrl = safeCheck(m3u8Url);
   await notifyHost(safeMasterUrl);
   const masterRes = await fetchWithRetry(safeMasterUrl, { signal, responseType: 'text' });
-  if (!masterRes.ok) throw new Error(`Falha ao carregar playlist HLS (${masterRes.status})`);
+  if (!masterRes.ok) {
+    masterRes.body?.cancel?.().catch(() => {});
+    throw new Error(`Falha ao carregar playlist HLS (${masterRes.status})`);
+  }
   const masterText = await readTextWithLimit(masterRes, MAX_HLS_PLAYLIST_BYTES);
 
   if (/#EXT-X-MOUFLON(?::|-ADVERT\b)/i.test(masterText)) {
@@ -552,7 +555,10 @@ export async function downloadHlsToBlob(m3u8Url, options = {}) {
     const requestedMediaUrl = safeCheck(chosenStream.url);
     await notifyHost(requestedMediaUrl);
     const mediaRes = await fetchWithRetry(requestedMediaUrl, { signal, responseType: 'text' });
-    if (!mediaRes.ok) throw new Error(`Falha ao carregar stream HLS (${mediaRes.status})`);
+    if (!mediaRes.ok) {
+      mediaRes.body?.cancel?.().catch(() => {});
+      throw new Error(`Falha ao carregar stream HLS (${mediaRes.status})`);
+    }
     mediaUrl = mediaRes.url || requestedMediaUrl;
     mediaText = await readTextWithLimit(mediaRes, MAX_HLS_PLAYLIST_BYTES);
 
@@ -608,7 +614,10 @@ export async function downloadHlsToBlob(m3u8Url, options = {}) {
     const key = `${uri}#${byteRange || ''}`;
     if (initMapCache.has(key)) return initMapCache.get(key);
     const res = await fetchWithRange(uri, byteRange);
-    if (!res.ok) throw new Error(`Falha ao baixar segmento inicial (${res.status})`);
+    if (!res.ok) {
+      res.body?.cancel?.().catch(() => {});
+      throw new Error(`Falha ao baixar segmento inicial (${res.status})`);
+    }
     const buf = (await readBytesWithLimit(res, MAX_HLS_SEGMENT_BYTES)).buffer;
     if (initMapCache.size >= 32) {
       const oldestKey = initMapCache.keys().next().value;
@@ -692,7 +701,10 @@ export async function downloadHlsToBlob(m3u8Url, options = {}) {
         lastAudioMapKey = segMapKey;
       }
       const res = await fetchWithRange(srcPlaylist.segments[i], srcPlaylist.segmentByteRanges?.[i] || '');
-      if (!res.ok) throw new Error(`Falha ao baixar segmento de áudio (${res.status})`);
+      if (!res.ok) {
+        res.body?.cancel?.().catch(() => {});
+        throw new Error(`Falha ao baixar segmento de áudio (${res.status})`);
+      }
       const buf = (await readBytesWithLimit(res, MAX_HLS_SEGMENT_BYTES)).buffer;
       doneA++;
       reportA();
@@ -777,7 +789,10 @@ export async function downloadHlsToBlob(m3u8Url, options = {}) {
 
   // Fetch first video segment to determine container & muxing strategy
   const seg0Res = await fetchWithRange(videoPlaylist.segments[0], videoPlaylist.segmentByteRanges?.[0] || '');
-  if (!seg0Res.ok) throw new Error(`Falha ao baixar segmento (${seg0Res.status})`);
+  if (!seg0Res.ok) {
+    seg0Res.body?.cancel?.().catch(() => {});
+    throw new Error(`Falha ao baixar segmento (${seg0Res.status})`);
+  }
   const seg0Buf = (await readBytesWithLimit(seg0Res, MAX_HLS_SEGMENT_BYTES)).buffer;
   done++;
   reportProgress();
@@ -823,7 +838,7 @@ export async function downloadHlsToBlob(m3u8Url, options = {}) {
     await emitOutList(muxer.pushVideoSegment(seg0Buf));
   } else if (firstContainer === 'mpegts') {
     tsTx = createTsToFmp4Transmuxer();
-    const tx0 = tsTx.transmuxVideoTs(seg0Buf, { ignoreEmbeddedAudio: Boolean(audioPlaylist && !audioFailed) });
+    const tx0 = tsTx.transmuxVideoTs(seg0Buf, { ignoreEmbeddedAudio: Boolean(audioPlaylist) });
     if (!tx0.unsupported && tx0.videoInit && tx0.videoFragment) {
       ext = 'mp4';
       mimeType = 'video/mp4';
@@ -972,6 +987,7 @@ export async function downloadHlsToBlob(m3u8Url, options = {}) {
         done++;
         reportProgress();
         if (!aRes.ok) {
+          aRes.body?.cancel?.().catch(() => {});
           await markAudioFailed();
           continue;
         }
@@ -995,14 +1011,17 @@ export async function downloadHlsToBlob(m3u8Url, options = {}) {
         lastVideoMapKey = vMapKey;
       }
       const segRes = await fetchWithRange(videoPlaylist.segments[vIdx], videoPlaylist.segmentByteRanges?.[vIdx] || '');
-      if (!segRes.ok) throw new Error(`Falha ao baixar segmento (${segRes.status})`);
+      if (!segRes.ok) {
+        segRes.body?.cancel?.().catch(() => {});
+        throw new Error(`Falha ao baixar segmento (${segRes.status})`);
+      }
       const segBuf = (await readBytesWithLimit(segRes, MAX_HLS_SEGMENT_BYTES)).buffer;
       vIdx++;
       done++;
       reportProgress();
 
       if (useTsTransmux && tsTx && muxer) {
-        const tx = tsTx.transmuxVideoTs(segBuf, { ignoreEmbeddedAudio: Boolean(audioPlaylist && !audioFailed) });
+        const tx = tsTx.transmuxVideoTs(segBuf, { ignoreEmbeddedAudio: Boolean(audioPlaylist) });
         if (!tx.unsupported) {
           if (tx.videoInit) muxer.setVideoInit(tx.videoInit);
           if (tx.audioInit && !audioInitSet) {

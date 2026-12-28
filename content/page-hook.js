@@ -2,7 +2,34 @@
   'use strict';
 
   const HOOK_GUARD_SYM = Symbol.for('__ibx_page_hook_installed__');
-  if (typeof window !== 'undefined' && window[HOOK_GUARD_SYM] === true) return;
+  const BOOT_NONCE_SYM = Symbol.for('__ibx_boot_nonce__');
+  const BOOT_REPROBE_EVT = '__ibx_boot_reprobe__';
+  function consumeTransientBootNonce() {
+    try {
+      if (typeof window === 'undefined') return '';
+      const raw = window[BOOT_NONCE_SYM];
+      try {
+        delete window[BOOT_NONCE_SYM];
+      } catch {
+        window[BOOT_NONCE_SYM] = undefined;
+      }
+      return typeof raw === 'string' && /^[0-9a-f]{32}$/.test(raw) ? raw : '';
+    } catch {
+      return '';
+    }
+  }
+  if (typeof window !== 'undefined' && window[HOOK_GUARD_SYM] === true) {
+    const reprobeNonce = consumeTransientBootNonce();
+    if (reprobeNonce) {
+      try {
+        window.dispatchEvent(new CustomEvent(BOOT_REPROBE_EVT, { detail: reprobeNonce }));
+      } catch {
+        // ignore in locked environments
+      }
+    }
+    return;
+  }
+  const initialBootNonce = consumeTransientBootNonce();
   try {
     if (typeof window !== 'undefined') {
       Object.defineProperty(window, HOOK_GUARD_SYM, {
@@ -179,6 +206,7 @@
     bridgeToken = tok;
     origWinRemoveEventListener(BOOT_INIT_EVT, onBootInit, true);
     origWinRemoveEventListener(bootReplyEvt, onBootReply, true);
+    origWinRemoveEventListener(BOOT_REPROBE_EVT, onBootReprobe, true);
 
     origWinAddEventListener(
       bridgeInEvent,
@@ -246,17 +274,35 @@
     }
   }
 
+  function emitBootRequest(nonce = '') {
+    try {
+      const reqObj = origObjectCreate(null);
+      reqObj.replyEvent = bootReplyEvt;
+      if (nonce) reqObj.nonce = nonce;
+      origWinDispatchEvent(
+        new OrigCustomEvent(BOOT_REQ_EVT, createNullProtoEventInit(safeJsonStringify(reqObj)))
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  function onBootReprobe(ev) {
+    if (bridgeReady) return;
+    try {
+      const rawDetail = readEventDetail(ev);
+      if (typeof rawDetail !== 'string' || !/^[0-9a-f]{32}$/.test(rawDetail)) return;
+      safeStopImmediate(ev);
+      emitBootRequest(rawDetail);
+    } catch {
+      // ignore
+    }
+  }
+
   origWinAddEventListener(BOOT_INIT_EVT, onBootInit, { capture: true });
   origWinAddEventListener(bootReplyEvt, onBootReply, { capture: true });
-  try {
-    const reqObj = origObjectCreate(null);
-    reqObj.replyEvent = bootReplyEvt;
-    origWinDispatchEvent(
-      new OrigCustomEvent(BOOT_REQ_EVT, createNullProtoEventInit(safeJsonStringify(reqObj)))
-    );
-  } catch {
-    // ignore
-  }
+  origWinAddEventListener(BOOT_REPROBE_EVT, onBootReprobe, { capture: true });
+  emitBootRequest(initialBootNonce);
 
   function isXHost() {
     const h = (location.hostname || '').toLowerCase();
@@ -2115,8 +2161,36 @@
     };
   }
 
+  function findVideoElementForMseFast(ms) {
+    const ytMain = document.querySelector('video.html5-main-video');
+    if (ytMain && ytMain.readyState >= 1) return ytMain;
+    let videos = [];
+    try {
+      videos = [...document.querySelectorAll('video')].filter((v) => v && v.readyState >= 1);
+    } catch {
+      return null;
+    }
+    if (videos.length === 0) return null;
+    if (ms) {
+      const bound = videos.find((v) => {
+        if (v.srcObject && v.srcObject === ms) return true;
+        const srcKey = v.currentSrc || v.src || '';
+        return Boolean(srcKey && msByBlobUrl.has(srcKey) && unwrapMsRef(msByBlobUrl.get(srcKey)) === ms);
+      });
+      if (bound) return bound;
+    }
+    videos.sort((a, b) => {
+      const aPlaying = !a.paused && !a.ended ? 1 : 0;
+      const bPlaying = !b.paused && !b.ended ? 1 : 0;
+      if (aPlaying !== bPlaying) return bPlaying - aPlaying;
+      return ((b.videoWidth || 0) * (b.videoHeight || 0)) - ((a.videoWidth || 0) * (a.videoHeight || 0));
+    });
+    return videos[0] || null;
+  }
+
   function emitMseStreamActiveForMs(ms, force = false) {
     if (!ms) return;
+    if (!force && (isYouTubeHost() || isXHost() || isInstagramHost() || isSunoHost())) return;
     const msMeta = msTrackMap.get(ms);
     if (!msMeta) return;
     const now = Date.now();
@@ -2133,7 +2207,7 @@
       .filter((b) => b.kind === 'audio' && (b.container === 'mp4' || b.container === 'webm') && b.initBytes?.byteLength > 0)
       .sort((a, b) => b.lastAppendAt - a.lastAppendAt)[0] || null;
 
-    const videoEl = findBestVideoElementForMse();
+    const videoEl = force ? findBestVideoElementForMse() : findVideoElementForMseFast(ms);
     const width = Number(videoEl?.videoWidth) || 0;
     const height = Number(videoEl?.videoHeight) || 0;
     const rawVidDur = videoEl ? Number(videoEl.duration) : NaN;
@@ -2154,12 +2228,22 @@
     const dimKey = `${width}x${height}|${isLive ? 'L' : Math.round(durationMs / 1000)}`;
 
     if (!force && msMeta.lastActiveEmitAt > 0) {
-      if (dimKey === msMeta.lastEmittedDimKey && (now - msMeta.lastActiveEmitAt) < 12000) return;
+      if (dimKey === msMeta.lastEmittedDimKey && (msMeta.hadSegmentHints || (now - msMeta.lastActiveEmitAt) < 15000)) {
+        return;
+      }
     }
 
+    const sameDim = dimKey === msMeta.lastEmittedDimKey;
     msMeta.lastActiveEmitAt = now;
     msMeta.lastEmittedDimKey = dimKey;
     const { segmentHosts, segmentPrefixes } = collectRecentMseResourceHints();
+    if (segmentHosts.length > 0 || segmentPrefixes.length > 0) {
+      msMeta.hadSegmentHints = true;
+      msMeta.emptyHintEmits = 0;
+    } else {
+      msMeta.emptyHintEmits = sameDim ? (msMeta.emptyHintEmits || 0) + 1 : 1;
+      msMeta.hadSegmentHints = msMeta.emptyHintEmits >= 2;
+    }
     const videoHasEmbeddedAudio = /mp4a|opus|vorbis|ac-3|ec-3/i.test(videoSb.mimeType || '');
 
     emit('MSE_STREAM_ACTIVE', {

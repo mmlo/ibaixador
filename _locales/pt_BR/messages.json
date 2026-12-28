@@ -334,5 +334,1151 @@
   },
   "uiConfirmRemoveBtn": {
     "message": "Confirmar remoção"
+  },
+  "uiViewModeAria": {
+    "message": "Modo de visualização"
+  },
+  "uiSettingsAria": {
+    "message": "Configurações de download e favoritos"
+  },
+  "uiDirStatusDefault": {
+    "message": "Pasta padrão: Downloads/iBaixador/<site>/"
+  },
+  "uiToolbarFiltersAria": {
+    "message": "Filtros e ações em lote"
+  },
+  "uiCatTabsAria": {
+    "message": "Categorias de mídia"
+  },
+  "uiDownloadAllCount": {
+    "message": "Baixar todos ($1)"
+  },
+  "uiSelectedCountOne": {
+    "message": "1 item selecionado"
+  },
+  "uiSelectedCountMany": {
+    "message": "$1 itens selecionados"
+  },
+  "uiRemoveSelectedCount": {
+    "message": "Remover selecionados ($1)"
+  },
+  "uiDownloadSelectedCount": {
+    "message": "Baixar selecionados ($1)"
+  },
+  "uiProgressDownloading": {
+    "message": "Baixando $1 de $2..."
+  },
+  "uiRecFiltersAria": {
+    "message": "Filtros das Gravações"
+  },
+  "uiRecTypeTabsAria": {
+    "message": "Tipo de gravação"
+  },
+  "uiRecStorageTitle": {
+    "message": "Espaço ocupado na biblioteca interna da extensão"
+  },
+  "uiRecStorageDefault": {
+    "message": "Biblioteca: $1"
+  },
+  "uiFavFiltersAria": {
+    "message": "Filtros dos Favoritos"
+  },
+  "uiFavSiteFilterAria": {
+    "message": "Filtrar por site"
+  },
+  "uiFavTypeTabsAria": {
+    "message": "Tipo nos Favoritos"
+  },
+  "uiFavCollectionAria": {
+    "message": "Coleção"
+  },
+  "uiFavStatusAria": {
+    "message": "Status local"
+  },
+  "uiLightboxAria": {
+    "message": "Visualizador de mídia"
+  },
+  "uiLbKindDefault": {
+    "message": "Mídia"
+  },
+  "uiLiveBadge": {
+    "message": "AO VIVO"
+  },
+  "uiLbProgressDefault": {
+    "message": "Baixando em segundo plano..."
+  },
+  "uiLbQualityAria": {
+    "message": "Qualidade para download"
+  },
+  "uiLbAudioTrackAria": {
+    "message": "Canal de áudio"
+  },
+  "uiLbAudioTrackTitle": {
+    "message": "Idioma / canal de áudio para reprodução e download"
+  },
+  "uiFavCollectionPlaceholder": {
+    "message": "Geral, Tech, Referências..."
+  },
+  "uiFavTagsPlaceholder": {
+    "message": "esp32, tutorial, meme..."
+  },
+  "uiKindVideo": {
+    "message": "Vídeo"
+  },
+  "uiKindAudio": {
+    "message": "Áudio"
+  },
+  "uiKindGif": {
+    "message": "GIF"
+  },
+  "uiKindPostCapture": {
+    "message": "Captura do Post"
+  },
+  "uiKindImage": {
+    "message": "Imagem"
+  },
+  "uiCurrentPageFallback": {
+    "message": "Página atual"
+  },
+  "uiDownload": {
+    "message": "Baixar"
+  },
+  "uiDownloadAgain": {
+    "message": "Baixar de novo ↻"
+  },
+  "uiDownloadAgainShortcut": {
+    "message": "Baixar de novo ↻ (D)"
+  },
+  "uiDownloaded": {
+    "message": "Baixado ✓"
+  },
+  "uiDownloadedShortcut": {
+    "message": "Baixado ✓ (D)"
+  },
+  "uiDownloadAudio": {
+    "message": "Baixar áudio"
+  },
+  "uiDownloadAudioShortcut": {
+    "message": "Baixar áudio (D)"
+  },
+  "uiDownloading": {
+    "message": "Baixando..."
+  },
+  "uiDownloadingPct": {
+    "message": "Baixando $1%..."
+  },
+  "uiExtractingAudio": {
+    "message": "Extraindo áudio..."
+  },
+  "uiExtractingAudioPct": {
+    "message": "Extraindo $1%..."
+  },
+  "uiWaitingStream": {
+    "message": "Aguardando stream"
+  },
+  "uiBgDownloadingPct": {
+    "message": "Baixando vídeo em segundo plano ($1%)..."
+  },
+  "uiBgDownloading": {
+    "message": "Baixando vídeo em segundo plano..."
+  },
+  "uiBgDownloadingShortPct": {
+    "message": "Baixando em segundo plano ($1%)..."
+  },
+  "uiBgDownloadingShort": {
+    "message": "Baixando em segundo plano..."
+  },
+  "uiBgTrimmingPct": {
+    "message": "Recortando trecho ($1%)..."
+  },
+  "uiBgTrimming": {
+    "message": "Recortando trecho..."
+  },
+  "uiBgExtractingPct": {
+    "message": "Extraindo áudio ($1%)..."
+  },
+  "uiBgExtracting": {
+    "message": "Extraindo áudio..."
+  },
+  "uiBtnDoneTitle": {
+    "message": "Vídeo completo já baixado — clique para baixar de novo (botão direito para desmarcar)"
+  },
+  "uiBtnRunningTitle": {
+    "message": "Download já está em andamento em segundo plano"
+  },
+  "uiClearDlMarksCount": {
+    "message": "Zerar marcações \"Baixado ✓\" ($1)"
+  },
+  "uiUnmarkedToast": {
+    "message": "Marcação \"Baixado ✓\" removida deste item."
+  },
+  "uiClearDlMarksModalTitle": {
+    "message": "Zerar marcações \"Baixado ✓\"?"
+  },
+  "uiClearDlMarksModalMsg": {
+    "message": "Todos os botões verdes \"Baixado ✓\" voltarão para \"Baixar\". Nenhum arquivo salvo no seu computador ou na aba Gravações será apagado."
+  },
+  "uiClearDlMarksModalOk": {
+    "message": "Zerar marcações"
+  },
+  "uiClearDlMarksToast": {
+    "message": "Marcações de \"Baixado ✓\" zeradas."
+  },
+  "uiDirStatusNoPicker": {
+    "message": "Pasta $1: Downloads/$2 (personalize a subpasta abaixo ou ative \"Perguntar onde salvar\")"
+  },
+  "uiDirStatusCustom": {
+    "message": "Pasta no PC: $1/$2"
+  },
+  "uiDirStatusDefaultBrowser": {
+    "message": "Padrão $1: Downloads/$2"
+  },
+  "uiDefaultCollection": {
+    "message": "Geral"
+  },
+  "uiAudioOnlyM4aLabel": {
+    "message": "🎵 Somente Áudio (M4A)"
+  },
+  "uiVideoHeightLabel": {
+    "message": "Vídeo ($1p)"
+  },
+  "uiVideoHlsMp4Label": {
+    "message": "Vídeo MP4 (HLS)"
+  },
+  "uiVideoMp4Label": {
+    "message": "Vídeo MP4"
+  },
+  "uiAudioToast": {
+    "message": "Áudio: $1"
+  },
+  "uiOpenUrlFallback": {
+    "message": "Sem URL disponível para copiar."
+  },
+  "uiCopyUrlOk": {
+    "message": "URL copiada para a área de transferência."
+  },
+  "uiCopyUrlErr": {
+    "message": "Não foi possível copiar a URL."
+  },
+  "uiFavoritedBtn": {
+    "message": "★ Nos Favoritos"
+  },
+  "uiFavSavedToast": {
+    "message": "Salvo nos Favoritos ★"
+  },
+  "uiFavRemovedToast": {
+    "message": "Removido dos Favoritos."
+  },
+  "uiPageFavSavedToast": {
+    "message": "Página salva nos Favoritos ★"
+  },
+  "uiFavUpdatedToast": {
+    "message": "Favorito atualizado."
+  },
+  "uiFavBatchSavedToast": {
+    "message": "$1 itens salvos nos Favoritos ★"
+  },
+  "uiFavSaveErr": {
+    "message": "Falha ao favoritar itens."
+  },
+  "uiFavUpdateErr": {
+    "message": "Falha ao atualizar favorito."
+  },
+  "uiRemoveGalleryTitleOne": {
+    "message": "Remover item da galeria?"
+  },
+  "uiRemoveGalleryTitleMany": {
+    "message": "Remover $1 itens da galeria?"
+  },
+  "uiRemoveSelectedTitle": {
+    "message": "Remover $1 selecionados?"
+  },
+  "uiRemoveDownloadedTitle": {
+    "message": "Remover $1 itens já baixados?"
+  },
+  "uiRemoveCapturesTitle": {
+    "message": "Remover $1 capturas de post?"
+  },
+  "uiRemoveGalleryMsgOne": {
+    "message": "Este item será removido da galeria atual (seus favoritos e arquivos já salvos no disco não são apagados)."
+  },
+  "uiRemoveGalleryMsgMany": {
+    "message": "$1 itens serão removidos da galeria atual (favoritos e arquivos no disco não são apagados)."
+  },
+  "uiRemoveGalleryOkOne": {
+    "message": "Remover item"
+  },
+  "uiRemoveGalleryOkMany": {
+    "message": "Remover ($1)"
+  },
+  "uiRemovedGalleryOne": {
+    "message": "Item removido da galeria."
+  },
+  "uiRemovedGalleryMany": {
+    "message": "$1 itens removidos da galeria."
+  },
+  "uiCaptureStartToast": {
+    "message": "Capturando post do X.com..."
+  },
+  "uiCaptureFailToast": {
+    "message": "Não foi possível capturar o post."
+  },
+  "uiCaptureDoneToast": {
+    "message": "Captura do post concluída e adicionada à galeria!"
+  },
+  "uiRescannedToast": {
+    "message": "Página reescaneada."
+  },
+  "uiRescanFailToast": {
+    "message": "Falha ao reescanear a página."
+  },
+  "uiSidepanelUnavailable": {
+    "message": "Painel lateral indisponível nesta versão do $1."
+  },
+  "uiSidepanelOpenFail": {
+    "message": "Não foi possível abrir o painel lateral."
+  },
+  "uiDirConfiguredToast": {
+    "message": "Pasta configurada: $1"
+  },
+  "uiResetDirToast": {
+    "message": "Voltando para a pasta Downloads padrão do $1."
+  },
+  "uiPickDirHintToast": {
+    "message": "Clique em \"Escolher pasta no PC\" para selecionar o diretório."
+  },
+  "uiImportFavsHintToast": {
+    "message": "Clique em \"Importar JSON\" para selecionar o arquivo de backup."
+  },
+  "uiFavExportedToast": {
+    "message": "Favoritos exportados em JSON."
+  },
+  "uiFavExportFailToast": {
+    "message": "Falha ao exportar favoritos."
+  },
+  "uiFavImportTooBig": {
+    "message": "Arquivo JSON muito grande (máx. 25 MB)."
+  },
+  "uiFavImportedToast": {
+    "message": "$1 favoritos importados com sucesso."
+  },
+  "uiBatchCancelledToast": {
+    "message": "Lote cancelado ($1 baixados)."
+  },
+  "uiBatchDoneToast": {
+    "message": "Concluído: $1 de $2 baixados."
+  },
+  "uiBatchStartFailToast": {
+    "message": "Não foi possível iniciar o download em lote."
+  },
+  "uiBatchNoMediaToast": {
+    "message": "Nenhuma mídia pronta para download."
+  },
+  "uiRecSavedToast": {
+    "message": "Gravação salva em Gravações: $1"
+  },
+  "uiRecFailToast": {
+    "message": "Falha na gravação do stream."
+  },
+  "uiOpFailToast": {
+    "message": "Operação falhou."
+  },
+  "uiInitFailToast": {
+    "message": "Falha ao inicializar a galeria."
+  },
+  "uiMseOnlyDlHint": {
+    "message": "Use o botão \"● Gravar\" para salvar este vídeo enquanto ele toca na aba."
+  },
+  "uiAlreadyDownloadingToast": {
+    "message": "Este vídeo já está sendo baixado em segundo plano."
+  },
+  "uiMediaUrlMissing": {
+    "message": "URL da mídia indisponível."
+  },
+  "uiYtLiveNoticeToast": {
+    "message": "Este vídeo é uma transmissão ao vivo — use o botão ● Gravar."
+  },
+  "uiYtLoadFail": {
+    "message": "Não foi possível obter os streams deste vídeo."
+  },
+  "uiYtTabClipHint": {
+    "message": "$1 Use ● Trecho ou ✂ Recortar para gravar direto do player da aba."
+  },
+  "uiSaveVideoFail": {
+    "message": "Falha ao salvar o vídeo baixado."
+  },
+  "uiBlobReadFail": {
+    "message": "Não foi possível ler URL blob da página."
+  },
+  "uiBlobInvalidId": {
+    "message": "Identificador de blob temporário inválido."
+  },
+  "uiBlobEmpty": {
+    "message": "Arquivo blob temporário vazio."
+  },
+  "uiHlsDlFail": {
+    "message": "Falha no download HLS."
+  },
+  "uiExtractAudioFail": {
+    "message": "Falha ao extrair áudio M4A deste vídeo."
+  },
+  "uiAudioExtractedToast": {
+    "message": "Áudio extraído e salvo com sucesso!"
+  },
+  "uiStartDlFail": {
+    "message": "Falha ao iniciar download."
+  },
+  "uiInvalidMediaData": {
+    "message": "Dados de áudio inválidos."
+  },
+  "uiSunoNoId": {
+    "message": "Faixa do Suno sem identificador."
+  },
+  "uiSunoLoadFail": {
+    "message": "Não foi possível carregar esta faixa do Suno."
+  },
+  "uiSunoTmpFail": {
+    "message": "Falha ao ler faixa de áudio do armazenamento temporário."
+  },
+  "uiSaveFileFail": {
+    "message": "Falha ao salvar arquivo."
+  },
+  "uiYtInvalidItem": {
+    "message": "Item inválido."
+  },
+  "uiYtNoId": {
+    "message": "ID de vídeo do YouTube não encontrado."
+  },
+  "uiYtLoadVideoFail": {
+    "message": "Não foi possível carregar este vídeo do YouTube."
+  },
+  "uiYtCommFail": {
+    "message": "Falha de comunicação."
+  },
+  "uiYtLiveStream": {
+    "message": "Transmissão ao vivo."
+  },
+  "uiCardOpenLabel": {
+    "message": "Abrir $1"
+  },
+  "uiCardSelectLabel": {
+    "message": "Selecionar $1"
+  },
+  "uiCardQualityAria": {
+    "message": "Qualidade do vídeo"
+  },
+  "uiCardFavAdd": {
+    "message": "Salvar nos Favoritos"
+  },
+  "uiCardFavRemove": {
+    "message": "Remover dos Favoritos"
+  },
+  "uiCardRemoveGallery": {
+    "message": "Remover da galeria"
+  },
+  "uiCtxFirefoxPerm": {
+    "message": "No Firefox, autorize o acesso aos sites para detectar mídias automaticamente em todas as páginas."
+  },
+  "uiCtxFirefoxAllow": {
+    "message": "Permitir acesso aos sites"
+  },
+  "uiCtxFirefoxDenied": {
+    "message": "Permissão não concedida. Autorize em about:addons para detecção automática."
+  },
+  "uiCtxUnresolved": {
+    "message": "Alguns vídeos ainda não expuseram o MP4 direto. Recarregue a aba de origem ou reproduza o vídeo para capturar."
+  },
+  "uiCtxReloadTab": {
+    "message": "Recarregar aba"
+  },
+  "uiCtxReloadingToast": {
+    "message": "Recarregando aba para capturar streams..."
+  },
+  "uiCtxSunoNotice": {
+    "message": "Algumas faixas do Suno não puderam ser carregadas. Dê play nas faixas ou reescaneie a página."
+  },
+  "uiCtxXVideosTab": {
+    "message": "Perfil @$1 na aba Vídeos. Fotos já vistas permanecem acumuladas aqui."
+  },
+  "uiCtxXPhotosTab": {
+    "message": "Perfil @$1 na aba Fotos. Alterne para Vídeos para carregar os vídeos deste perfil."
+  },
+  "uiCtxXOpenPhotos": {
+    "message": "Abrir aba Fotos no X"
+  },
+  "uiCtxXOpenVideos": {
+    "message": "Abrir aba Vídeos no X"
+  },
+  "uiCtxXOpeningPhotos": {
+    "message": "Abrindo Fotos no X..."
+  },
+  "uiCtxXOpeningVideos": {
+    "message": "Abrindo Vídeos no X..."
+  },
+  "uiFallbackWatchLive": {
+    "message": "Assistir ao vivo"
+  },
+  "uiFallbackHls": {
+    "message": "Stream HLS (.m3u8)"
+  },
+  "uiFallbackNoThumb": {
+    "message": "Sem miniatura"
+  },
+  "uiFallbackAudio": {
+    "message": "Áudio"
+  },
+  "uiFallbackNoPreview": {
+    "message": "Sem prévia"
+  },
+  "uiCardBadgeSaving": {
+    "message": "SALVANDO"
+  },
+  "uiCardBadgeRecording": {
+    "message": "● GRAVANDO"
+  },
+  "uiCardBtnFinalizing": {
+    "message": "Finalizando..."
+  },
+  "uiCardBtnStopTime": {
+    "message": "■ Parar $1"
+  },
+  "uiCardBtnRecordLive": {
+    "message": "● Gravar live"
+  },
+  "uiCardBtnRecord": {
+    "message": "● Gravar"
+  },
+  "uiCardBtnStopTitle": {
+    "message": "Parar gravação ($1)"
+  },
+  "uiCardBtnActiveTitle": {
+    "message": "Já existe uma gravação ativa nesta aba"
+  },
+  "uiCardBtnRecordLiveTitle": {
+    "message": "Gravar transmissão ao vivo"
+  },
+  "uiCardBtnRecordMseTitle": {
+    "message": "Gravar em tempo real enquanto o vídeo toca na aba (qualidade original)"
+  },
+  "uiCardBtnOpenInTab": {
+    "message": "Abrir na aba"
+  },
+  "uiCardBtnOpenInTabTitle": {
+    "message": "Abrir este vídeo na aba para reproduzir e gravar"
+  },
+  "uiCardOpeningInTabToast": {
+    "message": "Abrindo vídeo na aba para poder gravar..."
+  },
+  "uiCardBtnClipCount": {
+    "message": "● Trecho ($1)"
+  },
+  "uiCardBtnClip": {
+    "message": "● Trecho"
+  },
+  "uiCardBtnStopClipTitle": {
+    "message": "Parar gravação de trecho ($1)"
+  },
+  "uiCardBtnClipSavedTitleOne": {
+    "message": "1 trecho salvo na aba Gravações — clique para gravar outro trecho"
+  },
+  "uiCardBtnClipSavedTitleMany": {
+    "message": "$1 trechos salvos na aba Gravações — clique para gravar outro trecho"
+  },
+  "uiCardBtnClipTitle": {
+    "message": "Gravar apenas o trecho em reprodução"
+  },
+  "uiEmptyUnsupportedTitle": {
+    "message": "Página não suportada"
+  },
+  "uiEmptyUnsupportedDesc": {
+    "message": "Abra uma página HTTP/HTTPS comum para listar e baixar mídias."
+  },
+  "uiEmptyNoMediaTitle": {
+    "message": "Nenhuma mídia encontrada ainda"
+  },
+  "uiEmptyNoMediaDesc": {
+    "message": "Role a página para carregar imagens ou vídeos e clique em Reescanear."
+  },
+  "uiEmptyFilteredTitle": {
+    "message": "Nenhum item nesta categoria ou filtro"
+  },
+  "uiEmptyFilteredDesc": {
+    "message": "Tente alternar para Todos, limpar a busca ou desmarcar \"Ocultar baixados\"."
+  },
+  "uiAllSitesCount": {
+    "message": "Todos os sites ($1)"
+  },
+  "uiFavOpenLink": {
+    "message": "Abrir ↗"
+  },
+  "uiFavFolder": {
+    "message": "Pasta"
+  },
+  "uiFavShowInFolderTitle": {
+    "message": "Mostrar arquivo na pasta"
+  },
+  "uiFavEdit": {
+    "message": "Editar"
+  },
+  "uiFavDeleteTitle": {
+    "message": "Remover dos Favoritos?"
+  },
+  "uiFavDeleteMsg": {
+    "message": "\"$1\" será removido da sua lista de Favoritos (arquivos já baixados no disco não são apagados)."
+  },
+  "uiFavDeleteOk": {
+    "message": "Remover favorito"
+  },
+  "uiFavThisItem": {
+    "message": "Este item"
+  },
+  "uiRecActiveSavingClip": {
+    "message": "Salvando trecho..."
+  },
+  "uiRecActiveFinalizing": {
+    "message": "Finalizando gravação..."
+  },
+  "uiRecActiveRecordingClip": {
+    "message": "Gravando trecho agora"
+  },
+  "uiRecActiveRecordingLive": {
+    "message": "Gravando live agora"
+  },
+  "uiRecBtnSaving": {
+    "message": "Salvando..."
+  },
+  "uiRecBtnStopSave": {
+    "message": "■ Parar e salvar"
+  },
+  "uiRecTodayTime": {
+    "message": "Hoje, $1"
+  },
+  "uiRecYesterdayTime": {
+    "message": "Ontem, $1"
+  },
+  "uiRecPreparing": {
+    "message": "Preparando..."
+  },
+  "uiRecExportingToast": {
+    "message": "Salvando cópia: $1"
+  },
+  "uiRecExportFail": {
+    "message": "Falha ao exportar gravação."
+  },
+  "uiRecCopySaveFail": {
+    "message": "Falha ao salvar cópia da gravação."
+  },
+  "uiRecFileNotFound": {
+    "message": "Arquivo original não encontrado na biblioteca ou no disco."
+  },
+  "uiRecStoragePc": {
+    "message": "Biblioteca: Pasta no PC"
+  },
+  "uiRecEmptyFilterTitle": {
+    "message": "Nenhuma gravação encontrada com esse filtro"
+  },
+  "uiRecEmptyFilterDesc": {
+    "message": "Limpe a busca ou alterne entre Todas, Lives e Trechos."
+  },
+  "uiRecBadgeClip": {
+    "message": "TRECHO"
+  },
+  "uiRecBadgeVideo": {
+    "message": "VÍDEO"
+  },
+  "uiRecBadgeAudio": {
+    "message": "ÁUDIO"
+  },
+  "uiRecWatch": {
+    "message": "▶ Assistir"
+  },
+  "uiRecCopyTitle": {
+    "message": "Salvar uma nova cópia deste vídeo"
+  },
+  "uiRecDeleteAria": {
+    "message": "Excluir gravação da biblioteca"
+  },
+  "uiRecDeleteTitle": {
+    "message": "Excluir gravação da biblioteca?"
+  },
+  "uiRecDeleteMsg": {
+    "message": "\"$1\" será removida da aba Gravações$2. O arquivo já salvo na sua pasta Downloads/PC não será apagado."
+  },
+  "uiRecDeleteFreed": {
+    "message": " e libera $1 da extensão"
+  },
+  "uiRecDeleteOk": {
+    "message": "Excluir"
+  },
+  "uiRecDeletedToast": {
+    "message": "Gravação removida da biblioteca."
+  },
+  "uiRecClearTitle": {
+    "message": "Limpar $1 gravações da biblioteca?"
+  },
+  "uiRecClearMsg": {
+    "message": "Isso vai limpar toda a aba Gravações$1. Os arquivos já salvos na sua pasta Downloads ou na pasta personalizada do PC não serão apagados."
+  },
+  "uiRecClearFreed": {
+    "message": " e liberar $1 de espaço interno"
+  },
+  "uiRecClearedToast": {
+    "message": "Biblioteca de gravações limpa."
+  },
+  "uiRecNotReadyToast": {
+    "message": "Gravação ainda não disponível na biblioteca."
+  },
+  "uiRecPlayAria": {
+    "message": "Reproduzir $1"
+  },
+  "uiRecKindClip": {
+    "message": "Trecho gravado"
+  },
+  "uiRecKindAudio": {
+    "message": "Áudio gravado"
+  },
+  "uiRecKindVideo": {
+    "message": "Gravação"
+  },
+  "uiRecUntitled": {
+    "message": "gravação"
+  },
+  "uiRecSaveCopyShortcut": {
+    "message": "Salvar cópia (D)"
+  },
+  "uiRecDeleteBtn": {
+    "message": "Excluir"
+  },
+  "uiLbLoadingRec": {
+    "message": "Carregando gravação..."
+  },
+  "uiLbShowFolder": {
+    "message": "Mostrar na pasta"
+  },
+  "uiLbFileMissing": {
+    "message": "Arquivo não encontrado no disco"
+  },
+  "uiLbFileMovedHint": {
+    "message": "O arquivo pode ter sido movido da pasta original."
+  },
+  "uiLbPermPopupBtn": {
+    "message": "Abrir em tela cheia para autorizar pasta"
+  },
+  "uiLbPermPopupHint": {
+    "message": "O navegador exige permissão de leitura após reiniciar — abra em tela cheia para autorizar."
+  },
+  "uiLbPermRetryBtn": {
+    "message": "Autorizar acesso à pasta"
+  },
+  "uiLbPermRetryHint": {
+    "message": "Clique para autorizar leitura da pasta no PC e reproduzir esta gravação."
+  },
+  "uiLbOpenRecFail": {
+    "message": "Não foi possível abrir esta gravação"
+  },
+  "uiLbLoadingPlayer": {
+    "message": "Carregando player..."
+  },
+  "uiLbRecordClipNow": {
+    "message": "● Gravar trecho agora"
+  },
+  "uiLbRecordClipHint": {
+    "message": "Captura direta pelo player da aba — grave agora ou recorte Início/Fim abaixo"
+  },
+  "uiLbRetryPlayer": {
+    "message": "▶ Tentar carregar player"
+  },
+  "uiLbLoadVideoFail": {
+    "message": "Não foi possível carregar este vídeo"
+  },
+  "uiLbRecordThisVideo": {
+    "message": "● Gravar este vídeo"
+  },
+  "uiLbRecordMseHint": {
+    "message": "Grava enquanto o vídeo toca na aba — ou defina Início/Fim abaixo"
+  },
+  "uiLbOpenTabToRecord": {
+    "message": "Abrir na aba para gravar"
+  },
+  "uiLbAudioRetry": {
+    "message": "Falha ao carregar o áudio — clique para tentar de novo"
+  },
+  "uiLbOpenOriginalTab": {
+    "message": "Abrir na aba original"
+  },
+  "uiLbBlobOriginHint": {
+    "message": "Vídeos blob: pertencem à aba original e não podem ser reproduzidos diretamente no visualizador."
+  },
+  "uiLbTrimStart": {
+    "message": "Início"
+  },
+  "uiLbTrimEnd": {
+    "message": "Fim"
+  },
+  "uiLbTrimTimeTitle": {
+    "message": "Tempo (MM:SS ou HH:MM:SS)"
+  },
+  "uiLbTrimNowStart": {
+    "message": "[ Agora"
+  },
+  "uiLbTrimNowStartTitle": {
+    "message": "Usar tempo atual do vídeo na aba como início"
+  },
+  "uiLbTrimNowEnd": {
+    "message": "Agora ]"
+  },
+  "uiLbTrimNowEndTitle": {
+    "message": "Usar tempo atual do vídeo na aba como fim"
+  },
+  "uiLbTrimStopRec": {
+    "message": "■ Parar gravação"
+  },
+  "uiLbTrimRecordFromTab": {
+    "message": "✂ Gravar trecho pela aba"
+  },
+  "uiLbTrimRange": {
+    "message": "Trecho: $1"
+  },
+  "uiLbTrimInvalid": {
+    "message": "Trecho inválido"
+  },
+  "uiLbTrimStarting": {
+    "message": "Iniciando..."
+  },
+  "uiLbTrimStartedToast": {
+    "message": "Gravando trecho pelo player da aba (para automaticamente em $1)."
+  },
+  "uiLbTrimStartFail": {
+    "message": "Falha ao iniciar gravação do trecho."
+  },
+  "uiLbTrimPreview": {
+    "message": "▶ Ver trecho"
+  },
+  "uiLbTrimPreviewTitle": {
+    "message": "Reproduzir somente do início ao fim marcados"
+  },
+  "uiLbTrimCutDownload": {
+    "message": "✂ Baixar trecho"
+  },
+  "uiLbTrimToggleLabel": {
+    "message": "✂ Recortar"
+  },
+  "uiLbTrimToggleVideoTitle": {
+    "message": "Recortar e baixar apenas um trecho do vídeo"
+  },
+  "uiLbTrimToggleVideoAria": {
+    "message": "Recortar trecho do vídeo"
+  },
+  "uiLbTrimToggleAudioTitle": {
+    "message": "Recortar e baixar apenas um trecho do áudio"
+  },
+  "uiLbTrimToggleAudioAria": {
+    "message": "Recortar trecho do áudio"
+  },
+  "uiLbTrimHandleStartTitle": {
+    "message": "Arrastar início do recorte"
+  },
+  "uiLbTrimHandleEndTitle": {
+    "message": "Arrastar fim do recorte"
+  },
+  "uiLbTrimAvailableHint": {
+    "message": "Recorte disponível para vídeos MP4, HLS VOD, YouTube e gravações MP4."
+  },
+  "uiLbTrimDoneToast": {
+    "message": "Trecho salvo em Gravações: $1"
+  },
+  "uiLbTrimCutFail": {
+    "message": "Falha ao recortar trecho."
+  },
+  "uiLbTrimAudioCutFail": {
+    "message": "Falha ao recortar áudio."
+  },
+  "uiLbTrimMarkStartKeyTitle": {
+    "message": "Marcar tempo atual como início (I)"
+  },
+  "uiLbTrimMarkEndKeyTitle": {
+    "message": "Marcar tempo atual como fim (O)"
+  },
+  "uiPlayerPlayPauseTitle": {
+    "message": "Play / Pause (Espaço ou K)"
+  },
+  "uiPlayerPlayPauseAria": {
+    "message": "Reproduzir ou pausar"
+  },
+  "uiPlayerStopTitle": {
+    "message": "Stop (parar e voltar ao início)"
+  },
+  "uiPlayerStopAria": {
+    "message": "Parar reprodução"
+  },
+  "uiPlayerStopAudioTitle": {
+    "message": "Parar"
+  },
+  "uiPlayerBackTitle": {
+    "message": "Voltar segundos (J ou Shift+←)"
+  },
+  "uiPlayerBackAudioTitle": {
+    "message": "Voltar segundos (J)"
+  },
+  "uiPlayerBackAria": {
+    "message": "Voltar $1 segundos"
+  },
+  "uiPlayerStepAria": {
+    "message": "Salto em segundos"
+  },
+  "uiPlayerFwdTitle": {
+    "message": "Avançar segundos (L ou Shift+→)"
+  },
+  "uiPlayerFwdAudioTitle": {
+    "message": "Avançar segundos (L)"
+  },
+  "uiPlayerFwdAria": {
+    "message": "Avançar $1 segundos"
+  },
+  "uiPlayerProgressVideoAria": {
+    "message": "Progresso do vídeo"
+  },
+  "uiPlayerProgressAudioAria": {
+    "message": "Progresso do áudio"
+  },
+  "uiPlayerSpeedTitle": {
+    "message": "Velocidade de reprodução"
+  },
+  "uiPlayerMuteTitle": {
+    "message": "Mudo / Som (M)"
+  },
+  "uiPlayerMuteAria": {
+    "message": "Silenciar ou ativar som"
+  },
+  "uiPlayerVolumeAria": {
+    "message": "Volume"
+  },
+  "uiPlayerMutedText": {
+    "message": "Sem som"
+  },
+  "uiPlayerFsTitle": {
+    "message": "Tela cheia (F)"
+  },
+  "uiPlayerFsAria": {
+    "message": "Tela cheia"
+  },
+  "uiPlayerConnecting": {
+    "message": "● CONECTANDO"
+  },
+  "uiPlayerLoadingStream": {
+    "message": "Carregando stream..."
+  },
+  "uiPlayerReconnect": {
+    "message": "↻ Reconectar"
+  },
+  "uiPlayerReconnectTitle": {
+    "message": "Reconectar à transmissão ao vivo"
+  },
+  "uiPlayerAudioTrackNum": {
+    "message": "Áudio $1"
+  },
+  "uiPlayerAudioTempFail": {
+    "message": "Faixa de áudio temporariamente indisponível para prévia."
+  },
+  "uiPlayerAudioDirectFail": {
+    "message": "Não foi possível reproduzir esta faixa de áudio diretamente."
+  },
+  "uiPlayerStopSaveLive": {
+    "message": "■ Parar e salvar gravação"
+  },
+  "uiPlayerRecordLive": {
+    "message": "● Gravar transmissão ao vivo"
+  },
+  "uiPlayerLiveTabHint": {
+    "message": "Transmissão reproduzindo na aba — grava na qualidade original com áudio"
+  },
+  "uiPlayerReconnectInterrupted": {
+    "message": "Conexão interrompida — reconectar"
+  },
+  "uiPlayerRetryPlayback": {
+    "message": "Falha ao reproduzir vídeo — clique para tentar novamente"
+  },
+  "uiPlayerStreamErr": {
+    "message": "Erro ao reproduzir stream"
+  },
+  "uiPlayerLoadVideoErr": {
+    "message": "Erro ao carregar vídeo"
+  },
+  "uiPlayerAudioOnlyReconnect": {
+    "message": "Playlist apenas de áudio — clique em Reconectar"
+  },
+  "uiPlayerFindingStream": {
+    "message": "Buscando stream ativo..."
+  },
+  "uiPlayerStreamHttpErr": {
+    "message": "Stream indisponível (HTTP $1) — reconectar"
+  },
+  "uiPlayerStreamFail": {
+    "message": "Falha no stream ($1) — reconectar"
+  },
+  "uiPlayerHttpLoadingErr": {
+    "message": "Erro HTTP $1 ao carregar stream..."
+  },
+  "uiPlayerCoverAlt": {
+    "message": "Capa da música"
+  },
+  "uiPlayerUntitledAudio": {
+    "message": "Faixa de áudio"
+  },
+  "uiClipSavingShort": {
+    "message": "Salvando trecho..."
+  },
+  "uiClipFinalizing": {
+    "message": "Finalizando gravação..."
+  },
+  "uiClipRecordingShort": {
+    "message": "Gravando trecho"
+  },
+  "uiClipRecordingLive": {
+    "message": "Gravando live"
+  },
+  "uiClipDirectDisk": {
+    "message": "• Salvando direto no disco$1"
+  },
+  "uiClipOriginalQual": {
+    "message": "• Qualidade original"
+  },
+  "uiClipOrigVideoAudio": {
+    "message": "• Qualidade original (Vídeo + Áudio)"
+  },
+  "uiClipVideoAudio": {
+    "message": "• Vídeo + Áudio"
+  },
+  "uiClipVideoOnly": {
+    "message": "• Vídeo"
+  },
+  "uiClipTabAudio": {
+    "message": "• Áudio da aba$1"
+  },
+  "uiClipTabCapture": {
+    "message": "• Captura da aba$1"
+  },
+  "uiClipStopsAt": {
+    "message": " • Para em $1"
+  },
+  "uiClipSavedLabel": {
+    "message": "Trecho salvo: $1"
+  },
+  "uiClipRecSavedLabel": {
+    "message": "Gravação salva: $1"
+  },
+  "uiClipWatchNow": {
+    "message": "▶ Assistir agora"
+  },
+  "uiClipNewClip": {
+    "message": "● Novo trecho"
+  },
+  "uiClipRecordAgain": {
+    "message": "● Gravar novamente"
+  },
+  "uiClipTabVideoLabel": {
+    "message": "Vídeo na aba: $1"
+  },
+  "uiClipMseVodHint": {
+    "message": "Grava em tempo real enquanto o vídeo toca na aba."
+  },
+  "uiClipVodPartHint": {
+    "message": "Quer salvar só uma parte? Clique em Gravar trecho enquanto o momento toca."
+  },
+  "uiClipRecordVideo": {
+    "message": "● Gravar vídeo"
+  },
+  "uiClipRecordClip": {
+    "message": "● Gravar trecho"
+  },
+  "uiClipRecordClipCount": {
+    "message": "● Gravar trecho ($1)"
+  },
+  "uiClipRecordClipTitle": {
+    "message": "Gravar apenas um trecho enquanto o vídeo toca"
+  },
+  "uiClipRecordClipSavedTitleOne": {
+    "message": "1 trecho salvo na aba Gravações — clique para gravar outro trecho"
+  },
+  "uiClipRecordClipSavedTitleMany": {
+    "message": "$1 trechos salvos na aba Gravações — clique para gravar outro trecho"
+  },
+  "uiClipLiveBadgeRecording": {
+    "message": "● GRAVANDO • $1"
+  },
+  "uiClipLiveBadgeClipRecording": {
+    "message": "● GRAVANDO TRECHO • $1"
+  },
+  "uiClipStopWithStats": {
+    "message": "■ Parar ($1)"
+  },
+  "uiClipLiveRecordNotice": {
+    "message": "Este vídeo é uma transmissão ao vivo — use Gravar live."
+  },
+  "uiClipPrepFail": {
+    "message": "Não foi possível preparar o recorte deste vídeo."
+  },
+  "uiClipInvalidRange": {
+    "message": "Intervalo de recorte inválido (mínimo 0,5s)."
+  },
+  "uiClipActiveExists": {
+    "message": "Já existe uma gravação ativa nesta aba. Pare-a antes de iniciar outra."
+  },
+  "uiClipOpenTabToClip": {
+    "message": "Abra este vídeo na aba e dê play para gravar o trecho pelo player."
+  },
+  "uiClipStartTabClipFail": {
+    "message": "Não foi possível iniciar a gravação do trecho na aba."
+  },
+  "uiClipFileMissing": {
+    "message": "Arquivo da gravação não encontrado para recorte."
+  },
+  "uiClipAudioMissing": {
+    "message": "Arquivo de áudio não encontrado."
+  },
+  "uiClipAudioEmpty": {
+    "message": "Áudio da página vazio."
+  },
+  "uiClipAudioDownloadFail": {
+    "message": "Falha ao baixar áudio para recorte (HTTP $1)."
+  },
+  "uiClipAudioSavedToast": {
+    "message": "Trecho de áudio salvo: $1"
+  },
+  "uiClipUseTrimHint": {
+    "message": "Use \"Recortar\" (✂) ou abra o vídeo na aba original para gravar."
+  },
+  "uiClipStartingPlayerToast": {
+    "message": "Gravando trecho do player — clique em \"Parar\" quando terminar."
+  },
+  "uiClipStartingTabToast": {
+    "message": "Gravando trecho da aba — clique em \"Parar e salvar\" quando terminar."
+  },
+  "uiClipDirectUnavailable": {
+    "message": "Download direto indisponível neste vídeo. Abra-o na aba para gravar pelo player."
+  },
+  "uiClipStreamUrlMissing": {
+    "message": "URL do stream indisponível para gravação."
+  },
+  "uiClipStartFail": {
+    "message": "Não foi possível iniciar a gravação."
+  },
+  "uiClipStartedMseToast": {
+    "message": "Gravação iniciada em qualidade original (pode fechar o popup)."
+  },
+  "uiClipStartedBgToast": {
+    "message": "Gravação iniciada em segundo plano (pode fechar o popup)."
+  },
+  "uiClipStartedMutedToast": {
+    "message": "Gravando pela aba. Dica: ative o som no player para gravar áudio."
+  },
+  "uiClipStartedAudioToast": {
+    "message": "Gravando áudio direto do player da aba — clique em \"Parar e salvar\" quando terminar."
+  },
+  "uiClipStartedTabToast": {
+    "message": "Gravando trecho direto do player da aba — clique em \"Parar e salvar\" quando terminar."
+  },
+  "uiClipStopFail": {
+    "message": "Não foi possível parar a gravação."
   }
 }

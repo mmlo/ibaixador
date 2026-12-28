@@ -5,6 +5,7 @@ import {
   parseBoxes,
   parseInitSegment,
   readFragmentDecodeTime,
+  readFragmentDecodeTimeForTrack,
   readFragmentDurationTicks,
   readFragmentTrackIds,
   shiftFragmentDecodeTime,
@@ -250,11 +251,12 @@ function createSharedTimelineNormalizer() {
   let rebaseEpoch = 0;
   let lastRebaseTargetRawSec = null;
   let embeddedAudioOrigTrackId = null;
+  let primaryVideoOrigTrackId = null;
   const MAX_SEEN_KEYS = 512;
   let muxedTrackTimescales = null;
   const tracks = {
-    video: { timescale: 0, defaultSampleDuration: 0, prevRawTicks: null, nextExpectedSec: 0, lastEmittedStartSec: null, lastEmittedEndSec: null, epoch: 0, seenFingerprints: new Map() },
-    audio: { timescale: 0, defaultSampleDuration: 0, prevRawTicks: null, nextExpectedSec: 0, lastEmittedStartSec: null, lastEmittedEndSec: null, epoch: 0, seenFingerprints: new Map() },
+    video: { timescale: 0, defaultSampleDuration: 0, prevRawTicks: null, nextExpectedSec: 0, lastEmittedStartSec: null, lastEmittedEndSec: null, justReceivedInit: false, epoch: 0, seenFingerprints: new Map() },
+    audio: { timescale: 0, defaultSampleDuration: 0, prevRawTicks: null, nextExpectedSec: 0, lastEmittedStartSec: null, lastEmittedEndSec: null, justReceivedInit: false, epoch: 0, seenFingerprints: new Map() },
   };
 
   function rememberFingerprint(map, key, hash) {
@@ -275,15 +277,22 @@ function createSharedTimelineNormalizer() {
       const t = tracks[kind];
       if (!t || !initBytes) return;
       if (t.prevRawTicks !== null) {
-        t.lastEmittedStartSec = null;
-        t.lastEmittedEndSec = null;
+        t.justReceivedInit = true;
       }
       try {
         const parsed = parseInitSegment(initBytes);
         if (parsed?.timescale > 0) {
+          if (t.timescale > 0 && parsed.timescale !== t.timescale) {
+            if (t.prevRawTicks !== null) {
+              t.prevRawTicks =
+                (t.prevRawTicks * BigInt(parsed.timescale) + BigInt(t.timescale) / 2n) / BigInt(t.timescale);
+            }
+            t.seenFingerprints.clear();
+          }
           t.timescale = parsed.timescale;
         }
         if (kind === 'video') {
+          primaryVideoOrigTrackId = parsed?.origTrackId > 0 ? parsed.origTrackId : null;
           if (parsed?.embeddedAudio?.timescale > 0 && parsed.embeddedAudio.origTrackId > 0) {
             embeddedAudioOrigTrackId = parsed.embeddedAudio.origTrackId;
             muxedTrackTimescales = new Map();
@@ -292,11 +301,19 @@ function createSharedTimelineNormalizer() {
             }
             muxedTrackTimescales.set(parsed.embeddedAudio.origTrackId, parsed.embeddedAudio.timescale);
             if (tracks.audio.prevRawTicks !== null) {
-              tracks.audio.lastEmittedStartSec = null;
-              tracks.audio.lastEmittedEndSec = null;
+              tracks.audio.justReceivedInit = true;
             }
-            if (!tracks.audio.timescale) tracks.audio.timescale = parsed.embeddedAudio.timescale;
-            if (!tracks.audio.defaultSampleDuration && parsed.embeddedAudio.defaultSampleDuration > 0) {
+            if (tracks.audio.timescale > 0 && parsed.embeddedAudio.timescale !== tracks.audio.timescale) {
+              if (tracks.audio.prevRawTicks !== null) {
+                tracks.audio.prevRawTicks =
+                  (tracks.audio.prevRawTicks * BigInt(parsed.embeddedAudio.timescale) +
+                    BigInt(tracks.audio.timescale) / 2n) /
+                  BigInt(tracks.audio.timescale);
+              }
+              tracks.audio.seenFingerprints.clear();
+            }
+            tracks.audio.timescale = parsed.embeddedAudio.timescale;
+            if (parsed.embeddedAudio.defaultSampleDuration > 0) {
               tracks.audio.defaultSampleDuration = parsed.embeddedAudio.defaultSampleDuration;
             }
           } else {
@@ -326,8 +343,19 @@ function createSharedTimelineNormalizer() {
           : kind;
       const t = tracks[effectiveKind];
       if (!t) return frag;
-      const rawTicks = readFragmentDecodeTime(moofSlice);
+      const targetTid =
+        effectiveKind === 'audio' && kind === 'video' && embeddedAudioOrigTrackId !== null
+          ? embeddedAudioOrigTrackId
+          : kind === 'video' && primaryVideoOrigTrackId !== null && fragTids.includes(primaryVideoOrigTrackId)
+            ? primaryVideoOrigTrackId
+            : primaryFragTid;
+      const rawTicks =
+        targetTid !== null
+          ? (readFragmentDecodeTimeForTrack(moofSlice, targetTid) ?? readFragmentDecodeTime(moofSlice))
+          : readFragmentDecodeTime(moofSlice);
       if (rawTicks === null) return frag;
+      const hadFreshInit = Boolean(t.justReceivedInit);
+      t.justReceivedInit = false;
 
       const rawKey = String(rawTicks);
       const payloadHash = hashFragmentPayload(frag, mdat);
@@ -344,8 +372,8 @@ function createSharedTimelineNormalizer() {
       }
 
       const isMuxedVideoStream = kind === 'video' && muxedTrackTimescales !== null;
-      const scale = (isMuxedVideoStream && primaryFragTid && muxedTrackTimescales.get(primaryFragTid)) || t.timescale;
-      const durTicks = readFragmentDurationTicks(moofSlice, t.defaultSampleDuration);
+      const scale = (isMuxedVideoStream && targetTid !== null && muxedTrackTimescales.get(targetTid)) || t.timescale;
+      const durTicks = readFragmentDurationTicks(moofSlice, t.defaultSampleDuration, targetTid);
       const rawSec = scale > 0 ? Number(rawTicks) / scale : 0;
       const durSec = scale > 0 && durTicks > 0n ? Number(durTicks) / scale : 0.04;
 
@@ -358,8 +386,10 @@ function createSharedTimelineNormalizer() {
           Math.abs(rawSec - lastRebaseTargetRawSec) <= 12.0;
         const candidateSec = rawSec + sharedOffsetSec;
         const fragEndSec = candidateSec + durSec;
+        const isNewInitZeroReset = hadFreshInit && rawSec < 0.05;
         const isOverlappingAbrSwitch =
           !siblingAlreadyRebased &&
+          !isNewInitZeroReset &&
           t.lastEmittedStartSec !== null &&
           t.lastEmittedEndSec !== null &&
           candidateSec >= t.lastEmittedStartSec - 0.1 &&

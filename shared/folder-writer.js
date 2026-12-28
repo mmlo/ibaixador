@@ -186,6 +186,7 @@ export async function downloadUrlToCustomDir(rootHandle, folders, filename, url,
       return { ok: false, error: 'Protocolo de URL não permitido.' };
     }
     if (!res.ok) {
+      res.body?.cancel?.().catch(() => {});
       return { ok: false, error: `HTTP ${res.status}` };
     }
     if (res.body && typeof res.body.pipeTo === 'function') {

@@ -57,6 +57,7 @@ export function createRecordingManager({
   enterOffscreenOp,
   leaveOffscreenOp,
   maybeCloseOffscreenDocument,
+  enqueueTabCaptureTask = (_tabId, fn) => fn(),
 }) {
 function persistActiveRecordings() {
   if (!ext.storage?.session?.set) return;
@@ -383,31 +384,203 @@ async function startTabMseOrVideoCapture(tabId, params) {
         ? `${filenameStem}_clip_${stamp}`
         : `${filenameStem}_live_${stamp}`;
   const mseRecordingId = `mse_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const mseRes = effectivePreferTabCapture
-    ? { ok: false, fallbackToTabCapture: true }
-    : await ext.tabs
-        .sendMessage(tabId, { type: 'START_MSE_CAPTURE', recordingId: mseRecordingId })
-        .catch(() => ({ ok: false, fallbackToTabCapture: true }));
+  const mseOutcome = effectivePreferTabCapture
+    ? null
+    : await enqueueTabCaptureTask(tabId, async () => {
+        const mseRes = await ext.tabs
+          .sendMessage(tabId, { type: 'START_MSE_CAPTURE', recordingId: mseRecordingId })
+          .catch(() => ({ ok: false, fallbackToTabCapture: true }));
 
-  if (mseRes?.ok) {
+        if (!mseRes?.ok) {
+          return { fallback: true, error: mseRes?.error || '' };
+        }
+
+        let directDisk = false;
+        if (canUseOffscreen) {
+          enterOffscreenOp();
+          let mseInitSucceeded = false;
+          try {
+            await ensureOffscreenRecorderDocument();
+            const initAck = await ext.runtime.sendMessage({
+              type: 'OFFSCREEN_MSE_INIT',
+              tabId,
+              recordingId: mseRecordingId,
+              pageUrl: pageUrl || url || '',
+              filenameStem,
+              stamp,
+              videoContainer: mseRes.videoContainer || 'mp4',
+              audioContainer: mseRes.audioContainer || '',
+              hasAudio: Boolean(mseRes.hasAudio),
+              videoInitBase64: mseRes.videoInitBase64 || '',
+              audioInitBase64: mseRes.audioInitBase64 || '',
+              baseSubfolder: settings.baseSubfolder ?? 'iBaixador',
+              organizeBySite: settings.organizeBySite !== false,
+              organizeByAuthor: Boolean(settings.organizeByAuthor),
+              siteKey: siteKey || 'site',
+              author: author || '',
+              site: site || '',
+            }).catch((err) => ({ ok: false, error: String(err?.message || err) }));
+
+            if (!initAck?.ok) {
+              ext.tabs.sendMessage(tabId, { type: 'STOP_MSE_CAPTURE', recordingId: mseRecordingId }).catch(() => {});
+              return { ok: false, error: initAck?.error || 'Não foi possível preparar o gravador de vídeo.' };
+            }
+            mseInitSucceeded = true;
+            directDisk = Boolean(initAck.directDisk);
+          } finally {
+            leaveOffscreenOp();
+            if (!mseInitSucceeded) maybeCloseOffscreenDocument();
+          }
+        } else {
+          const muxer = createMseMuxer({
+            videoContainer: mseRes.videoContainer || 'mp4',
+            audioContainer: mseRes.audioContainer || '',
+            hasAudio: Boolean(mseRes.hasAudio && mseRes.audioContainer),
+          });
+          const entry = {
+            tabId,
+            recordingId: mseRecordingId,
+            muxer,
+            baseName: `${filenameStem}_live_${stamp}`,
+            chunkSeq: 0,
+            bytesWritten: 0,
+            durationSec: 0,
+            hasAudioTrack: Boolean(mseRes.hasAudio),
+            chunkChain: Promise.resolve(),
+          };
+          const pushOutputs = async (outputs) => {
+            for (const chunk of outputs) {
+              if (!chunk || chunk.byteLength === 0) continue;
+              await appendRecordingChunk(entry.recordingId, entry.chunkSeq++, chunk);
+              entry.bytesWritten += chunk.byteLength;
+            }
+          };
+          const failNativeMse = (err) => {
+            if (entry.failed) return;
+            entry.failed = true;
+            bgMseCapturesByTab.delete(tabId);
+            ext.tabs.sendMessage(tabId, { type: 'STOP_MSE_CAPTURE', recordingId: entry.recordingId }).catch(() => {});
+            deleteRecordingChunks(entry.recordingId).catch(() => {});
+            const activeCur = activeRecordingsByTab.get(tabId);
+            activeRecordingsByTab.delete(tabId);
+            persistActiveRecordings();
+            restoreBadgeForTab(tabId);
+            broadcastRecordingUpdated(tabId, {
+              ...(activeCur || {}),
+              status: 'error',
+              error: String(err?.message || err || 'Erro ao gravar dados no armazenamento local.'),
+            });
+          };
+          entry.fail = failNativeMse;
+          try {
+            if (mseRes.videoInitBase64) {
+              const outV = muxer.pushVideo(new Uint8Array(base64ToArrayBuffer(mseRes.videoInitBase64)));
+              entry.chunkChain = entry.chunkChain
+                .then(() => (entry.failed ? undefined : pushOutputs(outV)))
+                .catch(failNativeMse);
+            }
+            if (mseRes.hasAudio && mseRes.audioInitBase64) {
+              const outA = muxer.pushAudio(new Uint8Array(base64ToArrayBuffer(mseRes.audioInitBase64)));
+              entry.chunkChain = entry.chunkChain
+                .then(() => (entry.failed ? undefined : pushOutputs(outA)))
+                .catch(failNativeMse);
+            }
+          } catch (initErr) {
+            entry.failed = true;
+            bgMseCapturesByTab.delete(tabId);
+            ext.tabs.sendMessage(tabId, { type: 'STOP_MSE_CAPTURE', recordingId: mseRecordingId }).catch(() => {});
+            await deleteRecordingChunks(mseRecordingId).catch(() => {});
+            return { ok: false, error: String(initErr?.message || initErr || 'Falha ao iniciar captura MSE.') };
+          }
+          bgMseCapturesByTab.set(tabId, entry);
+          syncBgKeepAliveHeartbeat();
+        }
+
+        const rec = {
+          recordingId: mseRecordingId,
+          itemId,
+          mode: 'mse-capture',
+          isClip: Boolean(isClip),
+          isLive: Boolean(isLive ?? !isClip),
+          backend: canUseOffscreen ? 'offscreen' : 'bg-native',
+          status: 'recording',
+          title: title || filenameStem,
+          site,
+          siteKey: siteKey || 'site',
+          author,
+          url: url || pageUrl || '',
+          pageUrl: pageUrl || url || '',
+          posterUrl,
+          width: Number(width) || 0,
+          height: Number(height) || 0,
+          startedAt: Date.now(),
+          durationSec: 0,
+          bytesWritten: 0,
+          hasAudioTrack: Boolean(mseRes.hasAudio),
+          directDisk,
+          ext: 'mp4',
+          mimeType: 'video/mp4',
+          settings,
+          error: '',
+        };
+        activeRecordingsByTab.set(tabId, rec);
+        persistActiveRecordings();
+        updateActionBadge(tabId, []);
+        broadcastRecordingUpdated(tabId, rec);
+        return { ok: true, recording: { ...rec } };
+      });
+
+  if (mseOutcome && !mseOutcome.fallback) {
+    return mseOutcome;
+  }
+  const mseResError = mseOutcome?.error || '';
+
+  // Tertiary fallback: capture the active <video> element via MediaRecorder
+  return await enqueueTabCaptureTask(tabId, async () => {
+    const recordingId = `cap_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const tabRes = await ext.tabs
+      .sendMessage(tabId, {
+        type: 'START_TAB_VIDEO_CAPTURE',
+        recordingId,
+        seekToSec: cleanClipStart !== null ? cleanClipStart : undefined,
+        autoStopAtSec: cleanClipEnd !== null ? cleanClipEnd : undefined,
+        audioOnly: Boolean(audioOnly),
+      })
+      .catch((err) => ({ ok: false, error: String(err?.message || err) }));
+
+    if (!tabRes?.ok) {
+      return {
+        ok: false,
+        error:
+          tabRes?.error ||
+          mseResError ||
+          'Não foi possível capturar o player desta aba. Dê play no vídeo e tente novamente.',
+      };
+    }
+
+    const capExt = tabRes.ext || (audioOnly ? 'm4a' : 'webm');
+    const capMime =
+      tabRes.mimeType ||
+      (capExt === 'm4a' ? 'audio/mp4' : capExt === 'mp4' ? 'video/mp4' : capExt === 'ogg' ? 'audio/ogg' : 'video/webm');
     let directDisk = false;
+
     if (canUseOffscreen) {
       enterOffscreenOp();
-      let mseInitSucceeded = false;
+      let initSucceeded = false;
       try {
         await ensureOffscreenRecorderDocument();
         const initAck = await ext.runtime.sendMessage({
-          type: 'OFFSCREEN_MSE_INIT',
+          type: 'OFFSCREEN_CAPTURE_INIT',
           tabId,
-          recordingId: mseRecordingId,
+          recordingId,
           pageUrl: pageUrl || url || '',
           filenameStem,
+          baseName: clipBaseName,
           stamp,
-          videoContainer: mseRes.videoContainer || 'mp4',
-          audioContainer: mseRes.audioContainer || '',
-          hasAudio: Boolean(mseRes.hasAudio),
-          videoInitBase64: mseRes.videoInitBase64 || '',
-          audioInitBase64: mseRes.audioInitBase64 || '',
+          ext: capExt,
+          mimeType: capMime,
+          hasAudio: Boolean(tabRes.hasAudio),
+          audioOnly: Boolean(audioOnly),
           baseSubfolder: settings.baseSubfolder ?? 'iBaixador',
           organizeBySite: settings.organizeBySite !== false,
           organizeByAuthor: Boolean(settings.organizeByAuthor),
@@ -417,78 +590,40 @@ async function startTabMseOrVideoCapture(tabId, params) {
         }).catch((err) => ({ ok: false, error: String(err?.message || err) }));
 
         if (!initAck?.ok) {
-          ext.tabs.sendMessage(tabId, { type: 'STOP_MSE_CAPTURE', recordingId: mseRecordingId }).catch(() => {});
-          return { ok: false, error: initAck?.error || 'Não foi possível preparar o gravador de vídeo.' };
+          ext.tabs.sendMessage(tabId, { type: 'STOP_TAB_VIDEO_CAPTURE', recordingId }).catch(() => {});
+          return { ok: false, error: initAck?.error || 'Não foi possível preparar a gravação da aba.' };
         }
-        mseInitSucceeded = true;
+        initSucceeded = true;
         directDisk = Boolean(initAck.directDisk);
       } finally {
         leaveOffscreenOp();
-        if (!mseInitSucceeded) maybeCloseOffscreenDocument();
+        if (!initSucceeded) maybeCloseOffscreenDocument();
       }
     } else {
-      const muxer = createMseMuxer({
-        videoContainer: mseRes.videoContainer || 'mp4',
-        audioContainer: mseRes.audioContainer || '',
-        hasAudio: Boolean(mseRes.hasAudio && mseRes.audioContainer),
-      });
-      const entry = {
+      bgCapturesByTab.set(tabId, {
         tabId,
-        recordingId: mseRecordingId,
-        muxer,
-        baseName: `${filenameStem}_live_${stamp}`,
+        recordingId,
+        ext: capExt,
+        mimeType: capMime,
+        baseName: clipBaseName,
         chunkSeq: 0,
         bytesWritten: 0,
+        queuedBytes: 0,
         durationSec: 0,
-        hasAudioTrack: Boolean(mseRes.hasAudio),
+        hasAudioTrack: Boolean(tabRes.hasAudio),
         chunkChain: Promise.resolve(),
-      };
-      const pushOutputs = async (outputs) => {
-        for (const chunk of outputs) {
-          if (!chunk || chunk.byteLength === 0) continue;
-          await appendRecordingChunk(entry.recordingId, entry.chunkSeq++, chunk);
-          entry.bytesWritten += chunk.byteLength;
-        }
-      };
-      const failNativeMse = (err) => {
-        if (entry.failed) return;
-        entry.failed = true;
-        bgMseCapturesByTab.delete(tabId);
-        ext.tabs.sendMessage(tabId, { type: 'STOP_MSE_CAPTURE', recordingId: entry.recordingId }).catch(() => {});
-        deleteRecordingChunks(entry.recordingId).catch(() => {});
-        const activeCur = activeRecordingsByTab.get(tabId);
-        activeRecordingsByTab.delete(tabId);
-        persistActiveRecordings();
-        restoreBadgeForTab(tabId);
-        broadcastRecordingUpdated(tabId, {
-          ...(activeCur || {}),
-          status: 'error',
-          error: String(err?.message || err || 'Erro ao gravar dados no armazenamento local.'),
-        });
-      };
-      entry.fail = failNativeMse;
-      if (mseRes.videoInitBase64) {
-        const outV = muxer.pushVideo(new Uint8Array(base64ToArrayBuffer(mseRes.videoInitBase64)));
-        entry.chunkChain = entry.chunkChain
-          .then(() => (entry.failed ? undefined : pushOutputs(outV)))
-          .catch(failNativeMse);
-      }
-      if (mseRes.hasAudio && mseRes.audioInitBase64) {
-        const outA = muxer.pushAudio(new Uint8Array(base64ToArrayBuffer(mseRes.audioInitBase64)));
-        entry.chunkChain = entry.chunkChain
-          .then(() => (entry.failed ? undefined : pushOutputs(outA)))
-          .catch(failNativeMse);
-      }
-      bgMseCapturesByTab.set(tabId, entry);
-      syncBgKeepAliveHeartbeat();
+      });
     }
 
     const rec = {
-      recordingId: mseRecordingId,
+      recordingId,
       itemId,
-      mode: 'mse-capture',
+      mode: 'tab-capture',
       isClip: Boolean(isClip),
       isLive: Boolean(isLive ?? !isClip),
+      audioOnly: Boolean(audioOnly),
+      clipStartSec: cleanClipStart,
+      clipEndSec: cleanClipEnd,
       backend: canUseOffscreen ? 'offscreen' : 'bg-native',
       status: 'recording',
       title: title || filenameStem,
@@ -503,10 +638,11 @@ async function startTabMseOrVideoCapture(tabId, params) {
       startedAt: Date.now(),
       durationSec: 0,
       bytesWritten: 0,
-      hasAudioTrack: Boolean(mseRes.hasAudio),
+      hasAudioTrack: Boolean(tabRes.hasAudio),
+      muted: Boolean(tabRes.muted),
       directDisk,
-      ext: 'mp4',
-      mimeType: 'video/mp4',
+      ext: capExt,
+      mimeType: capMime,
       settings,
       error: '',
     };
@@ -515,123 +651,7 @@ async function startTabMseOrVideoCapture(tabId, params) {
     updateActionBadge(tabId, []);
     broadcastRecordingUpdated(tabId, rec);
     return { ok: true, recording: { ...rec } };
-  }
-
-  // Tertiary fallback: capture the active <video> element via MediaRecorder
-  const recordingId = `cap_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const tabRes = await ext.tabs
-    .sendMessage(tabId, {
-      type: 'START_TAB_VIDEO_CAPTURE',
-      recordingId,
-      seekToSec: cleanClipStart !== null ? cleanClipStart : undefined,
-      autoStopAtSec: cleanClipEnd !== null ? cleanClipEnd : undefined,
-      audioOnly: Boolean(audioOnly),
-    })
-    .catch((err) => ({ ok: false, error: String(err?.message || err) }));
-
-  if (!tabRes?.ok) {
-    return {
-      ok: false,
-      error:
-        tabRes?.error ||
-        mseRes?.error ||
-        'Não foi possível capturar o player desta aba. Dê play no vídeo e tente novamente.',
-    };
-  }
-
-  const capExt = tabRes.ext || (audioOnly ? 'm4a' : 'webm');
-  const capMime =
-    tabRes.mimeType ||
-    (capExt === 'm4a' ? 'audio/mp4' : capExt === 'mp4' ? 'video/mp4' : capExt === 'ogg' ? 'audio/ogg' : 'video/webm');
-  let directDisk = false;
-
-  if (canUseOffscreen) {
-    enterOffscreenOp();
-    let initSucceeded = false;
-    try {
-      await ensureOffscreenRecorderDocument();
-      const initAck = await ext.runtime.sendMessage({
-        type: 'OFFSCREEN_CAPTURE_INIT',
-        tabId,
-        recordingId,
-        pageUrl: pageUrl || url || '',
-        filenameStem,
-        baseName: clipBaseName,
-        stamp,
-        ext: capExt,
-        mimeType: capMime,
-        hasAudio: Boolean(tabRes.hasAudio),
-        audioOnly: Boolean(audioOnly),
-        baseSubfolder: settings.baseSubfolder ?? 'iBaixador',
-        organizeBySite: settings.organizeBySite !== false,
-        organizeByAuthor: Boolean(settings.organizeByAuthor),
-        siteKey: siteKey || 'site',
-        author: author || '',
-        site: site || '',
-      }).catch((err) => ({ ok: false, error: String(err?.message || err) }));
-
-      if (!initAck?.ok) {
-        ext.tabs.sendMessage(tabId, { type: 'STOP_TAB_VIDEO_CAPTURE', recordingId }).catch(() => {});
-        return { ok: false, error: initAck?.error || 'Não foi possível preparar a gravação da aba.' };
-      }
-      initSucceeded = true;
-      directDisk = Boolean(initAck.directDisk);
-    } finally {
-      leaveOffscreenOp();
-      if (!initSucceeded) maybeCloseOffscreenDocument();
-    }
-  } else {
-    bgCapturesByTab.set(tabId, {
-      tabId,
-      recordingId,
-      ext: capExt,
-      mimeType: capMime,
-      baseName: clipBaseName,
-      chunkSeq: 0,
-      bytesWritten: 0,
-      queuedBytes: 0,
-      durationSec: 0,
-      hasAudioTrack: Boolean(tabRes.hasAudio),
-      chunkChain: Promise.resolve(),
-    });
-  }
-
-  const rec = {
-    recordingId,
-    itemId,
-    mode: 'tab-capture',
-    isClip: Boolean(isClip),
-    isLive: Boolean(isLive ?? !isClip),
-    audioOnly: Boolean(audioOnly),
-    clipStartSec: cleanClipStart,
-    clipEndSec: cleanClipEnd,
-    backend: canUseOffscreen ? 'offscreen' : 'bg-native',
-    status: 'recording',
-    title: title || filenameStem,
-    site,
-    siteKey: siteKey || 'site',
-    author,
-    url: url || pageUrl || '',
-    pageUrl: pageUrl || url || '',
-    posterUrl,
-    width: Number(width) || 0,
-    height: Number(height) || 0,
-    startedAt: Date.now(),
-    durationSec: 0,
-    bytesWritten: 0,
-    hasAudioTrack: Boolean(tabRes.hasAudio),
-    muted: Boolean(tabRes.muted),
-    directDisk,
-    ext: capExt,
-    mimeType: capMime,
-    settings,
-    error: '',
-  };
-  activeRecordingsByTab.set(tabId, rec);
-  persistActiveRecordings();
-  updateActionBadge(tabId, []);
-  broadcastRecordingUpdated(tabId, rec);
-  return { ok: true, recording: { ...rec } };
+  });
 }
 
 async function finalizeBgTabCapture(tabId, rec, override = {}) {

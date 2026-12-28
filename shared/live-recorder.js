@@ -237,6 +237,24 @@ export function createBrowserLiveRecorder({
     const seenAudioSegments = new Set();
     let lastProcessedVideoSeq = -1;
     let lastProcessedAudioSeq = -1;
+    let consecutiveVideoSeqDrops = 0;
+    let consecutiveAudioSeqDrops = 0;
+    let inFlightAudioTask = Promise.resolve();
+    const evaluateSequenceReset = (mediaSeq, segments, lastProcessedSeq, consecutiveDrops) => {
+      if (mediaSeq >= 0 && lastProcessedSeq >= 0 && segments.length > 0) {
+        const windowEndSeq = mediaSeq + segments.length - 1;
+        if (windowEndSeq < lastProcessedSeq) {
+          const dropGap = lastProcessedSeq - windowEndSeq;
+          const largeDropThreshold = Math.max(segments.length * 2, 10);
+          const nextDrops = consecutiveDrops + 1;
+          if (dropGap > largeDropThreshold || nextDrops >= 2) {
+            return { reset: true, consecutiveDrops: 0 };
+          }
+          return { reset: false, consecutiveDrops: nextDrops };
+        }
+      }
+      return { reset: false, consecutiveDrops: 0 };
+    };
     const chunks = [];
     const MAX_FALLBACK_MEMORY_BYTES = 512 * 1024 * 1024;
     let isFirstVideoPoll = true;
@@ -367,6 +385,7 @@ export function createBrowserLiveRecorder({
           await notifyHost(safeCand);
           const res = await doFetch(safeCand, { signal: controller.signal, cache: 'no-store' });
           if (!res.ok) {
+            res.body?.cancel?.().catch(() => {});
             const e = new Error(`Falha ao carregar playlist HLS (${res.status})`);
             e.status = res.status;
             throw e;
@@ -504,9 +523,13 @@ export function createBrowserLiveRecorder({
 
         let audioMediaSeq = parsedAudio.hasMediaSequence && Number.isInteger(parsedAudio.mediaSequence) ? parsedAudio.mediaSequence : -1;
         const audioSeenCap = Math.max(250, segments.length * 2);
-        if (audioMediaSeq >= 0 && lastProcessedAudioSeq >= 0 && segments.length > 0 && audioMediaSeq + segments.length - 1 <= lastProcessedAudioSeq) {
-          const hasUnseenAudio = segments.some((u, idx) => !seenAudioSegments.has(`${u}#${segmentByteRanges?.[idx] || ''}`));
-          if (hasUnseenAudio) lastProcessedAudioSeq = -1;
+        const audioSeqCheck = evaluateSequenceReset(audioMediaSeq, segments, lastProcessedAudioSeq, consecutiveAudioSeqDrops);
+        consecutiveAudioSeqDrops = audioSeqCheck.consecutiveDrops;
+        if (audioSeqCheck.reset) {
+          lastProcessedAudioSeq = -1;
+          seenAudioSegments.clear();
+          if (audioTsTransmuxer) audioTsTransmuxer.notifyDiscontinuity();
+          if (muxer && !audioIsTs) muxer.notifyDiscontinuity?.('audio');
         }
         let startIndex = 0;
         if (isFirstAudioPoll) {
@@ -538,6 +561,7 @@ export function createBrowserLiveRecorder({
           try {
             const initRes = await fetchWithRange(initUri, initByteRange);
             if (!initRes.ok) {
+              initRes.body?.cancel?.().catch(() => {});
               await disableAudioOnMuxer();
               return;
             }
@@ -588,6 +612,7 @@ export function createBrowserLiveRecorder({
           try {
             const segRes = await fetchWithRange(segUrl, segRange);
             if (!segRes.ok) {
+              segRes.body?.cancel?.().catch(() => {});
               if (stopRequested) break;
               continue;
             }
@@ -720,9 +745,13 @@ export function createBrowserLiveRecorder({
 
         let videoMediaSeq = parsedVideo.hasMediaSequence && Number.isInteger(parsedVideo.mediaSequence) ? parsedVideo.mediaSequence : -1;
         const videoSeenCap = Math.max(250, segments.length * 2);
-        if (videoMediaSeq >= 0 && lastProcessedVideoSeq >= 0 && segments.length > 0 && videoMediaSeq + segments.length - 1 <= lastProcessedVideoSeq) {
-          const hasUnseenVideo = segments.some((u, idx) => !seenVideoSegments.has(`${u}#${segmentByteRanges?.[idx] || ''}`));
-          if (hasUnseenVideo) lastProcessedVideoSeq = -1;
+        const videoSeqCheck = evaluateSequenceReset(videoMediaSeq, segments, lastProcessedVideoSeq, consecutiveVideoSeqDrops);
+        consecutiveVideoSeqDrops = videoSeqCheck.consecutiveDrops;
+        if (videoSeqCheck.reset) {
+          lastProcessedVideoSeq = -1;
+          seenVideoSegments.clear();
+          if (videoTsTransmuxer) videoTsTransmuxer.notifyDiscontinuity();
+          if (muxer && !videoTsTransmuxer) muxer.notifyDiscontinuity?.('video');
         }
         let newSegsThisPoll = 0;
         let startIndex = 0;
@@ -745,26 +774,34 @@ export function createBrowserLiveRecorder({
         }
 
         // Poll audio track in parallel with video init/segments when format is already decided as fMP4
-        let audioTask =
+        inFlightAudioTask =
           formatDecided && isFmp4 && audioMediaUrl && !audioEnded && !audioFailed && !tsMuxedAudioDetected
             ? fetchAudioOnce()
             : Promise.resolve();
 
-        const initKey = initUri ? `${initUri}#${initByteRange || ''}` : '';
+        const hasStartInitArr = Array.isArray(parsedVideo.segmentInitUris) && startIndex < parsedVideo.segmentInitUris.length;
+        const effectiveVideoInitUri = hasStartInitArr && parsedVideo.segmentInitUris[startIndex]
+          ? parsedVideo.segmentInitUris[startIndex]
+          : initUri;
+        const effectiveVideoInitRange = hasStartInitArr && parsedVideo.segmentInitUris[startIndex]
+          ? (parsedVideo.segmentInitByteRanges?.[startIndex] || '')
+          : (initByteRange || '');
+        const initKey = effectiveVideoInitUri ? `${effectiveVideoInitUri}#${effectiveVideoInitRange}` : '';
         if (initKey && initKey !== lastVideoInitKey && !stopRequested) {
           let initRes;
           try {
-            initRes = await fetchWithRange(initUri, initByteRange);
+            initRes = await fetchWithRange(effectiveVideoInitUri, effectiveVideoInitRange);
           } catch (err) {
             if (stopRequested || isAbortError(err)) {
-              await audioTask;
+              await inFlightAudioTask;
               break;
             }
             throw err;
           }
           if (!initRes.ok) {
+            initRes.body?.cancel?.().catch(() => {});
             if (stopRequested) {
-              await audioTask;
+              await inFlightAudioTask;
               break;
             }
             throw new Error(`Falha ao baixar segmento inicial (${initRes.status})`);
@@ -840,6 +877,7 @@ export function createBrowserLiveRecorder({
             throw err;
           }
           if (!segRes.ok) {
+            segRes.body?.cancel?.().catch(() => {});
             if (stopRequested) break;
             if (segmentsCount > 0 && !writeError) {
               consecutiveSegmentFailures++;
@@ -869,7 +907,7 @@ export function createBrowserLiveRecorder({
               hasAudioTrack = muxer.hasAudioTrack();
             } else if (container === 'mpegts') {
               videoTsTransmuxer = createTsToFmp4Transmuxer();
-              const tx = videoTsTransmuxer.transmuxVideoTs(segBuf, { ignoreEmbeddedAudio: Boolean(audioMediaUrl && !audioFailed) });
+              const tx = videoTsTransmuxer.transmuxVideoTs(segBuf, { ignoreEmbeddedAudio: Boolean(audioMediaUrl) });
               if (!tx.unsupported && tx.videoInit && tx.videoFragment) {
                 useTsTransmux = true;
                 tsMuxedAudioDetected = Boolean(tx.audioInit);
@@ -888,10 +926,10 @@ export function createBrowserLiveRecorder({
               await writeBytes(segBuf);
             }
             if (isFmp4 && audioMediaUrl && !audioEnded && !audioFailed && !tsMuxedAudioDetected) {
-              audioTask = fetchAudioOnce();
+              inFlightAudioTask = fetchAudioOnce();
             }
           } else if (useTsTransmux && videoTsTransmuxer) {
-            const tx = videoTsTransmuxer.transmuxVideoTs(segBuf, { ignoreEmbeddedAudio: Boolean(audioMediaUrl && !audioFailed) });
+            const tx = videoTsTransmuxer.transmuxVideoTs(segBuf, { ignoreEmbeddedAudio: Boolean(audioMediaUrl) });
             if (!tx.unsupported) {
               await feedTransmuxResult(tx);
             }
@@ -921,7 +959,7 @@ export function createBrowserLiveRecorder({
           });
         }
 
-        await audioTask;
+        await inFlightAudioTask;
 
         if (newSegsThisPoll === 0 && !hasEndlist) {
           consecutiveEmptyPolls++;
@@ -944,6 +982,9 @@ export function createBrowserLiveRecorder({
 
       return await finalizeResult();
     } catch (err) {
+      stopRequested = true;
+      controller.abort();
+      await inFlightAudioTask.catch(() => {});
       if (segmentsCount > 0 && !writeError && !err?.requiresTabCapture && !err?.preferTabCapture) {
         return await finalizeResult();
       }

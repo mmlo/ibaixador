@@ -20,15 +20,15 @@
       </div>
     </div>
 
-    <div class="view-switcher" role="tablist" aria-label="Modo de visualização">
-      <button id="view-tab-gallery" class="view-tab is-active" role="tab" aria-selected="true" data-view="gallery" type="button">
+    <div class="view-switcher" role="tablist" aria-label="Modo de visualização" data-i18n-aria-label="uiViewModeAria">
+      <button id="view-tab-gallery" class="view-tab is-active" role="tab" aria-selected="true" aria-controls="gallery-view" tabindex="0" data-view="gallery" type="button">
         <span data-i18n="uiTabCurrentPage">Página atual</span> <span id="view-count-gallery" class="tab-count">0</span>
       </button>
-      <button id="view-tab-recordings" class="view-tab" role="tab" aria-selected="false" data-view="recordings" type="button">
+      <button id="view-tab-recordings" class="view-tab" role="tab" aria-selected="false" aria-controls="recordings-view" tabindex="-1" data-view="recordings" type="button">
         <span id="view-rec-dot" class="view-rec-dot" hidden aria-hidden="true"></span>
         <span data-i18n="uiTabRecordings">Gravações</span> <span id="view-count-recordings" class="tab-count">0</span>
       </button>
-      <button id="view-tab-favorites" class="view-tab" role="tab" aria-selected="false" data-view="favorites" type="button">
+      <button id="view-tab-favorites" class="view-tab" role="tab" aria-selected="false" aria-controls="favorites-view" tabindex="-1" data-view="favorites" type="button">
         <span data-i18n="uiTabFavorites">Favoritos</span> <span id="view-count-favorites" class="tab-count">0</span>
       </button>
     </div>
@@ -40,10 +40,10 @@
       <button id="btn-settings" class="icon-btn" type="button" aria-expanded="false" aria-controls="settings-popover" title="Configurações" data-i18n="uiSettings" data-i18n-title="uiSettings">Configurações</button>
     </div>
 
-    <section id="settings-popover" class="settings-popover" hidden aria-label="Configurações de download e favoritos">
+    <section id="settings-popover" class="settings-popover" hidden aria-label="Configurações de download e favoritos" data-i18n-aria-label="uiSettingsAria">
       <h2 class="settings-title" data-i18n="uiSettingsSaveTitle">Salvamento e Pastas</h2>
       <div class="dir-box">
-        <div id="dir-status" class="dir-status">Pasta padrão: Downloads/iBaixador/&lt;site&gt;/</div>
+        <div id="dir-status" class="dir-status" data-i18n="uiDirStatusDefault">Pasta padrão: Downloads/iBaixador/&lt;site&gt;/</div>
         <div class="dir-actions">
           <button id="btn-pick-dir" class="ghost-btn" type="button" data-i18n="uiPickFolder">Escolher pasta no PC</button>
           <button id="btn-reset-dir" class="ghost-btn" type="button" hidden data-i18n="uiUseDownloads">Usar Downloads</button>
@@ -121,23 +121,23 @@
     </section>
   </header>
 
-  <div id="gallery-view">
-    <section class="toolbar" aria-label="Filtros e ações em lote">
+  <div id="gallery-view" role="tabpanel" aria-labelledby="view-tab-gallery">
+    <section class="toolbar" aria-label="Filtros e ações em lote" data-i18n-aria-label="uiToolbarFiltersAria">
       <div class="tabs-row">
-        <div class="segmented-tabs" role="tablist" aria-label="Categorias de mídia">
-          <button class="seg-tab is-active" role="tab" aria-selected="true" data-tab="all" type="button">
+        <div class="segmented-tabs" role="tablist" aria-label="Categorias de mídia" data-i18n-aria-label="uiCatTabsAria">
+          <button class="seg-tab is-active" role="tab" aria-selected="true" aria-controls="media-grid" tabindex="0" data-tab="all" type="button">
             <span data-i18n="uiCatAll">Todos</span> <span id="count-all" class="tab-count">0</span>
           </button>
-          <button class="seg-tab" role="tab" aria-selected="false" data-tab="video" type="button">
+          <button class="seg-tab" role="tab" aria-selected="false" aria-controls="media-grid" tabindex="-1" data-tab="video" type="button">
             <span data-i18n="uiCatVideos">Vídeos</span> <span id="count-video" class="tab-count">0</span>
           </button>
-          <button class="seg-tab" role="tab" aria-selected="false" data-tab="audio" type="button">
+          <button class="seg-tab" role="tab" aria-selected="false" aria-controls="media-grid" tabindex="-1" data-tab="audio" type="button">
             <span data-i18n="uiCatAudio">Áudio</span> <span id="count-audio" class="tab-count">0</span>
           </button>
-          <button class="seg-tab" role="tab" aria-selected="false" data-tab="gif" type="button">
+          <button class="seg-tab" role="tab" aria-selected="false" aria-controls="media-grid" tabindex="-1" data-tab="gif" type="button">
             <span data-i18n="uiCatGifs">GIFs</span> <span id="count-gif" class="tab-count">0</span>
           </button>
-          <button class="seg-tab" role="tab" aria-selected="false" data-tab="image" type="button">
+          <button class="seg-tab" role="tab" aria-selected="false" aria-controls="media-grid" tabindex="-1" data-tab="image" type="button">
             <span data-i18n="uiCatImages">Imagens</span> <span id="count-image" class="tab-count">0</span>
           </button>
         </div>
@@ -213,23 +213,23 @@
     </main>
   </div>
 
-  <div id="recordings-view" hidden>
-    <section class="toolbar" aria-label="Filtros das Gravações">
+  <div id="recordings-view" role="tabpanel" aria-labelledby="view-tab-recordings" hidden>
+    <section class="toolbar" aria-label="Filtros das Gravações" data-i18n-aria-label="uiRecFiltersAria">
       <div class="tabs-row">
-        <div class="segmented-tabs" role="tablist" aria-label="Tipo de gravação">
-          <button class="rec-type-tab seg-tab is-active" role="tab" aria-selected="true" data-rec-filter="all" type="button">
+        <div class="segmented-tabs" role="tablist" aria-label="Tipo de gravação" data-i18n-aria-label="uiRecTypeTabsAria">
+          <button class="rec-type-tab seg-tab is-active" role="tab" aria-selected="true" aria-controls="rec-grid" tabindex="0" data-rec-filter="all" type="button">
             <span data-i18n="uiRecAll">Todas</span> <span id="rec-count-all" class="tab-count">0</span>
           </button>
-          <button class="rec-type-tab seg-tab" role="tab" aria-selected="false" data-rec-filter="live" type="button">
+          <button class="rec-type-tab seg-tab" role="tab" aria-selected="false" aria-controls="rec-grid" tabindex="-1" data-rec-filter="live" type="button">
             <span data-i18n="uiRecLives">Lives</span> <span id="rec-count-live" class="tab-count">0</span>
           </button>
-          <button class="rec-type-tab seg-tab" role="tab" aria-selected="false" data-rec-filter="clip" type="button">
+          <button class="rec-type-tab seg-tab" role="tab" aria-selected="false" aria-controls="rec-grid" tabindex="-1" data-rec-filter="clip" type="button">
             <span data-i18n="uiRecClips">Trechos</span> <span id="rec-count-clip" class="tab-count">0</span>
           </button>
         </div>
 
         <div class="primary-actions">
-          <span id="rec-storage-info" class="rec-storage-pill" title="Espaço ocupado na biblioteca interna da extensão">Biblioteca: 0 B</span>
+          <span id="rec-storage-info" class="rec-storage-pill" title="Espaço ocupado na biblioteca interna da extensão" data-i18n-title="uiRecStorageTitle">Biblioteca: 0 B</span>
           <button id="btn-clear-recordings" class="ghost-btn" type="button" disabled data-i18n="uiClearLibrary">Limpar biblioteca</button>
         </div>
       </div>
@@ -250,18 +250,18 @@
     </main>
   </div>
 
-  <div id="favorites-view" hidden>
-    <section class="toolbar" aria-label="Filtros dos Favoritos">
-      <div id="fav-site-bar" class="fav-site-bar" aria-label="Filtrar por site"></div>
+  <div id="favorites-view" role="tabpanel" aria-labelledby="view-tab-favorites" hidden>
+    <section class="toolbar" aria-label="Filtros dos Favoritos" data-i18n-aria-label="uiFavFiltersAria">
+      <div id="fav-site-bar" class="fav-site-bar" aria-label="Filtrar por site" data-i18n-aria-label="uiFavSiteFilterAria"></div>
 
       <div class="tabs-row">
-        <div class="segmented-tabs" role="tablist" aria-label="Tipo nos Favoritos">
-          <button class="fav-type-tab seg-tab is-active" role="tab" aria-selected="true" data-fav-kind="all" type="button"><span data-i18n="uiCatAll">Todos</span> <span id="fav-count-all" class="tab-count">0</span></button>
-          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" data-fav-kind="video" type="button"><span data-i18n="uiCatVideos">Vídeos</span> <span id="fav-count-video" class="tab-count">0</span></button>
-          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" data-fav-kind="audio" type="button"><span data-i18n="uiCatAudio">Áudio</span> <span id="fav-count-audio" class="tab-count">0</span></button>
-          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" data-fav-kind="gif" type="button"><span data-i18n="uiCatGifs">GIFs</span> <span id="fav-count-gif" class="tab-count">0</span></button>
-          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" data-fav-kind="image" type="button"><span data-i18n="uiCatImages">Imagens</span> <span id="fav-count-image" class="tab-count">0</span></button>
-          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" data-fav-kind="post-capture" type="button"><span data-i18n="uiCatCaptures">Capturas</span> <span id="fav-count-capture" class="tab-count">0</span></button>
+        <div class="segmented-tabs" role="tablist" aria-label="Tipo nos Favoritos" data-i18n-aria-label="uiFavTypeTabsAria">
+          <button class="fav-type-tab seg-tab is-active" role="tab" aria-selected="true" aria-controls="fav-grid" tabindex="0" data-fav-kind="all" type="button"><span data-i18n="uiCatAll">Todos</span> <span id="fav-count-all" class="tab-count">0</span></button>
+          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" aria-controls="fav-grid" tabindex="-1" data-fav-kind="video" type="button"><span data-i18n="uiCatVideos">Vídeos</span> <span id="fav-count-video" class="tab-count">0</span></button>
+          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" aria-controls="fav-grid" tabindex="-1" data-fav-kind="audio" type="button"><span data-i18n="uiCatAudio">Áudio</span> <span id="fav-count-audio" class="tab-count">0</span></button>
+          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" aria-controls="fav-grid" tabindex="-1" data-fav-kind="gif" type="button"><span data-i18n="uiCatGifs">GIFs</span> <span id="fav-count-gif" class="tab-count">0</span></button>
+          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" aria-controls="fav-grid" tabindex="-1" data-fav-kind="image" type="button"><span data-i18n="uiCatImages">Imagens</span> <span id="fav-count-image" class="tab-count">0</span></button>
+          <button class="fav-type-tab seg-tab" role="tab" aria-selected="false" aria-controls="fav-grid" tabindex="-1" data-fav-kind="post-capture" type="button"><span data-i18n="uiCatCaptures">Capturas</span> <span id="fav-count-capture" class="tab-count">0</span></button>
         </div>
 
         <div class="primary-actions">
@@ -273,10 +273,10 @@
 
       <div class="controls-row">
         <input id="fav-search-input" class="search-input" type="search" placeholder="Buscar por título, @autor, #tag, anotação ou site..." aria-label="Buscar nos favoritos" data-i18n-placeholder="uiFavSearchPlaceholder" data-i18n-aria-label="uiFavSearchAria" />
-        <select id="fav-collection-select" class="select-control" aria-label="Coleção">
+        <select id="fav-collection-select" class="select-control" aria-label="Coleção" data-i18n-aria-label="uiFavCollectionAria">
           <option value="" data-i18n="uiAllCollections">Todas as coleções</option>
         </select>
-        <select id="fav-status-select" class="select-control" aria-label="Status local">
+        <select id="fav-status-select" class="select-control" aria-label="Status local" data-i18n-aria-label="uiFavStatusAria">
           <option value="all" data-i18n="uiAllStatuses">Todos os status</option>
           <option value="downloaded" data-i18n="uiStatusDownloaded">Baixados no disco</option>
           <option value="link-only" data-i18n="uiStatusLinkOnly">Apenas link + thumb</option>
@@ -295,13 +295,13 @@
     </main>
   </div>
 
-  <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Visualizador de mídia">
+  <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Visualizador de mídia" data-i18n-aria-label="uiLightboxAria">
     <div class="lightbox-backdrop"></div>
     <div class="lightbox-panel">
       <div class="lightbox-header">
         <div class="lightbox-meta-head">
-          <span id="lb-kind" class="lb-kind">Mídia</span>
-          <span id="lb-live-badge" class="lb-live-badge" hidden>AO VIVO</span>
+          <span id="lb-kind" class="lb-kind" data-i18n="uiLbKindDefault">Mídia</span>
+          <span id="lb-live-badge" class="lb-live-badge" hidden data-i18n="uiLiveBadge">AO VIVO</span>
           <span id="lb-title" class="lb-title"></span>
         </div>
         <button id="lb-close" class="icon-btn" type="button" aria-label="Fechar visualizador" data-i18n="uiCloseEsc" data-i18n-aria-label="uiCloseViewer">Fechar (Esc)</button>
@@ -315,7 +315,7 @@
 
       <div id="lb-progress-wrap" class="lb-progress-wrap" hidden aria-live="polite">
         <div class="lb-progress-info">
-          <span id="lb-progress-text">Baixando em segundo plano...</span>
+          <span id="lb-progress-text" data-i18n="uiLbProgressDefault">Baixando em segundo plano...</span>
           <button id="lb-cancel-job" class="ghost-btn lb-cancel-job-btn" type="button" data-i18n="uiCancel">Cancelar</button>
         </div>
         <div class="progress-track">
@@ -329,8 +329,8 @@
           <a id="lb-post-link" class="lb-link" href="#" target="_blank" rel="noopener noreferrer" hidden data-i18n="uiOpenOriginal">Abrir página original</a>
         </div>
         <div class="lb-actions">
-          <select id="lb-quality" class="select-control" aria-label="Qualidade para download" hidden></select>
-          <select id="lb-audio-track" class="select-control" aria-label="Canal de áudio" title="Idioma / canal de áudio para reprodução e download" hidden></select>
+          <select id="lb-quality" class="select-control" aria-label="Qualidade para download" data-i18n-aria-label="uiLbQualityAria" hidden></select>
+          <select id="lb-audio-track" class="select-control" aria-label="Canal de áudio" title="Idioma / canal de áudio para reprodução e download" data-i18n-aria-label="uiLbAudioTrackAria" data-i18n-title="uiLbAudioTrackTitle" hidden></select>
           <button id="lb-capture-post" class="ghost-btn" type="button" hidden data-i18n="uiCapturePost">Capturar post</button>
           <button id="lb-delete" class="ghost-btn" type="button" hidden data-i18n="uiRemove">Remover</button>
           <button id="lb-fav" class="ghost-btn" type="button" data-i18n="uiFavorite">★ Favoritar</button>
@@ -356,12 +356,12 @@
         </label>
         <label class="setting-field">
           <span data-i18n="uiLabelCollection">Coleção</span>
-          <input id="fav-edit-collection" class="text-control" type="text" list="fav-collections-datalist" placeholder="Geral, Tech, Referências..." />
+          <input id="fav-edit-collection" class="text-control" type="text" list="fav-collections-datalist" placeholder="Geral, Tech, Referências..." data-i18n-placeholder="uiFavCollectionPlaceholder" />
           <datalist id="fav-collections-datalist"></datalist>
         </label>
         <label class="setting-field">
           <span data-i18n="uiLabelTags">Tags (separadas por vírgula)</span>
-          <input id="fav-edit-tags" class="text-control" type="text" placeholder="esp32, tutorial, meme..." />
+          <input id="fav-edit-tags" class="text-control" type="text" placeholder="esp32, tutorial, meme..." data-i18n-placeholder="uiFavTagsPlaceholder" />
         </label>
         <div id="fav-tag-suggestions" class="tag-suggestions"></div>
         <label class="setting-field">
@@ -397,7 +397,7 @@
     </div>
   </div>
 
-  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false" aria-relevant="additions text"></div>
 
   <script src="../vendor/hls.min.js"></script>
   <script type="module" src="gallery.js"></script>

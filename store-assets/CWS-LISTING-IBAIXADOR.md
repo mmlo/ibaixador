@@ -104,7 +104,7 @@ Atualizar os campos de privacidade:
 
 - **Descrição do único propósito\*:**
 ```text
-iBaixador inspects the active web page to display its images, GIFs, and videos in an organized gallery, allowing users to preview media, capture X.com posts as PNG images, bookmark favorites locally, and download selected files into site-organized folders.
+iBaixador inspects the active web page to display its images, audio tracks, GIFs, and videos in an organized gallery, allowing users to preview media, record active HTML5/HLS streams, capture X.com posts as PNG images, bookmark favorites locally, and download selected files into site-organized folders.
 ```
 
 - **Justificativa `tabs`:**
@@ -154,7 +154,7 @@ Required in Manifest V3 to create Blob URLs and assemble user-initiated HLS/MP4 
 
 - **Justificativa `webRequest`:**
 ```text
-Used strictly in read-only observation mode on the active tab to detect HTML5 video, audio, and HLS (.m3u8) media URLs loaded by the page so they can be listed in the gallery for user preview and download.
+Used strictly in read-only observation mode to detect HTML5 video, audio, HLS (.m3u8), and image (types: ['image']) media URLs loaded by pages so they can be listed in the gallery for user preview and download.
 ```
 
 - **Justificativa `declarativeNetRequestWithHostAccess`:**

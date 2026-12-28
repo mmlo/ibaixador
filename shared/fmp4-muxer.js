@@ -909,7 +909,7 @@ export function buildCombinedInit(videoInit, audioInit, options = {}) {
   return concatBytes([ftyp, moov]);
 }
 
-const INTERVENING_MOOF_MDAT_BOXES = new Set(['prft', 'emsg', 'free', 'skip', 'sidx', 'uuid']);
+const INTERVENING_MOOF_MDAT_BOXES = new Set(['prft', 'emsg', 'free', 'skip', 'sidx', 'ssix', 'meta', 'uuid']);
 
 export function adjustMoofTrunDataOffsets(moofBytes, deltaBytes) {
   const delta = Math.trunc(Number(deltaBytes) || 0);
@@ -1332,6 +1332,184 @@ function smoothVideoTrafSampleDurationsInPlace(moof, trafBox, { timescale = 0 } 
   }
 }
 
+function ensureTrunHasDataOffset(trunBytes) {
+  if (trunBytes.byteLength < 16) return trunBytes;
+  const tFlags = (trunBytes[9] << 16) | (trunBytes[10] << 8) | trunBytes[11];
+  if ((tFlags & 0x000001) !== 0) return trunBytes;
+  // Insert 4-byte data_offset right after sample_count (at payload byte 8 -> box byte 16)
+  const newFlags = tFlags | 0x000001;
+  const newPayload = new Uint8Array(trunBytes.byteLength - 8 + 4);
+  newPayload[0] = trunBytes[8];
+  newPayload[1] = (newFlags >>> 16) & 0xff;
+  newPayload[2] = (newFlags >>> 8) & 0xff;
+  newPayload[3] = newFlags & 0xff;
+  newPayload.set(trunBytes.subarray(12, 16), 4); // sample_count
+  // bytes 8..11 = data_offset placeholder (0)
+  if (trunBytes.byteLength > 16) {
+    newPayload.set(trunBytes.subarray(16), 12);
+  }
+  return buildBox('trun', [newPayload]);
+}
+
+function resolveMoofTrunMdatOffsets(moof, mdat, trafs, defaultSampleSizeByTrackId = null) {
+  const view = makeView(moof);
+  const mdatSize32 = mdat.byteLength >= 4 ? makeView(mdat).getUint32(0, false) : 0;
+  const mdatHdrSize = mdatSize32 === 1 ? 16 : 8;
+  const mdatPayloadLen = Math.max(0, mdat.byteLength - mdatHdrSize);
+  let runningImplicitMdatCursor = 0;
+  let firstBaseDataOffset = null;
+  let firstBaseAnchorMode = null;
+  const result = new Map();
+
+  for (let trafIdx = 0; trafIdx < trafs.length; trafIdx++) {
+    const traf = trafs[trafIdx];
+    const tc = parseBoxes(moof, traf.payloadStart, traf.end);
+    const tfhd = findBox(tc, 'tfhd');
+    if (!tfhd || tfhd.payloadStart + 8 > tfhd.end) {
+      result.set(traf, []);
+      continue;
+    }
+    const tfFlags =
+      (moof[tfhd.payloadStart + 1] << 16) |
+      (moof[tfhd.payloadStart + 2] << 8) |
+      moof[tfhd.payloadStart + 3];
+    const trackId = view.getUint32(tfhd.payloadStart + 4, false);
+    let tfCur = tfhd.payloadStart + 8;
+
+    let baseDataOffset = null;
+    let defSize = defaultSampleSizeByTrackId?.get(trackId) || 0;
+    if ((tfFlags & 0x000001) !== 0) {
+      if (tfCur + 8 > tfhd.end) return null;
+      baseDataOffset = view.getBigUint64(tfCur, false);
+      tfCur += 8;
+    }
+    if ((tfFlags & 0x000002) !== 0) {
+      if (tfCur + 4 > tfhd.end) return null;
+      tfCur += 4;
+    }
+    if ((tfFlags & 0x000008) !== 0) {
+      if (tfCur + 4 > tfhd.end) return null;
+      tfCur += 4;
+    }
+    if ((tfFlags & 0x000010) !== 0) {
+      if (tfCur + 4 > tfhd.end) return null;
+      defSize = view.getUint32(tfCur, false);
+      tfCur += 4;
+    }
+    if ((tfFlags & 0x000020) !== 0) {
+      if (tfCur + 4 > tfhd.end) return null;
+      tfCur += 4;
+    }
+
+    const truns = findAllBoxes(tc, 'trun');
+    const trunList = [];
+    for (const trun of truns) {
+      if (trun.payloadStart + 8 > trun.end) return null;
+      const tFlags =
+        (moof[trun.payloadStart + 1] << 16) |
+        (moof[trun.payloadStart + 2] << 8) |
+        moof[trun.payloadStart + 3];
+      const rawCount = view.getUint32(trun.payloadStart + 4, false);
+      let cur = trun.payloadStart + 8;
+      let hasDataOffset = false;
+      let dataOffset = 0;
+      if ((tFlags & 0x000001) !== 0) {
+        if (cur + 4 > trun.end) return null;
+        hasDataOffset = true;
+        dataOffset = view.getInt32(cur, false);
+        cur += 4;
+      }
+      if ((tFlags & 0x000004) !== 0) {
+        if (cur + 4 > trun.end) return null;
+        cur += 4;
+      }
+      const hasDur = (tFlags & 0x000100) !== 0;
+      const hasSize = (tFlags & 0x000200) !== 0;
+      const hasFlags = (tFlags & 0x000400) !== 0;
+      const hasCto = (tFlags & 0x000800) !== 0;
+      const stride =
+        (hasDur ? 4 : 0) + (hasSize ? 4 : 0) + (hasFlags ? 4 : 0) + (hasCto ? 4 : 0);
+      const maxPossible = stride > 0 ? Math.floor((trun.end - cur) / stride) : Math.min(rawCount, 1_000_000);
+      const count = Math.min(rawCount, maxPossible, 1_000_000);
+
+      let trunBytes = 0;
+      if (hasSize) {
+        const sizeRel = hasDur ? 4 : 0;
+        for (let i = 0; i < count && cur + stride <= trun.end; i++, cur += stride) {
+          trunBytes += view.getUint32(cur + sizeRel, false);
+        }
+      } else {
+        trunBytes = defSize * count;
+      }
+      trunList.push({ trun, hasDataOffset, dataOffset, trunBytes });
+    }
+
+    const trafBaseMdatRel = runningImplicitMdatCursor;
+    const runs = [];
+    if (baseDataOffset !== null) {
+      let anchorMode;
+      let baseMdatRel = 0;
+      if (firstBaseDataOffset !== null && baseDataOffset === firstBaseDataOffset && firstBaseAnchorMode) {
+        anchorMode = firstBaseAnchorMode;
+        baseMdatRel = 0;
+      } else if (!trunList[0]?.hasDataOffset || trunList[0].dataOffset < moof.byteLength + mdatHdrSize) {
+        anchorMode = 'mdat';
+        if (trafIdx === 0) {
+          baseMdatRel = 0;
+        } else if (firstBaseDataOffset !== null) {
+          const diff = Number(baseDataOffset - firstBaseDataOffset);
+          if (firstBaseAnchorMode === 'mdat' && diff >= 0 && diff <= mdatPayloadLen) {
+            baseMdatRel = diff;
+          } else if (
+            firstBaseAnchorMode === 'moof' &&
+            diff >= moof.byteLength + mdatHdrSize &&
+            diff <= moof.byteLength + mdat.byteLength
+          ) {
+            baseMdatRel = diff - moof.byteLength - mdatHdrSize;
+          } else {
+            baseMdatRel = trafBaseMdatRel;
+          }
+        } else {
+          baseMdatRel = trafBaseMdatRel;
+        }
+      } else {
+        anchorMode = 'moof';
+        baseMdatRel = 0;
+      }
+      if (firstBaseDataOffset === null) {
+        firstBaseDataOffset = baseDataOffset;
+        firstBaseAnchorMode = anchorMode;
+      }
+      for (const entry of trunList) {
+        const mdatRelStart = entry.hasDataOffset
+          ? (anchorMode === 'moof'
+              ? entry.dataOffset - moof.byteLength - mdatHdrSize
+              : baseMdatRel + entry.dataOffset)
+          : runningImplicitMdatCursor;
+        runningImplicitMdatCursor = Math.max(runningImplicitMdatCursor, mdatRelStart + entry.trunBytes);
+        runs.push({ ...entry, mdatRelStart });
+      }
+    } else {
+      for (const entry of trunList) {
+        let mdatRelStart;
+        if (entry.hasDataOffset) {
+          if (trafIdx > 0 && (tfFlags & 0x020000) === 0) {
+            mdatRelStart = trafBaseMdatRel + entry.dataOffset;
+          } else {
+            mdatRelStart = entry.dataOffset - moof.byteLength - mdatHdrSize;
+          }
+        } else {
+          mdatRelStart = runningImplicitMdatCursor;
+        }
+        runningImplicitMdatCursor = Math.max(runningImplicitMdatCursor, mdatRelStart + entry.trunBytes);
+        runs.push({ ...entry, mdatRelStart });
+      }
+    }
+    result.set(traf, runs);
+  }
+  return result;
+}
+
 export function patchFragment(moofBytes, mdatBytes, options = {}) {
   const {
     trackId = 1,
@@ -1447,14 +1625,12 @@ export function patchFragment(moofBytes, mdatBytes, options = {}) {
     trafsNeedingStripBaseOffset.size > 0 ||
     droppedTrafSet.size > 0
   ) {
-    let droppedBytes = 0;
-    for (const dt of droppedTrafSet) droppedBytes += dt.end - dt.start;
-    const totalMoofDelta =
-      trafsNeedingSdiInsert.size * 4 +
-      trafsNeedingTfdtUpgrade.size * 4 -
-      trafsNeedingStripBaseOffset.size * 8 -
-      droppedBytes;
+    const resolvedRunsByTraf =
+      trafsNeedingStripBaseOffset.size > 0
+        ? resolveMoofTrunMdatOffsets(moof, mdat, trafs)
+        : null;
     const rebuiltMoofChildren = [];
+    const keptTrafMeta = [];
     let keptTrafIdx = 0;
     for (const child of moofChildren) {
       if (child.type !== 'traf') {
@@ -1516,36 +1692,52 @@ export function patchFragment(moofBytes, mdatBytes, options = {}) {
           rebuiltTrafChildren.push(buildBox('tfdt', [payload]));
         } else if (tc.type === 'trun') {
           const trunSlice = moof.slice(tc.start, tc.end);
-          const trunFlags =
-            (trunSlice[tc.headerSize + 1] << 16) |
-            (trunSlice[tc.headerSize + 2] << 8) |
-            trunSlice[tc.headerSize + 3];
-          if (shouldAdjustDataOffset && (trunFlags & 0x000001) !== 0 && tc.headerSize + 12 <= trunSlice.byteLength) {
-            const tv = makeView(trunSlice);
-            const oldOffset = tv.getInt32(tc.headerSize + 8, false);
-            if (stripBaseOffset) {
-              if (oldOffset >= moof.byteLength + mdatHdrSize && oldOffset <= moof.byteLength + mdat.byteLength) {
-                tv.setInt32(tc.headerSize + 8, oldOffset + totalMoofDelta, false);
-              } else if (trafs.length === 1) {
-                const newMoofLen = moof.byteLength + totalMoofDelta;
-                if (oldOffset >= 0 && oldOffset < mdat.byteLength - mdatHdrSize) {
-                  tv.setInt32(tc.headerSize + 8, newMoofLen + mdatHdrSize + oldOffset, false);
-                } else {
-                  tv.setInt32(tc.headerSize + 8, newMoofLen + mdatHdrSize, false);
-                }
-              }
-            } else {
-              tv.setInt32(tc.headerSize + 8, oldOffset + totalMoofDelta, false);
-            }
-          }
-          rebuiltTrafChildren.push(trunSlice);
+          rebuiltTrafChildren.push(stripBaseOffset ? ensureTrunHasDataOffset(trunSlice) : trunSlice);
         } else {
           rebuiltTrafChildren.push(moof.slice(tc.start, tc.end));
         }
       }
+      keptTrafMeta.push({
+        stripBaseOffset,
+        shouldAdjustDataOffset,
+        runs: resolvedRunsByTraf?.get(child) || null,
+      });
       rebuiltMoofChildren.push(buildBox('traf', rebuiltTrafChildren));
     }
-    return concatBytes([buildBox('moof', rebuiltMoofChildren), mdat]);
+    const newMoof = buildBox('moof', rebuiltMoofChildren);
+    const actualMoofDelta = newMoof.byteLength - moof.byteLength;
+    const newView = makeView(newMoof);
+    const [newMoofBox] = parseBoxes(newMoof);
+    if (newMoofBox) {
+      const newTrafBoxes = findAllBoxes(parseBoxes(newMoof, newMoofBox.payloadStart, newMoofBox.end), 'traf');
+      for (let tIdx = 0; tIdx < Math.min(newTrafBoxes.length, keptTrafMeta.length); tIdx++) {
+        const meta = keptTrafMeta[tIdx];
+        const newTraf = newTrafBoxes[tIdx];
+        const newTruns = findAllBoxes(parseBoxes(newMoof, newTraf.payloadStart, newTraf.end), 'trun');
+        for (let rIdx = 0; rIdx < newTruns.length; rIdx++) {
+          const newTrun = newTruns[rIdx];
+          if (newTrun.payloadStart + 12 > newTrun.end) continue;
+          const newTrunFlags =
+            (newMoof[newTrun.payloadStart + 1] << 16) |
+            (newMoof[newTrun.payloadStart + 2] << 8) |
+            newMoof[newTrun.payloadStart + 3];
+          if ((newTrunFlags & 0x000001) === 0) continue;
+          if (meta.stripBaseOffset) {
+            const runInfo = meta.runs?.[rIdx];
+            const maxRel = Math.max(0, mdat.byteLength - mdatHdrSize);
+            const safeMdatRel =
+              runInfo && Number.isFinite(runInfo.mdatRelStart) && runInfo.mdatRelStart >= 0 && runInfo.mdatRelStart <= maxRel
+                ? runInfo.mdatRelStart
+                : 0;
+            newView.setInt32(newTrun.payloadStart + 8, newMoof.byteLength + mdatHdrSize + safeMdatRel, false);
+          } else if (meta.shouldAdjustDataOffset) {
+            const oldOff = newView.getInt32(newTrun.payloadStart + 8, false);
+            newView.setInt32(newTrun.payloadStart + 8, oldOff + actualMoofDelta, false);
+          }
+        }
+      }
+    }
+    return concatBytes([newMoof, mdat]);
   }
 
   return concatBytes([moof, mdat]);
@@ -1560,7 +1752,10 @@ export function readTimescaleFromInitBytes(initBytes) {
   }
 }
 
-export function readFragmentDurationTicks(moofBytes, defaultSampleDuration = 0) {
+export function readFragmentDurationTicks(moofBytes, defaultSampleDuration = 0, targetTrackId = null) {
+  if (targetTrackId !== null && targetTrackId !== undefined) {
+    return readFragmentDurationForTrack(moofBytes, targetTrackId, defaultSampleDuration);
+  }
   const bytes = toUint8Array(moofBytes);
   const [moofBox] = parseBoxes(bytes);
   if (!moofBox) return 0n;
@@ -1618,6 +1813,213 @@ export function readFragmentDurationTicks(moofBytes, defaultSampleDuration = 0) 
   }
 
   return maxDuration;
+}
+
+export function rescaleFragmentTimescale(
+  frag,
+  srcScale,
+  dstScale,
+  { targetTrackId = null, defaultSampleDuration = 0 } = {}
+) {
+  const sScale = Number(srcScale) || 0;
+  const dScale = Number(dstScale) || 0;
+  if (!frag?.moof || sScale <= 0 || dScale <= 0 || sScale === dScale) return frag;
+
+  const moof = toUint8Array(frag.moof);
+  const [moofBox] = parseBoxes(moof);
+  if (!moofBox) return frag;
+  const view = makeView(moof);
+  const sBig = BigInt(Math.round(sScale));
+  const dBig = BigInt(Math.round(dScale));
+  if (sBig <= 0n || dBig <= 0n || sBig === dBig) return frag;
+  const half = sBig / 2n;
+  const scaleBigInt = (val) => {
+    const v = BigInt(val);
+    if (v >= 0n) return (v * dBig + half) / sBig;
+    return -(((-v) * dBig + half) / sBig);
+  };
+
+  const moofChildren = parseBoxes(moof, moofBox.payloadStart, moofBox.end);
+  const newChildren = [];
+  const dataOffsetAdjustTargets = []; // { childIdx, relOff }
+  let cumSrc = 0n;
+  let prevDst = 0n;
+
+  for (const child of moofChildren) {
+    if (child.type !== 'traf') {
+      newChildren.push(moof.slice(child.start, child.end));
+      continue;
+    }
+    const trafChildren = parseBoxes(moof, child.payloadStart, child.end);
+    const tfhd = findBox(trafChildren, 'tfhd');
+    if (!tfhd || tfhd.payloadStart + 8 > tfhd.end) {
+      newChildren.push(moof.slice(child.start, child.end));
+      continue;
+    }
+    const origTrackId = view.getUint32(tfhd.payloadStart + 4, false);
+    if (targetTrackId !== null && targetTrackId !== undefined && origTrackId !== targetTrackId) {
+      newChildren.push(moof.slice(child.start, child.end));
+      continue;
+    }
+    const tfFlags =
+      (moof[tfhd.payloadStart + 1] << 16) |
+      (moof[tfhd.payloadStart + 2] << 8) |
+      moof[tfhd.payloadStart + 3];
+    const hasBaseDataOffset = (tfFlags & 0x000001) !== 0;
+    const hasSampleDescIdx = (tfFlags & 0x000002) !== 0;
+    const hasDefDur = (tfFlags & 0x000008) !== 0;
+    const truns = findAllBoxes(trafChildren, 'trun');
+    const anyTrunMissingDur = truns.some((trun) => {
+      if (trun.payloadStart + 8 > trun.end) return false;
+      const trFlags =
+        (moof[trun.payloadStart + 1] << 16) |
+        (moof[trun.payloadStart + 2] << 8) |
+        moof[trun.payloadStart + 3];
+      return (trFlags & 0x000100) === 0;
+    });
+
+    const newTrafChildren = [];
+    const trafRelAdjusts = [];
+    cumSrc = 0n;
+    prevDst = 0n;
+    let trafByteCursor = 8; // traf box header
+
+    for (const tc of trafChildren) {
+      if (tc.type === 'tfhd') {
+        const defDurInsertPos =
+          tc.payloadStart + 8 + (hasBaseDataOffset ? 8 : 0) + (hasSampleDescIdx ? 4 : 0);
+        let boxBytes;
+        if (hasDefDur && defDurInsertPos + 4 <= tc.end) {
+          boxBytes = moof.slice(tc.start, tc.end);
+          const oldDef = view.getUint32(defDurInsertPos, false);
+          const scaledDef = Math.max(1, Math.min(0xffffffff, Number(scaleBigInt(oldDef))));
+          makeView(boxBytes).setUint32(defDurInsertPos - tc.start, scaledDef, false);
+        } else if (!hasDefDur && anyTrunMissingDur && defaultSampleDuration > 0 && defDurInsertPos <= tc.end) {
+          const prefix = moof.slice(tc.payloadStart, defDurInsertPos);
+          prefix[1] = (prefix[1] | 0x00) & 0xff;
+          prefix[3] = (prefix[3] | 0x08) & 0xff;
+          const durField = new Uint8Array(4);
+          const scaledDef = Math.max(1, Math.min(0xffffffff, Number(scaleBigInt(defaultSampleDuration))));
+          makeView(durField).setUint32(0, scaledDef, false);
+          const suffix = moof.slice(defDurInsertPos, tc.end);
+          boxBytes = buildBox('tfhd', [prefix, durField, suffix]);
+        } else {
+          boxBytes = moof.slice(tc.start, tc.end);
+        }
+        newTrafChildren.push(boxBytes);
+        trafByteCursor += boxBytes.byteLength;
+      } else if (tc.type === 'tfdt' && tc.payloadStart + 8 <= tc.end) {
+        const ver = moof[tc.payloadStart];
+        let oldTime = 0n;
+        if (ver === 1 && tc.payloadStart + 12 <= tc.end) {
+          oldTime = view.getBigUint64(tc.payloadStart + 4, false);
+        } else {
+          oldTime = BigInt(view.getUint32(tc.payloadStart + 4, false));
+        }
+        const scaledTime = scaleBigInt(oldTime);
+        const safeTime = scaledTime >= 0n ? scaledTime : 0n;
+        let boxBytes;
+        if (ver === 1 || safeTime > 0xffffffffn) {
+          const payload = new Uint8Array(12);
+          payload[0] = 1;
+          makeView(payload).setBigUint64(4, safeTime, false);
+          boxBytes = buildBox('tfdt', [payload]);
+        } else {
+          const payload = new Uint8Array(8);
+          makeView(payload).setUint32(4, Number(safeTime), false);
+          boxBytes = buildBox('tfdt', [payload]);
+        }
+        newTrafChildren.push(boxBytes);
+        trafByteCursor += boxBytes.byteLength;
+      } else if (tc.type === 'trun' && tc.payloadStart + 8 <= tc.end) {
+        const boxBytes = moof.slice(tc.start, tc.end);
+        const tv = makeView(boxBytes);
+        const baseOff = tc.payloadStart - tc.start;
+        const ver = boxBytes[baseOff];
+        const trFlags =
+          (boxBytes[baseOff + 1] << 16) |
+          (boxBytes[baseOff + 2] << 8) |
+          boxBytes[baseOff + 3];
+        const sampleCount = tv.getUint32(baseOff + 4, false);
+        let cur = baseOff + 8;
+        if ((trFlags & 0x000001) !== 0 && cur + 4 <= boxBytes.byteLength) {
+          if (!hasBaseDataOffset) {
+            trafRelAdjusts.push(trafByteCursor + cur);
+          }
+          cur += 4;
+        }
+        if ((trFlags & 0x000004) !== 0) cur += 4;
+        const hasDur = (trFlags & 0x000100) !== 0;
+        const hasSize = (trFlags & 0x000200) !== 0;
+        const hasFlags = (trFlags & 0x000400) !== 0;
+        const hasCto = (trFlags & 0x000800) !== 0;
+        const stride =
+          (hasDur ? 4 : 0) +
+          (hasSize ? 4 : 0) +
+          (hasFlags ? 4 : 0) +
+          (hasCto ? 4 : 0);
+        if (stride > 0) {
+          for (let i = 0; i < sampleCount && cur + stride <= boxBytes.byteLength; i++, cur += stride) {
+            let fieldOff = cur;
+            if (hasDur) {
+              const oldD = tv.getUint32(fieldOff, false);
+              cumSrc += BigInt(oldD);
+              const nextDst = scaleBigInt(cumSrc);
+              const newD = Math.max(1, Math.min(0xffffffff, Number(nextDst - prevDst)));
+              prevDst = nextDst;
+              tv.setUint32(fieldOff, newD, false);
+              fieldOff += 4;
+            }
+            if (hasSize) fieldOff += 4;
+            if (hasFlags) fieldOff += 4;
+            if (hasCto) {
+              if (ver === 1) {
+                const oldCto = tv.getInt32(fieldOff, false);
+                const scaledCto = Number(scaleBigInt(oldCto));
+                tv.setInt32(fieldOff, Math.max(-0x80000000, Math.min(0x7fffffff, scaledCto)), false);
+              } else {
+                const oldCto = tv.getUint32(fieldOff, false);
+                const scaledCto = Number(scaleBigInt(oldCto));
+                tv.setUint32(fieldOff, Math.max(0, Math.min(0xffffffff, scaledCto)), false);
+              }
+            }
+          }
+        }
+        newTrafChildren.push(boxBytes);
+        trafByteCursor += boxBytes.byteLength;
+      } else {
+        const boxBytes = moof.slice(tc.start, tc.end);
+        newTrafChildren.push(boxBytes);
+        trafByteCursor += boxBytes.byteLength;
+      }
+    }
+
+    const newTraf = buildBox('traf', newTrafChildren);
+    const childIdx = newChildren.length;
+    newChildren.push(newTraf);
+    for (const relOff of trafRelAdjusts) {
+      dataOffsetAdjustTargets.push({ childIdx, relOff });
+    }
+  }
+
+  const newMoof = buildBox('moof', newChildren);
+  const moofDelta = newMoof.byteLength - moof.byteLength;
+  if (moofDelta !== 0 && dataOffsetAdjustTargets.length > 0) {
+    const childStarts = [];
+    let off = 8;
+    for (const c of newChildren) {
+      childStarts.push(off);
+      off += c.byteLength;
+    }
+    const nmv = makeView(newMoof);
+    for (const t of dataOffsetAdjustTargets) {
+      const pos = childStarts[t.childIdx] + t.relOff;
+      if (pos + 4 <= newMoof.byteLength) {
+        nmv.setInt32(pos, nmv.getInt32(pos, false) + moofDelta, false);
+      }
+    }
+  }
+  return { moof: newMoof, mdat: frag.mdat };
 }
 
 export function shiftFragmentDecodeTime(fragBytes, deltaTicks, opts = {}) {
@@ -1851,7 +2253,7 @@ export function trimMp4AudioFragment(frag, audioInit, { minSec = null, maxSec = 
       const hFlg = (trFlags & 0x000400) !== 0;
       const hCto = (trFlags & 0x000800) !== 0;
       const st = (hDur ? 4 : 0) + (hSz ? 4 : 0) + (hFlg ? 4 : 0) + (hCto ? 4 : 0);
-      if (st > 0 && tc + sc * st > tr.end) return null;
+      if (st > 0 && (sc > Math.floor((tr.end - tc) / st) || tc + sc * st > tr.end)) return null;
 
       if (trDataOff !== null) {
         const cand = trDataOff - moof.byteLength;
@@ -2236,6 +2638,13 @@ export function createFmp4Muxer({ hasAudio = false, maxEndSec = null, maxDuratio
   let videoInit = null;
   let initialVideoInit = null;
   let audioInit = null;
+  let initialAudioInit = null;
+  let incomingVideoTimescale = 0;
+  let incomingVideoDefaultDur = 0;
+  let incomingEmbeddedAudioTimescale = 0;
+  let incomingEmbeddedAudioDefaultDur = 0;
+  let incomingAudioTimescale = 0;
+  let incomingAudioDefaultDur = 0;
   let effectiveAudioUsedInHeader = null;
   let headerEmitted = false;
   let initialHeaderTotalSize = 0;
@@ -2793,6 +3202,10 @@ export function createFmp4Muxer({ hasAudio = false, maxEndSec = null, maxDuratio
     },
     setVideoInit(buf) {
       const parsed = parseInitSegment(buf);
+      incomingVideoTimescale = Number(parsed?.timescale) || 0;
+      incomingVideoDefaultDur = Number(parsed?.defaultSampleDuration) || 0;
+      incomingEmbeddedAudioTimescale = Number(parsed?.embeddedAudio?.timescale) || 0;
+      incomingEmbeddedAudioDefaultDur = Number(parsed?.embeddedAudio?.defaultSampleDuration) || 0;
       if (!headerEmitted) {
         if (pendingVideo.length === 0 && preKeyframeBackup.length === 0) {
           videoInit = parsed;
@@ -2807,7 +3220,16 @@ export function createFmp4Muxer({ hasAudio = false, maxEndSec = null, maxDuratio
           }
         } else {
           if (!initialVideoInit) initialVideoInit = videoInit || parsed;
-          videoInit = parsed;
+          const lockedVScale = (initialVideoInit || videoInit)?.timescale || parsed.timescale;
+          const lockedEmbAudioScale =
+            (initialVideoInit || videoInit)?.embeddedAudio?.timescale || parsed.embeddedAudio?.timescale || 0;
+          videoInit = {
+            ...parsed,
+            timescale: lockedVScale,
+            embeddedAudio: parsed.embeddedAudio
+              ? { ...parsed.embeddedAudio, timescale: lockedEmbAudioScale || parsed.embeddedAudio.timescale }
+              : parsed.embeddedAudio,
+          };
           const entryInfo = extractPrimarySampleEntryInfo(parsed.trak);
           if (entryInfo) {
             activeVideoSampleDescIdx = registerVideoSampleEntry(entryInfo);
@@ -2815,14 +3237,32 @@ export function createFmp4Muxer({ hasAudio = false, maxEndSec = null, maxDuratio
         }
         return;
       }
-      videoInit = parsed;
+      const lockedVScale = (initialVideoInit || videoInit)?.timescale || parsed.timescale;
+      const lockedEmbAudioScale =
+        (initialVideoInit || videoInit)?.embeddedAudio?.timescale || parsed.embeddedAudio?.timescale || 0;
+      videoInit = {
+        ...parsed,
+        timescale: lockedVScale,
+        embeddedAudio: parsed.embeddedAudio
+          ? { ...parsed.embeddedAudio, timescale: lockedEmbAudioScale || parsed.embeddedAudio.timescale }
+          : parsed.embeddedAudio,
+      };
       const entryInfo = extractPrimarySampleEntryInfo(parsed.trak);
       if (entryInfo) {
         activeVideoSampleDescIdx = registerVideoSampleEntry(entryInfo);
       }
     },
     setAudioInit(buf) {
-      audioInit = parseInitSegment(buf);
+      const parsed = parseInitSegment(buf);
+      incomingAudioTimescale = Number(parsed?.timescale) || 0;
+      incomingAudioDefaultDur = Number(parsed?.defaultSampleDuration) || 0;
+      if (!headerEmitted && pendingAudio.length === 0) {
+        initialAudioInit = parsed;
+        audioInit = parsed;
+        return;
+      }
+      const lockedAScale = (initialAudioInit || audioInit)?.timescale || parsed?.timescale || 0;
+      audioInit = parsed ? { ...parsed, timescale: lockedAScale || parsed.timescale } : parsed;
     },
     getUpdatedInitSegment() {
       if (!headerEmitted || !stsdDirty || !initialVideoInit || videoSampleEntries.length <= 1) {
@@ -2842,6 +3282,9 @@ export function createFmp4Muxer({ hasAudio = false, maxEndSec = null, maxDuratio
     disableAudio() {
       hasAudio = false;
       audioInit = null;
+      initialAudioInit = null;
+      incomingAudioTimescale = 0;
+      incomingAudioDefaultDur = 0;
       pendingAudio.length = 0;
       interleaveAudio.length = 0;
       if (!headerEmitted && videoInit && pendingVideo.length > 0) {
@@ -2868,6 +3311,24 @@ export function createFmp4Muxer({ hasAudio = false, maxEndSec = null, maxDuratio
       const frags = [];
       for (const rawFrag of rawFrags) {
         let frag = rawFrag;
+        if (incomingVideoTimescale > 0 && vScale > 0 && incomingVideoTimescale !== vScale) {
+          frag = rescaleFragmentTimescale(frag, incomingVideoTimescale, vScale, {
+            targetTrackId: muxedSingle ? vOrig : null,
+            defaultSampleDuration: incomingVideoDefaultDur,
+          });
+        }
+        if (
+          muxedSingle &&
+          aEmb &&
+          incomingEmbeddedAudioTimescale > 0 &&
+          aScale > 0 &&
+          incomingEmbeddedAudioTimescale !== aScale
+        ) {
+          frag = rescaleFragmentTimescale(frag, incomingEmbeddedAudioTimescale, aScale, {
+            targetTrackId: aOrig,
+            defaultSampleDuration: incomingEmbeddedAudioDefaultDur,
+          });
+        }
         if (muxedSingle) {
           const shifts = new Map();
           const rawVTfdt = readFragmentDecodeTimeForTrack(frag.moof, vOrig);
@@ -2980,6 +3441,11 @@ export function createFmp4Muxer({ hasAudio = false, maxEndSec = null, maxDuratio
       const frags = [];
       for (const rawFrag of rawFrags) {
         let frag = rawFrag;
+        if (incomingAudioTimescale > 0 && aScale > 0 && incomingAudioTimescale !== aScale) {
+          frag = rescaleFragmentTimescale(frag, incomingAudioTimescale, aScale, {
+            defaultSampleDuration: incomingAudioDefaultDur,
+          });
+        }
         const rawATfdt = readFragmentDecodeTime(frag.moof);
         if (rawATfdt !== null) {
           const aDur = readFragmentDurationTicks(frag.moof, Number(aDefDur));
@@ -3045,6 +3511,8 @@ export function createFmp4Muxer({ hasAudio = false, maxEndSec = null, maxDuratio
 export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativeToFirstFragment = false } = {}) {
   let audioInit = null;
   let origAudioTrackId = null;
+  let incomingAudioTimescale = 0;
+  let incomingAudioDefaultDur = 0;
   let headerEmitted = false;
   let mfraEmitted = false;
   let originTicks = 0n;
@@ -3119,25 +3587,6 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
     return buildBox('tfhd', [payload]);
   }
 
-  function ensureTrunHasDataOffset(trunBytes) {
-    if (trunBytes.byteLength < 16) return trunBytes;
-    const tFlags = (trunBytes[9] << 16) | (trunBytes[10] << 8) | trunBytes[11];
-    if ((tFlags & 0x000001) !== 0) return trunBytes;
-    // Insert 4-byte data_offset right after sample_count (at payload byte 8 -> box byte 16)
-    const newFlags = tFlags | 0x000001;
-    const newPayload = new Uint8Array(trunBytes.byteLength - 8 + 4);
-    newPayload[0] = trunBytes[8];
-    newPayload[1] = (newFlags >>> 16) & 0xff;
-    newPayload[2] = (newFlags >>> 8) & 0xff;
-    newPayload[3] = newFlags & 0xff;
-    newPayload.set(trunBytes.subarray(12, 16), 4); // sample_count
-    // bytes 8..11 = data_offset placeholder (0)
-    if (trunBytes.byteLength > 16) {
-      newPayload.set(trunBytes.subarray(16), 12);
-    }
-    return buildBox('trun', [newPayload]);
-  }
-
   function extractSingleAudioTrackFrag(frag) {
     if (!origAudioTrackId || !frag?.moof || !frag?.mdat) return frag;
     const moof = toUint8Array(frag.moof);
@@ -3169,7 +3618,13 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
     }
 
     const mdatPayloadLen = Math.max(0, mdatBox.end - mdatBox.payloadStart);
-    let runningImplicitMdatCursor = 0;
+    const resolvedRunsByTraf = resolveMoofTrunMdatOffsets(
+      moof,
+      mdat,
+      trafs,
+      new Map([[origAudioTrackId, audioInit?.defaultSampleSize || 0]])
+    );
+    if (!resolvedRunsByTraf) return null;
     let matchedAudio = null;
 
     for (const traf of trafs) {
@@ -3184,7 +3639,6 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
       const trackId = view.getUint32(tfhd.payloadStart + 4, false);
       let tfCur = tfhd.payloadStart + 8;
 
-      let baseDataOffset = null;
       let hasSampleDescIdx = false;
       let sampleDescIdx = 1;
       let hasDefDur = false;
@@ -3196,7 +3650,6 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
 
       if ((tfFlags & 0x000001) !== 0) {
         if (tfCur + 8 > tfhd.end) return null;
-        baseDataOffset = view.getBigUint64(tfCur, false);
         tfCur += 8;
       }
       if ((tfFlags & 0x000002) !== 0) {
@@ -3224,69 +3677,6 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
         tfCur += 4;
       }
 
-      const truns = findAllBoxes(tc, 'trun');
-      const trafTrunRuns = [];
-      for (const trun of truns) {
-        if (trun.payloadStart + 8 > trun.end) return null;
-        const tFlags =
-          (moof[trun.payloadStart + 1] << 16) |
-          (moof[trun.payloadStart + 2] << 8) |
-          moof[trun.payloadStart + 3];
-        const rawCount = view.getUint32(trun.payloadStart + 4, false);
-        let cur = trun.payloadStart + 8;
-        let hasDataOffset = false;
-        let dataOffset = 0;
-        if ((tFlags & 0x000001) !== 0) {
-          if (cur + 4 > trun.end) return null;
-          hasDataOffset = true;
-          dataOffset = view.getInt32(cur, false);
-          cur += 4;
-        }
-        if ((tFlags & 0x000004) !== 0) {
-          if (cur + 4 > trun.end) return null;
-          cur += 4;
-        }
-        const hasDur = (tFlags & 0x000100) !== 0;
-        const hasSize = (tFlags & 0x000200) !== 0;
-        const hasFlags = (tFlags & 0x000400) !== 0;
-        const hasCto = (tFlags & 0x000800) !== 0;
-        const stride =
-          (hasDur ? 4 : 0) + (hasSize ? 4 : 0) + (hasFlags ? 4 : 0) + (hasCto ? 4 : 0);
-        const maxPossible = stride > 0 ? Math.floor((trun.end - cur) / stride) : Math.min(rawCount, 1_000_000);
-        const count = Math.min(rawCount, maxPossible, 1_000_000);
-
-        let trunBytes = 0;
-        if (hasSize) {
-          const sizeRel = hasDur ? 4 : 0;
-          for (let i = 0; i < count && cur + stride <= trun.end; i++, cur += stride) {
-            trunBytes += view.getUint32(cur + sizeRel, false);
-          }
-        } else {
-          trunBytes = defSize * count;
-        }
-
-        let mdatRelStart;
-        if (hasDataOffset) {
-          if (baseDataOffset === null && (tfFlags & 0x020000) === 0 && trafTrunRuns.length === 0 && runningImplicitMdatCursor > 0) {
-            // ISO 14496-12 §8.8.7.1: traf[>0] without base_data_offset_present or default_base_is_moof is relative to previous traf's end
-            mdatRelStart = runningImplicitMdatCursor + dataOffset;
-          } else if (baseDataOffset === null || (tfFlags & 0x020000) !== 0) {
-            mdatRelStart = dataOffset - moof.byteLength - mdatBox.headerSize;
-          } else {
-            // Explicit base_data_offset relative to start of moof (or file): if small offset, fall back to implicit cursor
-            const relFromMoof = dataOffset - moof.byteLength - mdatBox.headerSize;
-            mdatRelStart =
-              relFromMoof >= 0 && relFromMoof + trunBytes <= mdatPayloadLen
-                ? relFromMoof
-                : runningImplicitMdatCursor;
-          }
-        } else {
-          mdatRelStart = runningImplicitMdatCursor;
-        }
-        runningImplicitMdatCursor = Math.max(runningImplicitMdatCursor, mdatRelStart + trunBytes);
-        trafTrunRuns.push({ trun, mdatRelStart, trunBytes });
-      }
-
       if (trackId === origAudioTrackId && !matchedAudio) {
         matchedAudio = {
           children: tc,
@@ -3301,7 +3691,7 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
             hasDefFlags,
             defFlags,
           },
-          runs: trafTrunRuns,
+          runs: resolvedRunsByTraf.get(traf) || [],
         };
       }
     }
@@ -3375,8 +3765,11 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
         return false;
       }
       if (headerEmitted && audioInit) {
-        // Keep the emitted header's timescale/codec intact mid-stream; only update track ID matching.
+        // Keep the emitted header's timescale/codec intact mid-stream; track incoming timescale for rescaling.
         origAudioTrackId = nextTrackId;
+        incomingAudioTimescale = Number(parsed.embeddedAudio?.timescale || parsed.timescale) || 0;
+        incomingAudioDefaultDur =
+          Number(parsed.embeddedAudio?.defaultSampleDuration || parsed.defaultSampleDuration) || 0;
         return true;
       }
       if (parsed.embeddedAudio) {
@@ -3385,6 +3778,8 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
         audioInit = parsed;
       }
       origAudioTrackId = nextTrackId;
+      incomingAudioTimescale = Number(audioInit?.timescale) || 0;
+      incomingAudioDefaultDur = Number(audioInit?.defaultSampleDuration) || 0;
       return true;
     },
     hasAudioTrack() {
@@ -3392,6 +3787,9 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
     },
     getTimescale() {
       return Number(audioInit?.timescale) || 0;
+    },
+    getOrigAudioTrackId() {
+      return origAudioTrackId;
     },
     pushAudioSegment(buf) {
       if (!audioInit) return [];
@@ -3403,6 +3801,11 @@ export function createAudioOnlyFmp4Muxer({ minSec = null, maxSec = null, relativ
       for (const rawFrag of frags) {
         let extracted = extractSingleAudioTrackFrag(rawFrag);
         if (!extracted) continue;
+        if (incomingAudioTimescale > 0 && aScale > 0 && incomingAudioTimescale !== aScale) {
+          extracted = rescaleFragmentTimescale(extracted, incomingAudioTimescale, aScale, {
+            defaultSampleDuration: incomingAudioDefaultDur,
+          });
+        }
         const rawTfdt = readFragmentDecodeTime(extracted.moof);
         if (rawTfdt !== null) {
           const aDur = readFragmentDurationTicks(extracted.moof, Number(aDefDur));

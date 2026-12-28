@@ -787,7 +787,7 @@
   function ensureObserverRunning() {
     if (!document.body || observer) return;
     observer = new MutationObserver((records) => {
-      if (!buttonEnabled || scanTimer) return;
+      if (document.hidden || !buttonEnabled || scanTimer) return;
       let hasElement = false;
       for (const m of records) {
         if (m.type !== 'childList') continue;

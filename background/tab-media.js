@@ -878,22 +878,7 @@ async function ensureContentScriptsInner(tabId) {
     const ping = await ext.tabs.sendMessage(tabId, { type: 'PING' });
     if (ping?.ok) {
       if (!ping.hasMainHook) {
-        const injected = await ext.scripting
-          .executeScript({
-            target: { tabId },
-            files: ['content/page-hook.js'],
-            world: 'MAIN',
-          })
-          .then(() => true)
-          .catch(() => false);
-        if (injected) {
-          let frameSet = injectedMainHookByTab.get(tabId);
-          if (!frameSet) {
-            frameSet = new Set();
-            injectedMainHookByTab.set(tabId, frameSet);
-          }
-          frameSet.add(0);
-        }
+        await ext.tabs.sendMessage(tabId, { type: 'ENSURE_MAIN_HOOK_BRIDGE' }).catch(() => {});
       }
       return { supported: true, tab };
     }
@@ -928,17 +913,7 @@ async function ensureContentScriptsInner(tabId) {
       files: isolatedFiles,
       world: 'ISOLATED',
     });
-    await ext.scripting.executeScript({
-      target: { tabId },
-      files: ['content/page-hook.js'],
-      world: 'MAIN',
-    });
-    let frameSet = injectedMainHookByTab.get(tabId);
-    if (!frameSet) {
-      frameSet = new Set();
-      injectedMainHookByTab.set(tabId, frameSet);
-    }
-    frameSet.add(0);
+    await ext.tabs.sendMessage(tabId, { type: 'ENSURE_MAIN_HOOK_BRIDGE' }).catch(() => {});
     await new Promise((r) => setTimeout(r, 260));
     return { supported: true, tab };
   } catch (err) {

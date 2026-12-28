@@ -14,7 +14,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build-and-verify:
@@ -135,6 +135,9 @@ jobs:
               dist/ibaixador-v*-firefox.xpi \
               dist/SHA256SUMS.txt \
               --clobber
+            gh release edit "$TAG" \
+              --repo "$GH_REPO" \
+              --notes-file dist/RELEASE_NOTES.md
           else
             gh release create "$TAG" \
               --repo "$GH_REPO" \

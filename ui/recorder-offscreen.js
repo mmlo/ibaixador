@@ -796,6 +796,11 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
       sendResponse({ ok: true, directDisk });
       } catch (initErr) {
+        const curEntry = activeMseCaptures.get(tabId);
+        if (curEntry && curEntry.recordingId === recordingId) {
+          curEntry.failed = true;
+          activeMseCaptures.delete(tabId);
+        }
         if (writableInfo?.cleanupOnError) {
           await writableInfo.cleanupOnError().catch(() => {});
         } else if (writableInfo?.writable) {

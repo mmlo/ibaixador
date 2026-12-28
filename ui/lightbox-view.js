@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 export function resolveCurrentLightboxItem(state, getLightboxList) {
   const list = getLightboxList(state.lightboxSource);
   if (state.lightboxItemId) {
@@ -17,7 +19,7 @@ export function resolveCurrentLightboxItem(state, getLightboxList) {
 
 export function createLightboxController(deps) {
   const {
-    U, applyPayload, attachImageWithFallback, btnRescan, btnSettings, buildFallbackNode, dataUrlToBlob, decryptSunoItem, ext, getFilteredFavorites, getFilteredItems, getFilteredRecordings, getKindLabel, getSelectedUrlForItem, getSunoClipId, isActiveSourceTabVideoItem, isLiveStreamItem, isMseOnlyItem, isRecordingMatchingItem, isSafePreviewSrc, isYouTubeVodItem, lbAudioTrack, lbCapturePost, lbClose, lbCopyUrl, lbDelete, lbDownload, lbFav, lbKind, lbMediaHost, lbNext, lbPostLink, lbPrev, lbQuality, lbSpecs, lbTitle, lightbox, mediaGrid, mode, mountCustomAudioPlayer, mountCustomVideoPlayer, populateLightboxAudioSelect, populateLightboxQualitySelect, resolveRecordingPlaybackBlob, resolveYouTubeVodForItem, settingsPopover, showToast, startRecordingStream, startSynchronizedTabClipRecording, state, stopRecordingStream, sunoDecryptCache, syncLightboxDownloadState, syncLightboxRecordButton,
+    U, applyPayload, attachImageWithFallback, btnRescan, btnSettings, buildFallbackNode, dataUrlToBlob, decryptSunoItem, ext, favGrid, getFilteredFavorites, getFilteredItems, getFilteredRecordings, getKindLabel, getSelectedUrlForItem, getSunoClipId, isActiveSourceTabVideoItem, isLiveStreamItem, isMseOnlyItem, isRecordingMatchingItem, isSafePreviewSrc, isYouTubeVodItem, lbAudioTrack, lbCapturePost, lbClose, lbCopyUrl, lbDelete, lbDownload, lbFav, lbKind, lbMediaHost, lbNext, lbPostLink, lbPrev, lbQuality, lbSpecs, lbTitle, lightbox, mediaGrid, mode, mountCustomAudioPlayer, mountCustomVideoPlayer, needsDirectDiskPermission, populateLightboxAudioSelect, populateLightboxQualitySelect, recGrid, resolveRecordingPlaybackBlob, resolveYouTubeVodForItem, settingsPopover, showToast, startRecordingStream, startSynchronizedTabClipRecording, state, stopRecordingStream, sunoDecryptCache, syncLightboxDownloadState, syncLightboxRecordButton, viewTabFavorites, viewTabRecordings,
   } = deps;
 
 function cleanupLightboxMedia() {
@@ -54,33 +56,33 @@ function buildPosterTabTrimDeck(item) {
   const startGroup = document.createElement('label');
   startGroup.className = 'lb-trim-group';
   const startLabel = document.createElement('span');
-  startLabel.textContent = 'Início';
+  startLabel.textContent = t('uiLbTrimStart', 'Início');
   const startInput = document.createElement('input');
   startInput.type = 'text';
   startInput.className = 'lb-trim-input';
   startInput.value = '00:00';
-  startInput.title = 'Tempo inicial (MM:SS ou HH:MM:SS)';
+  startInput.title = t('uiLbTrimTimeTitle', 'Tempo (MM:SS ou HH:MM:SS)');
   const markStartBtn = document.createElement('button');
   markStartBtn.type = 'button';
   markStartBtn.className = 'lb-ctrl-btn';
-  markStartBtn.textContent = '[ Agora';
-  markStartBtn.title = 'Usar tempo atual do vídeo na aba como início';
+  markStartBtn.textContent = t('uiLbTrimNowStart', '[ Agora');
+  markStartBtn.title = t('uiLbTrimNowStartTitle', 'Usar tempo atual do vídeo na aba como início');
   startGroup.append(startLabel, startInput, markStartBtn);
 
   const endGroup = document.createElement('label');
   endGroup.className = 'lb-trim-group';
   const endLabel = document.createElement('span');
-  endLabel.textContent = 'Fim';
+  endLabel.textContent = t('uiLbTrimEnd', 'Fim');
   const endInput = document.createElement('input');
   endInput.type = 'text';
   endInput.className = 'lb-trim-input';
   endInput.value = '00:30';
-  endInput.title = 'Tempo final (MM:SS ou HH:MM:SS)';
+  endInput.title = t('uiLbTrimTimeTitle', 'Tempo (MM:SS ou HH:MM:SS)');
   const markEndBtn = document.createElement('button');
   markEndBtn.type = 'button';
   markEndBtn.className = 'lb-ctrl-btn';
-  markEndBtn.textContent = 'Agora ]';
-  markEndBtn.title = 'Usar tempo atual do vídeo na aba como fim';
+  markEndBtn.textContent = t('uiLbTrimNowEnd', 'Agora ]');
+  markEndBtn.title = t('uiLbTrimNowEndTitle', 'Usar tempo atual do vídeo na aba como fim');
   endGroup.append(endLabel, endInput, markEndBtn);
 
   const trimDurEl = document.createElement('span');
@@ -89,7 +91,7 @@ function buildPosterTabTrimDeck(item) {
   const cutDlBtn = document.createElement('button');
   cutDlBtn.type = 'button';
   cutDlBtn.className = 'primary-btn lb-trim-cut-btn';
-  cutDlBtn.textContent = '✂ Gravar trecho pela aba';
+  cutDlBtn.textContent = t('uiLbTrimRecordFromTab', '✂ Gravar trecho pela aba');
 
   trimBar.append(startGroup, endGroup, trimDurEl, cutDlBtn);
   deck.appendChild(trimBar);
@@ -112,11 +114,13 @@ function buildPosterTabTrimDeck(item) {
     endInput.classList.toggle('is-invalid', !valid);
     cutDlBtn.disabled = !valid || cutDlBtn.classList.contains('is-progress');
     if (isRecordingMatchingItem(state.recording, item)) {
-      cutDlBtn.textContent = '■ Parar gravação';
+      cutDlBtn.textContent = t('uiLbTrimStopRec', '■ Parar gravação');
     } else if (!cutDlBtn.classList.contains('is-progress')) {
-      cutDlBtn.textContent = '✂ Gravar trecho pela aba';
+      cutDlBtn.textContent = t('uiLbTrimRecordFromTab', '✂ Gravar trecho pela aba');
     }
-    trimDurEl.textContent = valid ? `Trecho: ${U.formatTimecode(span, span >= 3600)}` : 'Trecho inválido';
+    trimDurEl.textContent = valid
+      ? t('uiLbTrimRange', 'Trecho: $1', [U.formatTimecode(span, span >= 3600)])
+      : t('uiLbTrimInvalid', 'Trecho inválido');
   };
 
   const queryTabState = () =>
@@ -194,13 +198,13 @@ function buildPosterTabTrimDeck(item) {
     const prevText = cutDlBtn.textContent;
     cutDlBtn.disabled = true;
     cutDlBtn.classList.add('is-progress');
-    cutDlBtn.textContent = 'Iniciando...';
+    cutDlBtn.textContent = t('uiLbTrimStarting', 'Iniciando...');
     try {
       await startSynchronizedTabClipRecording(item, clipStartSec, clipEndSec);
       const endLabel = U.formatTimecode(clipEndSec, clipEndSec >= 3600);
-      showToast(`Gravando trecho pelo player da aba (para automaticamente em ${endLabel}).`, 'success');
+      showToast(t('uiLbTrimStartedToast', 'Gravando trecho pelo player da aba (para automaticamente em $1).', [endLabel]), 'success');
     } catch (err) {
-      showToast(String(err?.message || err || 'Falha ao iniciar gravação do trecho.'), 'error');
+      showToast(String(err?.message || err || t('uiLbTrimStartFail', 'Falha ao iniciar gravação do trecho.')), 'error');
     } finally {
       cutDlBtn.classList.remove('is-progress');
       cutDlBtn.textContent = prevText;
@@ -229,8 +233,9 @@ function renderPosterWithOverlay(item, labelText, clickable, onClickHandler, hin
   if (imgSrc && !isVideoOverlayPreview && !imgSrc.startsWith('blob:')) {
     const img = document.createElement('img');
     img.alt = item.caption || item.title || getKindLabel(item.kind);
-    const favSafeRef = item.isFavorite ? (item.postUrl || item.pageUrl || '') : (item.postUrl || item.pageUrl || state.pageUrl || '');
-    attachImageWithFallback(img, imgSrc, favSafeRef, () => img.replaceWith(buildFallbackNode(item)));
+    const isDetachedItem = Boolean(item.isFavorite || item.isSavedRecording);
+    const favSafeRef = isDetachedItem ? (item.postUrl || item.pageUrl || '') : (item.postUrl || item.pageUrl || state.pageUrl || '');
+    attachImageWithFallback(img, imgSrc, favSafeRef, () => img.replaceWith(buildFallbackNode(item)), { allowPageFallback: !isDetachedItem });
     stage.appendChild(img);
   } else {
     stage.appendChild(buildFallbackNode(item));
@@ -311,21 +316,53 @@ function renderLightboxMedia(item, opts = {}) {
   // Direct local playback for saved recordings & clips (IndexedDB or PC FileHandle)
   if (item?.isSavedRecording) {
     const itemId = item.id;
-    renderPosterWithOverlay(item, 'Carregando gravação...', false);
+    renderPosterWithOverlay(item, t('uiLbLoadingRec', 'Carregando gravação...'), false);
     resolveRecordingPlaybackBlob(item, { requestPermission: mode !== 'popup' })
-      .then((blob) => {
+      .then(async (blob) => {
         if (lightbox.hidden || state.lightboxItemId !== itemId || state.lightboxRenderSeq !== renderSeq) return;
         cleanupLightboxMedia();
         if (!blob) {
+          const needsPerm =
+            item.directDisk && typeof needsDirectDiskPermission === 'function'
+              ? await needsDirectDiskPermission(item)
+              : false;
+          if (lightbox.hidden || state.lightboxItemId !== itemId || state.lightboxRenderSeq !== renderSeq) return;
+          if (needsPerm) {
+            if (mode === 'popup') {
+              renderPosterWithOverlay(
+                item,
+                t('uiLbPermPopupBtn', 'Abrir em tela cheia para autorizar pasta'),
+                true,
+                () => {
+                  ext.runtime
+                    .sendMessage({ type: 'OPEN_GALLERY_TAB', tabId: state.tabId, view: 'recordings' })
+                    .then(() => {
+                      if (typeof window?.close === 'function') window.close();
+                    })
+                    .catch(() => {});
+                },
+                t('uiLbPermPopupHint', 'O navegador exige permissão de leitura após reiniciar — abra em tela cheia para autorizar.')
+              );
+            } else {
+              renderPosterWithOverlay(
+                item,
+                t('uiLbPermRetryBtn', 'Autorizar acesso à pasta'),
+                true,
+                () => renderLightboxMedia(item),
+                t('uiLbPermRetryHint', 'Clique para autorizar leitura da pasta no PC e reproduzir esta gravação.')
+              );
+            }
+            return;
+          }
           const canShowFolder = typeof item.downloadId === 'number';
           renderPosterWithOverlay(
             item,
-            canShowFolder ? 'Mostrar na pasta' : 'Arquivo não encontrado no disco',
+            canShowFolder ? t('uiLbShowFolder', 'Mostrar na pasta') : t('uiLbFileMissing', 'Arquivo não encontrado no disco'),
             canShowFolder,
             canShowFolder
               ? () => ext.runtime.sendMessage({ type: 'SHOW_DOWNLOAD_IN_FOLDER', downloadId: item.downloadId }).catch(() => {})
               : null,
-            item.relativePath || item.filename || 'O arquivo pode ter sido movido da pasta original.'
+            item.relativePath || item.filename || t('uiLbFileMovedHint', 'O arquivo pode ter sido movido da pasta original.')
           );
           return;
         }
@@ -362,7 +399,7 @@ function renderLightboxMedia(item, opts = {}) {
       .catch(() => {
         if (lightbox.hidden || state.lightboxItemId !== itemId || state.lightboxRenderSeq !== renderSeq) return;
         cleanupLightboxMedia();
-        renderPosterWithOverlay(item, 'Não foi possível abrir esta gravação', false);
+        renderPosterWithOverlay(item, t('uiLbOpenRecFail', 'Não foi possível abrir esta gravação'), false);
       });
     return;
   }
@@ -402,7 +439,7 @@ function renderLightboxMedia(item, opts = {}) {
     }
 
     const itemId = item.id;
-    renderPosterWithOverlay(item, 'Carregando player...', false);
+    renderPosterWithOverlay(item, t('uiLbLoadingPlayer', 'Carregando player...'), false);
     resolveYouTubeVodForItem(item, Boolean(opts.forceRefresh))
       .then((res) => {
         if (lightbox.hidden || state.lightboxItemId !== itemId || state.lightboxRenderSeq !== renderSeq) return;
@@ -438,29 +475,29 @@ function renderLightboxMedia(item, opts = {}) {
         if (isActiveSourceTabVideoItem(item)) {
           renderPosterWithOverlay(
             item,
-            '● Gravar trecho agora',
+            t('uiLbRecordClipNow', '● Gravar trecho agora'),
             true,
             () => startRecordingStream(item),
-            'Captura direta pelo player da aba — grave agora ou recorte Início/Fim abaixo',
+            t('uiLbRecordClipHint', 'Captura direta pelo player da aba — grave agora ou recorte Início/Fim abaixo'),
             buildPosterTabTrimDeck(item)
           );
         } else {
           renderPosterWithOverlay(
             item,
-            '▶ Tentar carregar player',
+            t('uiLbRetryPlayer', '▶ Tentar carregar player'),
             true,
             () => {
               state.ytVodCacheById.delete(item.id);
               renderLightboxMedia(item, { forceRefresh: true });
             },
-            res?.error || 'Não foi possível carregar este vídeo'
+            res?.error || t('uiLbLoadVideoFail', 'Não foi possível carregar este vídeo')
           );
         }
       })
       .catch(() => {
         if (lightbox.hidden || state.lightboxItemId !== itemId || state.lightboxRenderSeq !== renderSeq) return;
         cleanupLightboxMedia();
-        renderPosterWithOverlay(item, '▶ Tentar carregar player', true, () => {
+        renderPosterWithOverlay(item, t('uiLbRetryPlayer', '▶ Tentar carregar player'), true, () => {
           state.ytVodCacheById.delete(item.id);
           renderLightboxMedia(item, { forceRefresh: true });
         });
@@ -473,20 +510,20 @@ function renderLightboxMedia(item, opts = {}) {
     if (item.isPrimaryVideo) {
       renderPosterWithOverlay(
         item,
-        '● Gravar este vídeo',
+        t('uiLbRecordThisVideo', '● Gravar este vídeo'),
         true,
         () => {
           startRecordingStream(item);
         },
-        'Grava enquanto o vídeo toca na aba — ou defina Início/Fim abaixo',
+        t('uiLbRecordMseHint', 'Grava enquanto o vídeo toca na aba — ou defina Início/Fim abaixo'),
         !isLiveStreamItem(item) ? buildPosterTabTrimDeck(item) : null
       );
     } else {
-      renderPosterWithOverlay(item, 'Abrir na aba para gravar', true, () => {
+      renderPosterWithOverlay(item, t('uiLbOpenTabToRecord', 'Abrir na aba para gravar'), true, () => {
         const targetUrl = item.postUrl || item.pageUrl || item.url || '';
         if (!targetUrl) return;
         ext.runtime.sendMessage({ type: 'NAVIGATE_SOURCE_TAB', tabId: state.tabId, url: targetUrl });
-        showToast('Abrindo vídeo na aba para poder gravar...');
+        showToast(t('uiCardOpeningInTabToast', 'Abrindo vídeo na aba para poder gravar...'));
       });
     }
     return;
@@ -538,7 +575,7 @@ function renderLightboxMedia(item, opts = {}) {
       .catch((err) => {
         if (lightbox.hidden || state.lightboxItemId !== itemId || state.lightboxRenderSeq !== renderSeq) return;
         cleanupLightboxMedia();
-        renderPosterWithOverlay(item, 'Falha ao carregar o áudio — clique para tentar de novo', true, () => {
+        renderPosterWithOverlay(item, t('uiLbAudioRetry', 'Falha ao carregar o áudio — clique para tentar de novo'), true, () => {
           renderLightboxMedia(item);
         });
         showToast(String(err?.message || err), 'error');
@@ -550,7 +587,9 @@ function renderLightboxMedia(item, opts = {}) {
     if (chosenUrl.startsWith('blob:') && (typeof location === 'undefined' || !chosenUrl.startsWith(`blob:${location.origin}/`))) {
       renderPosterWithOverlay(
         item,
-        isActiveSourceTabVideoItem(item) ? '● Gravar este vídeo' : 'Abrir na aba original',
+        isActiveSourceTabVideoItem(item)
+          ? t('uiLbRecordThisVideo', '● Gravar este vídeo')
+          : t('uiLbOpenOriginalTab', 'Abrir na aba original'),
         Boolean(isActiveSourceTabVideoItem(item) || item.postUrl),
         () => {
           if (isActiveSourceTabVideoItem(item)) startRecordingStream(item);
@@ -558,7 +597,7 @@ function renderLightboxMedia(item, opts = {}) {
             ext.runtime.sendMessage({ type: 'NAVIGATE_SOURCE_TAB', tabId: state.tabId, url: item.postUrl });
           }
         },
-        'Vídeos blob: pertencem à aba original e não podem ser reproduzidos diretamente no visualizador.'
+        t('uiLbBlobOriginHint', 'Vídeos blob: pertencem à aba original e não podem ser reproduzidos diretamente no visualizador.')
       );
       return;
     }
@@ -678,7 +717,11 @@ function openLightbox(visibleIndex, source = 'gallery') {
 
   const isRecSource = source === 'recordings';
   lbKind.textContent = isRecSource
-    ? (item.isClip ? 'Trecho gravado' : item.kind === 'audio' ? 'Áudio gravado' : 'Gravação')
+    ? (item.isClip
+        ? t('uiRecKindClip', 'Trecho gravado')
+        : item.kind === 'audio'
+          ? t('uiRecKindAudio', 'Áudio gravado')
+          : t('uiRecKindVideo', 'Gravação'))
     : getKindLabel(item.kind);
   lbTitle.textContent = isRecSource
     ? (item.author ? `@${item.author.replace(/^@/, '')} — ${item.title || item.filename}` : (item.title || item.filename || ''))
@@ -701,14 +744,14 @@ function openLightbox(visibleIndex, source = 'gallery') {
     lbFav.hidden = true;
     lbCopyUrl.hidden = !linkUrl;
     lbDelete.hidden = false;
-    lbDelete.textContent = 'Excluir';
+    lbDelete.textContent = t('uiRecDeleteBtn', 'Excluir');
     lbDownload.hidden = false;
-    lbDownload.textContent = 'Salvar cópia (D)';
+    lbDownload.textContent = t('uiRecSaveCopyShortcut', 'Salvar cópia (D)');
   } else {
     lbFav.hidden = false;
     lbCopyUrl.hidden = false;
-    lbDelete.textContent = 'Remover';
-    lbDownload.textContent = 'Baixar (D)';
+    lbDelete.textContent = t('uiRemove', 'Remover');
+    lbDownload.textContent = t('uiDownloadShortcut', 'Baixar (D)');
     const isLive = isLiveStreamItem(item);
     if (isLive || isMseOnlyItem(item)) {
       lbQuality.hidden = true;
@@ -722,7 +765,9 @@ function openLightbox(visibleIndex, source = 'gallery') {
     const parsedPage = U.safeParseUrl(state.pageUrl);
     lbCapturePost.hidden = !(source === 'gallery' && parsedPage && U.isXHostname(parsedPage.hostname) && item.postId);
     lbDelete.hidden = source !== 'gallery';
-    lbFav.textContent = state.favoritesById.has(item.id) ? '★ Nos Favoritos' : '★ Favoritar';
+    lbFav.textContent = state.favoritesById.has(item.id)
+      ? t('uiFavoritedBtn', '★ Nos Favoritos')
+      : t('uiFavorite', '★ Favoritar');
   }
   syncLightboxRecordButton(item);
 
@@ -754,9 +799,11 @@ function closeLightbox() {
     try { prevFocus.focus(); } catch { /* ignore */ }
   } else {
     const fallbackEl =
-      mediaGrid?.querySelector?.('.media-card button, .media-card [tabindex]') ||
-      btnRescan ||
-      null;
+      state.view === 'recordings'
+        ? (recGrid?.querySelector?.('.media-card button, .media-card [tabindex]') || viewTabRecordings || null)
+        : state.view === 'favorites'
+          ? (favGrid?.querySelector?.('.media-card button, .media-card [tabindex]') || viewTabFavorites || null)
+          : (mediaGrid?.querySelector?.('.media-card button, .media-card [tabindex]') || btnRescan || null);
     if (fallbackEl && fallbackEl.isConnected) {
       try { fallbackEl.focus(); } catch { /* ignore */ }
     }

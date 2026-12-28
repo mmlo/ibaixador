@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 export function createTrashSvg() {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -89,13 +91,13 @@ function renderContextBanner() {
   if (state.missingHostPermission) {
     const textSpan = document.createElement('span');
     textSpan.className = 'banner-text';
-    textSpan.textContent = 'No Firefox, autorize o acesso aos sites para detectar mídias automaticamente em todas as páginas.';
+    textSpan.textContent = t('uiCtxFirefoxPerm', 'No Firefox, autorize o acesso aos sites para detectar mídias automaticamente em todas as páginas.');
     const actionsDiv = document.createElement('div');
     actionsDiv.className = 'banner-actions';
     const allowBtn = document.createElement('button');
     allowBtn.type = 'button';
     allowBtn.className = 'primary-btn';
-    allowBtn.textContent = 'Permitir acesso aos sites';
+    allowBtn.textContent = t('uiCtxFirefoxAllow', 'Permitir acesso aos sites');
     allowBtn.addEventListener('click', () => {
       if (!ext.permissions?.request) return;
       ext.permissions
@@ -106,7 +108,7 @@ function renderContextBanner() {
             renderContextBanner();
             loadMedia('RESCAN_TAB');
           } else {
-            showToast('Permissão não concedida. Autorize em about:addons para detecção automática.', 'error');
+            showToast(t('uiCtxFirefoxDenied', 'Permissão não concedida. Autorize em about:addons para detecção automática.'), 'error');
           }
         })
         .catch((err) => {
@@ -139,42 +141,44 @@ function renderContextBanner() {
   actionsDiv.className = 'banner-actions';
 
   if (hasUnresolved) {
-    textSpan.textContent = 'Alguns vídeos ainda não expuseram o MP4 direto. Recarregue a aba de origem ou reproduza o vídeo para capturar.';
+    textSpan.textContent = t('uiCtxUnresolved', 'Alguns vídeos ainda não expuseram o MP4 direto. Recarregue a aba de origem ou reproduza o vídeo para capturar.');
     const reloadBtn = document.createElement('button');
     reloadBtn.type = 'button';
     reloadBtn.className = 'ghost-btn';
-    reloadBtn.textContent = 'Recarregar aba';
+    reloadBtn.textContent = t('uiCtxReloadTab', 'Recarregar aba');
     reloadBtn.addEventListener('click', () => {
       ext.runtime.sendMessage({ type: 'RELOAD_SOURCE_TAB', tabId: state.tabId });
-      showToast('Recarregando aba para capturar streams...');
+      showToast(t('uiCtxReloadingToast', 'Recarregando aba para capturar streams...'));
     });
     actionsDiv.appendChild(reloadBtn);
   } else if (showSunoProtectedNotice) {
-    textSpan.textContent = 'Algumas faixas do Suno não puderam ser carregadas. Dê play nas faixas ou reescaneie a página.';
+    textSpan.textContent = t('uiCtxSunoNotice', 'Algumas faixas do Suno não puderam ser carregadas. Dê play nas faixas ou reescaneie a página.');
     const rescanBtn = document.createElement('button');
     rescanBtn.type = 'button';
     rescanBtn.className = 'ghost-btn';
-    rescanBtn.textContent = 'Reescanear';
+    rescanBtn.textContent = t('uiRescan', 'Reescanear');
     rescanBtn.addEventListener('click', () => loadMedia('RESCAN_TAB'));
     actionsDiv.appendChild(rescanBtn);
   } else if (isXProfileMedia) {
     const isVideoFilter = parsedUrl.searchParams.get('filter') === 'video';
     const username = parsedUrl.pathname.split('/').filter(Boolean)[0];
     textSpan.textContent = isVideoFilter
-      ? `Perfil @${username} na aba Vídeos. Fotos já vistas permanecem acumuladas aqui.`
-      : `Perfil @${username} na aba Fotos. Alterne para Vídeos para carregar os vídeos deste perfil.`;
+      ? t('uiCtxXVideosTab', 'Perfil @$1 na aba Vídeos. Fotos já vistas permanecem acumuladas aqui.', [username])
+      : t('uiCtxXPhotosTab', 'Perfil @$1 na aba Fotos. Alterne para Vídeos para carregar os vídeos deste perfil.', [username]);
 
     const switchBtn = document.createElement('button');
     switchBtn.type = 'button';
     switchBtn.className = 'ghost-btn';
-    switchBtn.textContent = isVideoFilter ? 'Abrir aba Fotos no X' : 'Abrir aba Vídeos no X';
+    switchBtn.textContent = isVideoFilter
+      ? t('uiCtxXOpenPhotos', 'Abrir aba Fotos no X')
+      : t('uiCtxXOpenVideos', 'Abrir aba Vídeos no X');
     switchBtn.addEventListener('click', () => {
       const targetUrl = isVideoFilter
         ? `https://x.com/${username}/media`
         : `https://x.com/${username}/media?filter=video`;
       if (!U.isSafeHttpUrl(targetUrl)) return;
       ext.runtime.sendMessage({ type: 'NAVIGATE_SOURCE_TAB', tabId: state.tabId, url: targetUrl });
-      showToast(isVideoFilter ? 'Abrindo Fotos no X...' : 'Abrindo Vídeos no X...');
+      showToast(isVideoFilter ? t('uiCtxXOpeningPhotos', 'Abrindo Fotos no X...') : t('uiCtxXOpeningVideos', 'Abrindo Vídeos no X...'));
     });
     actionsDiv.appendChild(switchBtn);
   }
@@ -234,10 +238,14 @@ function buildFallbackNode(item) {
   const isLiveItem = isLiveStreamItem(item);
   label.textContent =
     item.kind === 'video'
-      ? (isLiveItem ? 'Assistir ao vivo' : isM3u8 ? 'Stream HLS (.m3u8)' : 'Sem miniatura')
+      ? (isLiveItem
+          ? t('uiFallbackWatchLive', 'Assistir ao vivo')
+          : isM3u8
+            ? t('uiFallbackHls', 'Stream HLS (.m3u8)')
+            : t('uiFallbackNoThumb', 'Sem miniatura'))
       : item.kind === 'audio'
-        ? (item.ext ? item.ext.toUpperCase() : 'Áudio')
-        : 'Sem prévia';
+        ? (item.ext ? item.ext.toUpperCase() : t('uiFallbackAudio', 'Áudio'))
+        : t('uiFallbackNoPreview', 'Sem prévia');
   box.append(svg, label);
   return box;
 }
@@ -276,7 +284,7 @@ function setImageFallbackCacheEntry(key, dataUrl) {
 }
 
 
-function attachImageWithFallback(imgEl, rawSrc, refererUrl, onFinalFailure) {
+function attachImageWithFallback(imgEl, rawSrc, refererUrl, onFinalFailure, options = {}) {
   if (!rawSrc || !isSafePreviewSrc(rawSrc, U, ext)) {
     if (typeof onFinalFailure === 'function') onFinalFailure();
     return;
@@ -284,6 +292,8 @@ function attachImageWithFallback(imgEl, rawSrc, refererUrl, onFinalFailure) {
   const fail = () => {
     if (typeof onFinalFailure === 'function') onFinalFailure();
   };
+  const allowPageFallback = options?.allowPageFallback !== false;
+  const effectiveReferer = refererUrl || (allowPageFallback ? (state.pageUrl || '') : '');
 
   if (imageFallbackCache.has(rawSrc)) {
     imgEl.addEventListener('error', fail, { once: true });
@@ -302,7 +312,7 @@ function attachImageWithFallback(imgEl, rawSrc, refererUrl, onFinalFailure) {
         .sendMessage({
           type: 'FETCH_IMAGE_WITH_REFERER',
           url: rawSrc,
-          referer: refererUrl || state.pageUrl || '',
+          referer: effectiveReferer,
         })
         .then((res) => {
           if (res?.ok && res.dataUrl && isSafePreviewSrc(res.dataUrl, U, ext)) {
@@ -332,7 +342,7 @@ function createMediaCard(item, visibleIndex) {
   stage.className = 'card-stage';
   stage.tabIndex = 0;
   stage.setAttribute('role', 'button');
-  stage.setAttribute('aria-label', `Abrir ${item.caption || item.title || getKindLabel(item.kind)}`);
+  stage.setAttribute('aria-label', t('uiCardOpenLabel', 'Abrir $1', [item.caption || item.title || getKindLabel(item.kind)]));
   const openThisCard = () => {
     const liveIdx = getFilteredItems(false).findIndex((it) => it && it.id === item.id);
     openLightbox(liveIdx >= 0 ? liveIdx : visibleIndex, 'gallery');
@@ -361,7 +371,7 @@ function createMediaCard(item, visibleIndex) {
   check.type = 'checkbox';
   check.className = 'card-select-check';
   check.checked = state.selectedIds.has(item.id);
-  check.setAttribute('aria-label', `Selecionar ${getKindLabel(item.kind)}`);
+  check.setAttribute('aria-label', t('uiCardSelectLabel', 'Selecionar $1', [getKindLabel(item.kind)]));
   check.addEventListener('click', (e) => {
     e.stopPropagation();
     toggleSelection(item.id, e.shiftKey);
@@ -431,8 +441,10 @@ function createMediaCard(item, visibleIndex) {
     const liveBadge = document.createElement('span');
     liveBadge.className = `card-live-badge${isThisCardRecording ? ' is-recording' : ''}`;
     liveBadge.textContent = isThisCardRecording
-      ? (state.recording.status === 'stopping' ? 'SALVANDO' : '● GRAVANDO')
-      : 'AO VIVO';
+      ? (state.recording.status === 'stopping'
+          ? t('uiCardBadgeSaving', 'SALVANDO')
+          : t('uiCardBadgeRecording', '● GRAVANDO'))
+      : t('uiLiveBadge', 'AO VIVO');
     stage.appendChild(liveBadge);
   }
 
@@ -486,7 +498,7 @@ function createMediaCard(item, visibleIndex) {
   if (!isLive && effectiveVariants.length > 1) {
     const sel = document.createElement('select');
     sel.className = 'card-variant-select';
-    sel.setAttribute('aria-label', 'Qualidade do vídeo');
+    sel.setAttribute('aria-label', t('uiCardQualityAria', 'Qualidade do vídeo'));
     const selectedVariant = getSelectedVariantForItem(item);
     const selectedKey = getVariantKey(selectedVariant);
     for (const v of effectiveVariants) {
@@ -499,10 +511,26 @@ function createMediaCard(item, visibleIndex) {
     }
     sel.addEventListener('change', () => {
       const chosen = effectiveVariants.find((v) => getVariantKey(v) === sel.value);
+      const isDefaultSelected = effectiveVariants.length > 0 && getVariantKey(effectiveVariants[0]) === sel.value;
       state.selectedVariantKeyById.set(item.id, sel.value);
       if (chosen?.url) state.selectedVariantUrlById.set(item.id, chosen.url);
+      else state.selectedVariantUrlById.delete(item.id);
       if (isItemDownloaded(item)) {
-        state.reDownloadDirtyIds.add(item.id);
+        const dlEntry = state.downloadedMap.get(item.id);
+        const dlVars = Array.isArray(dlEntry?.downloadedVariants) ? dlEntry.downloadedVariants : [];
+        const matchedDownloaded = dlVars.some(
+          (dv) =>
+            dv &&
+            typeof dv === 'object' &&
+            ((dv.variantKey && dv.variantKey === sel.value) || (Boolean(dv.isDefaultVariant) && isDefaultSelected))
+        );
+        if (isDefaultSelected && dlVars.length === 0) {
+          state.reDownloadDirtyIds.delete(item.id);
+        } else if (matchedDownloaded) {
+          state.reDownloadDirtyIds.delete(item.id);
+        } else {
+          state.reDownloadDirtyIds.add(item.id);
+        }
       }
       const cardDlBtn = actions.querySelector('.card-download-btn');
       if (cardDlBtn && !cardDlBtn.classList.contains('is-progress')) {
@@ -522,8 +550,8 @@ function createMediaCard(item, visibleIndex) {
   if (!isLive && Array.isArray(item.audioTracks) && item.audioTracks.length > 1) {
     const audioSel = document.createElement('select');
     audioSel.className = 'card-variant-select card-audio-select';
-    audioSel.setAttribute('aria-label', 'Canal de áudio');
-    audioSel.title = 'Canal de áudio';
+    audioSel.setAttribute('aria-label', t('uiLbAudioTrackAria', 'Canal de áudio'));
+    audioSel.title = t('uiLbAudioTrackAria', 'Canal de áudio');
     const activeAudioId = getSelectedAudioTrackIdForItem(item);
     for (const tr of item.audioTracks) {
       const opt = document.createElement('option');
@@ -543,7 +571,7 @@ function createMediaCard(item, visibleIndex) {
   const favBtn = document.createElement('button');
   favBtn.type = 'button';
   favBtn.className = `card-icon-btn${isFav ? ' is-favorited' : ''}`;
-  favBtn.title = isFav ? 'Remover dos Favoritos' : 'Salvar nos Favoritos';
+  favBtn.title = isFav ? t('uiCardFavRemove', 'Remover dos Favoritos') : t('uiCardFavAdd', 'Salvar nos Favoritos');
   favBtn.setAttribute('aria-label', favBtn.title);
   favBtn.appendChild(createStarSvg(isFav));
   favBtn.addEventListener('click', (e) => {
@@ -555,12 +583,12 @@ function createMediaCard(item, visibleIndex) {
   const delGalleryBtn = document.createElement('button');
   delGalleryBtn.type = 'button';
   delGalleryBtn.className = 'card-icon-btn is-delete';
-  delGalleryBtn.title = 'Remover da galeria';
-  delGalleryBtn.setAttribute('aria-label', 'Remover da galeria');
+  delGalleryBtn.title = t('uiCardRemoveGallery', 'Remover da galeria');
+  delGalleryBtn.setAttribute('aria-label', t('uiCardRemoveGallery', 'Remover da galeria'));
   delGalleryBtn.appendChild(createTrashSvg());
   delGalleryBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    confirmAndRemoveItems([item], 'Remover item da galeria?');
+    confirmAndRemoveItems([item], t('uiRemoveGalleryTitleOne', 'Remover item da galeria?'));
   });
   actions.appendChild(delGalleryBtn);
 
@@ -573,16 +601,16 @@ function createMediaCard(item, visibleIndex) {
     recBtn.disabled = isThisRecording ? state.recording.status === 'stopping' : isRecordingActive(state.recording);
     recBtn.textContent = isThisRecording
       ? (state.recording.status === 'stopping'
-          ? 'Finalizando...'
-          : `■ Parar ${U.formatTimecode(getRecordingElapsedSec(state.recording), false)}`)
-      : (isLive ? '● Gravar live' : '● Gravar');
+          ? t('uiCardBtnFinalizing', 'Finalizando...')
+          : t('uiCardBtnStopTime', '■ Parar $1', [U.formatTimecode(getRecordingElapsedSec(state.recording), false)]))
+      : (isLive ? t('uiCardBtnRecordLive', '● Gravar live') : t('uiCardBtnRecord', '● Gravar'));
     recBtn.title = isThisRecording
-      ? `Parar gravação (${formatRecordingStats(state.recording)})`
+      ? t('uiCardBtnStopTitle', 'Parar gravação ($1)', [formatRecordingStats(state.recording)])
       : isRecordingActive(state.recording)
-        ? 'Já existe uma gravação ativa nesta aba'
+        ? t('uiCardBtnActiveTitle', 'Já existe uma gravação ativa nesta aba')
         : isLive
-          ? 'Gravar transmissão ao vivo'
-          : 'Gravar em tempo real enquanto o vídeo toca na aba (qualidade original)';
+          ? t('uiCardBtnRecordLiveTitle', 'Gravar transmissão ao vivo')
+          : t('uiCardBtnRecordMseTitle', 'Gravar em tempo real enquanto o vídeo toca na aba (qualidade original)');
     recBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       if (isThisRecording) stopRecordingStream();
@@ -593,14 +621,14 @@ function createMediaCard(item, visibleIndex) {
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'card-download-btn';
-    openBtn.textContent = 'Abrir na aba';
-    openBtn.title = 'Abrir este vídeo na aba para reproduzir e gravar';
+    openBtn.textContent = t('uiCardBtnOpenInTab', 'Abrir na aba');
+    openBtn.title = t('uiCardBtnOpenInTabTitle', 'Abrir este vídeo na aba para reproduzir e gravar');
     openBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const targetUrl = item.postUrl || item.url || '';
       if (!targetUrl || !U.isSafeHttpUrl(targetUrl)) return;
       ext.runtime.sendMessage({ type: 'NAVIGATE_SOURCE_TAB', tabId: state.tabId, url: targetUrl });
-      showToast('Abrindo vídeo na aba para poder gravar...');
+      showToast(t('uiCardOpeningInTabToast', 'Abrindo vídeo na aba para poder gravar...'));
     });
     actions.appendChild(openBtn);
   } else {
@@ -612,16 +640,18 @@ function createMediaCard(item, visibleIndex) {
       recBtn.disabled = isThisRecording ? state.recording.status === 'stopping' : isRecordingActive(state.recording);
       recBtn.textContent = isThisRecording
         ? (state.recording.status === 'stopping'
-            ? 'Salvando...'
-            : `■ Parar ${U.formatTimecode(getRecordingElapsedSec(state.recording), false)}`)
-        : (savedClips > 0 ? `● Trecho (${savedClips})` : '● Trecho');
+            ? t('uiRecBtnSaving', 'Salvando...')
+            : t('uiCardBtnStopTime', '■ Parar $1', [U.formatTimecode(getRecordingElapsedSec(state.recording), false)]))
+        : (savedClips > 0 ? t('uiCardBtnClipCount', `● Trecho (${savedClips})`, [String(savedClips)]) : t('uiCardBtnClip', '● Trecho'));
       recBtn.title = isThisRecording
-        ? `Parar gravação de trecho (${formatRecordingStats(state.recording)})`
+        ? t('uiCardBtnStopClipTitle', 'Parar gravação de trecho ($1)', [formatRecordingStats(state.recording)])
         : isRecordingActive(state.recording)
-          ? 'Já existe uma gravação ativa nesta aba'
+          ? t('uiCardBtnActiveTitle', 'Já existe uma gravação ativa nesta aba')
           : savedClips > 0
-            ? `${savedClips} ${savedClips === 1 ? 'trecho salvo' : 'trechos salvos'} na aba Gravações — clique para gravar outro trecho`
-            : 'Gravar apenas o trecho em reprodução';
+            ? (savedClips === 1
+                ? t('uiCardBtnClipSavedTitleOne', '1 trecho salvo na aba Gravações — clique para gravar outro trecho')
+                : t('uiCardBtnClipSavedTitleMany', '$1 trechos salvos na aba Gravações — clique para gravar outro trecho', [String(savedClips)]))
+            : t('uiCardBtnClipTitle', 'Gravar apenas o trecho em reprodução');
       recBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (isThisRecording) stopRecordingStream();
@@ -677,8 +707,8 @@ function renderGallery() {
   if (!state.supported) {
     releaseGridVideos(mediaGrid);
     mediaGrid.replaceChildren();
-    emptyTitle.textContent = 'Página não suportada';
-    emptyDesc.textContent = state.error || 'Abra uma página HTTP/HTTPS comum para listar e baixar mídias.';
+    emptyTitle.textContent = t('uiEmptyUnsupportedTitle', 'Página não suportada');
+    emptyDesc.textContent = state.error || t('uiEmptyUnsupportedDesc', 'Abra uma página HTTP/HTTPS comum para listar e baixar mídias.');
     emptyState.hidden = false;
     return;
   }
@@ -689,11 +719,11 @@ function renderGallery() {
 
   if (visible.length === 0) {
     emptyTitle.textContent = state.items.length === 0
-      ? 'Nenhuma mídia encontrada ainda'
-      : 'Nenhum item nesta categoria ou filtro';
+      ? t('uiEmptyNoMediaTitle', 'Nenhuma mídia encontrada ainda')
+      : t('uiEmptyFilteredTitle', 'Nenhum item nesta categoria ou filtro');
     emptyDesc.textContent = state.items.length === 0
-      ? 'Role a página para carregar imagens ou vídeos e clique em Reescanear.'
-      : 'Tente alternar para Todos, limpar a busca ou desmarcar "Ocultar baixados".';
+      ? t('uiEmptyNoMediaDesc', 'Role a página para carregar imagens ou vídeos e clique em Reescanear.')
+      : t('uiEmptyFilteredDesc', 'Tente alternar para Todos, limpar a busca ou desmarcar "Ocultar baixados".');
     emptyState.hidden = false;
     return;
   }

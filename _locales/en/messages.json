@@ -334,5 +334,1151 @@
   },
   "uiConfirmRemoveBtn": {
     "message": "Confirm removal"
+  },
+  "uiViewModeAria": {
+    "message": "View mode"
+  },
+  "uiSettingsAria": {
+    "message": "Download and favorites settings"
+  },
+  "uiDirStatusDefault": {
+    "message": "Default folder: Downloads/iBaixador/<site>/"
+  },
+  "uiToolbarFiltersAria": {
+    "message": "Filters and batch actions"
+  },
+  "uiCatTabsAria": {
+    "message": "Media categories"
+  },
+  "uiDownloadAllCount": {
+    "message": "Download all ($1)"
+  },
+  "uiSelectedCountOne": {
+    "message": "1 item selected"
+  },
+  "uiSelectedCountMany": {
+    "message": "$1 items selected"
+  },
+  "uiRemoveSelectedCount": {
+    "message": "Remove selected ($1)"
+  },
+  "uiDownloadSelectedCount": {
+    "message": "Download selected ($1)"
+  },
+  "uiProgressDownloading": {
+    "message": "Downloading $1 of $2..."
+  },
+  "uiRecFiltersAria": {
+    "message": "Recordings filters"
+  },
+  "uiRecTypeTabsAria": {
+    "message": "Recording type"
+  },
+  "uiRecStorageTitle": {
+    "message": "Space used in the extension's internal library"
+  },
+  "uiRecStorageDefault": {
+    "message": "Library: $1"
+  },
+  "uiFavFiltersAria": {
+    "message": "Favorites filters"
+  },
+  "uiFavSiteFilterAria": {
+    "message": "Filter by site"
+  },
+  "uiFavTypeTabsAria": {
+    "message": "Favorites type"
+  },
+  "uiFavCollectionAria": {
+    "message": "Collection"
+  },
+  "uiFavStatusAria": {
+    "message": "Local status"
+  },
+  "uiLightboxAria": {
+    "message": "Media viewer"
+  },
+  "uiLbKindDefault": {
+    "message": "Media"
+  },
+  "uiLiveBadge": {
+    "message": "LIVE"
+  },
+  "uiLbProgressDefault": {
+    "message": "Downloading in background..."
+  },
+  "uiLbQualityAria": {
+    "message": "Download quality"
+  },
+  "uiLbAudioTrackAria": {
+    "message": "Audio channel"
+  },
+  "uiLbAudioTrackTitle": {
+    "message": "Language / audio channel for playback and download"
+  },
+  "uiFavCollectionPlaceholder": {
+    "message": "General, Tech, References..."
+  },
+  "uiFavTagsPlaceholder": {
+    "message": "esp32, tutorial, meme..."
+  },
+  "uiKindVideo": {
+    "message": "Video"
+  },
+  "uiKindAudio": {
+    "message": "Audio"
+  },
+  "uiKindGif": {
+    "message": "GIF"
+  },
+  "uiKindPostCapture": {
+    "message": "Post Capture"
+  },
+  "uiKindImage": {
+    "message": "Image"
+  },
+  "uiCurrentPageFallback": {
+    "message": "Current page"
+  },
+  "uiDownload": {
+    "message": "Download"
+  },
+  "uiDownloadAgain": {
+    "message": "Download again ↻"
+  },
+  "uiDownloadAgainShortcut": {
+    "message": "Download again ↻ (D)"
+  },
+  "uiDownloaded": {
+    "message": "Downloaded ✓"
+  },
+  "uiDownloadedShortcut": {
+    "message": "Downloaded ✓ (D)"
+  },
+  "uiDownloadAudio": {
+    "message": "Download audio"
+  },
+  "uiDownloadAudioShortcut": {
+    "message": "Download audio (D)"
+  },
+  "uiDownloading": {
+    "message": "Downloading..."
+  },
+  "uiDownloadingPct": {
+    "message": "Downloading $1%..."
+  },
+  "uiExtractingAudio": {
+    "message": "Extracting audio..."
+  },
+  "uiExtractingAudioPct": {
+    "message": "Extracting $1%..."
+  },
+  "uiWaitingStream": {
+    "message": "Waiting for stream"
+  },
+  "uiBgDownloadingPct": {
+    "message": "Downloading video in background ($1%)..."
+  },
+  "uiBgDownloading": {
+    "message": "Downloading video in background..."
+  },
+  "uiBgDownloadingShortPct": {
+    "message": "Downloading in background ($1%)..."
+  },
+  "uiBgDownloadingShort": {
+    "message": "Downloading in background..."
+  },
+  "uiBgTrimmingPct": {
+    "message": "Trimming clip ($1%)..."
+  },
+  "uiBgTrimming": {
+    "message": "Trimming clip..."
+  },
+  "uiBgExtractingPct": {
+    "message": "Extracting audio ($1%)..."
+  },
+  "uiBgExtracting": {
+    "message": "Extracting audio..."
+  },
+  "uiBtnDoneTitle": {
+    "message": "Full video already downloaded — click to download again (right-click to unmark)"
+  },
+  "uiBtnRunningTitle": {
+    "message": "Download is already running in the background"
+  },
+  "uiClearDlMarksCount": {
+    "message": "Clear \"Downloaded ✓\" marks ($1)"
+  },
+  "uiUnmarkedToast": {
+    "message": "\"Downloaded ✓\" mark removed from this item."
+  },
+  "uiClearDlMarksModalTitle": {
+    "message": "Clear \"Downloaded ✓\" marks?"
+  },
+  "uiClearDlMarksModalMsg": {
+    "message": "All green \"Downloaded ✓\" buttons will revert to \"Download\". No files saved on your PC or in Recordings will be deleted."
+  },
+  "uiClearDlMarksModalOk": {
+    "message": "Clear marks"
+  },
+  "uiClearDlMarksToast": {
+    "message": "\"Downloaded ✓\" marks cleared."
+  },
+  "uiDirStatusNoPicker": {
+    "message": "$1 folder: Downloads/$2 (customize subfolder below or enable \"Ask where to save\")"
+  },
+  "uiDirStatusCustom": {
+    "message": "PC folder: $1/$2"
+  },
+  "uiDirStatusDefaultBrowser": {
+    "message": "$1 default: Downloads/$2"
+  },
+  "uiDefaultCollection": {
+    "message": "General"
+  },
+  "uiAudioOnlyM4aLabel": {
+    "message": "🎵 Audio only (M4A)"
+  },
+  "uiVideoHeightLabel": {
+    "message": "Video ($1p)"
+  },
+  "uiVideoHlsMp4Label": {
+    "message": "MP4 Video (HLS)"
+  },
+  "uiVideoMp4Label": {
+    "message": "MP4 Video"
+  },
+  "uiAudioToast": {
+    "message": "Audio: $1"
+  },
+  "uiOpenUrlFallback": {
+    "message": "No URL available to copy."
+  },
+  "uiCopyUrlOk": {
+    "message": "URL copied to clipboard."
+  },
+  "uiCopyUrlErr": {
+    "message": "Could not copy URL."
+  },
+  "uiFavoritedBtn": {
+    "message": "★ In Favorites"
+  },
+  "uiFavSavedToast": {
+    "message": "Saved to Favorites ★"
+  },
+  "uiFavRemovedToast": {
+    "message": "Removed from Favorites."
+  },
+  "uiPageFavSavedToast": {
+    "message": "Page saved to Favorites ★"
+  },
+  "uiFavUpdatedToast": {
+    "message": "Favorite updated."
+  },
+  "uiFavBatchSavedToast": {
+    "message": "$1 items saved to Favorites ★"
+  },
+  "uiFavSaveErr": {
+    "message": "Failed to bookmark items."
+  },
+  "uiFavUpdateErr": {
+    "message": "Failed to update favorite."
+  },
+  "uiRemoveGalleryTitleOne": {
+    "message": "Remove item from gallery?"
+  },
+  "uiRemoveGalleryTitleMany": {
+    "message": "Remove $1 items from gallery?"
+  },
+  "uiRemoveSelectedTitle": {
+    "message": "Remove $1 selected?"
+  },
+  "uiRemoveDownloadedTitle": {
+    "message": "Remove $1 already-downloaded items?"
+  },
+  "uiRemoveCapturesTitle": {
+    "message": "Remove $1 post captures?"
+  },
+  "uiRemoveGalleryMsgOne": {
+    "message": "This item will be removed from the current gallery (your favorites and files saved on disk are not deleted)."
+  },
+  "uiRemoveGalleryMsgMany": {
+    "message": "$1 items will be removed from the current gallery (favorites and files on disk are not deleted)."
+  },
+  "uiRemoveGalleryOkOne": {
+    "message": "Remove item"
+  },
+  "uiRemoveGalleryOkMany": {
+    "message": "Remove ($1)"
+  },
+  "uiRemovedGalleryOne": {
+    "message": "Item removed from gallery."
+  },
+  "uiRemovedGalleryMany": {
+    "message": "$1 items removed from gallery."
+  },
+  "uiCaptureStartToast": {
+    "message": "Capturing X.com post..."
+  },
+  "uiCaptureFailToast": {
+    "message": "Could not capture the post."
+  },
+  "uiCaptureDoneToast": {
+    "message": "Post captured and added to gallery!"
+  },
+  "uiRescannedToast": {
+    "message": "Page rescanned."
+  },
+  "uiRescanFailToast": {
+    "message": "Failed to rescan the page."
+  },
+  "uiSidepanelUnavailable": {
+    "message": "Side panel unavailable in this version of $1."
+  },
+  "uiSidepanelOpenFail": {
+    "message": "Could not open the side panel."
+  },
+  "uiDirConfiguredToast": {
+    "message": "Folder configured: $1"
+  },
+  "uiResetDirToast": {
+    "message": "Switching back to the default $1 Downloads folder."
+  },
+  "uiPickDirHintToast": {
+    "message": "Click \"Choose PC folder\" to select the directory."
+  },
+  "uiImportFavsHintToast": {
+    "message": "Click \"Import JSON\" to select the backup file."
+  },
+  "uiFavExportedToast": {
+    "message": "Favorites exported to JSON."
+  },
+  "uiFavExportFailToast": {
+    "message": "Failed to export favorites."
+  },
+  "uiFavImportTooBig": {
+    "message": "JSON file is too large (max 25 MB)."
+  },
+  "uiFavImportedToast": {
+    "message": "$1 favorites imported successfully."
+  },
+  "uiBatchCancelledToast": {
+    "message": "Batch cancelled ($1 downloaded)."
+  },
+  "uiBatchDoneToast": {
+    "message": "Done: $1 of $2 downloaded."
+  },
+  "uiBatchStartFailToast": {
+    "message": "Could not start batch download."
+  },
+  "uiBatchNoMediaToast": {
+    "message": "No media ready for download."
+  },
+  "uiRecSavedToast": {
+    "message": "Recording saved to Recordings: $1"
+  },
+  "uiRecFailToast": {
+    "message": "Stream recording failed."
+  },
+  "uiOpFailToast": {
+    "message": "Operation failed."
+  },
+  "uiInitFailToast": {
+    "message": "Failed to initialize gallery."
+  },
+  "uiMseOnlyDlHint": {
+    "message": "Use the \"● Record\" button to save this video while it plays in the tab."
+  },
+  "uiAlreadyDownloadingToast": {
+    "message": "This video is already downloading in the background."
+  },
+  "uiMediaUrlMissing": {
+    "message": "Media URL unavailable."
+  },
+  "uiYtLiveNoticeToast": {
+    "message": "This video is a live stream — use the ● Record button."
+  },
+  "uiYtLoadFail": {
+    "message": "Could not retrieve streams for this video."
+  },
+  "uiYtTabClipHint": {
+    "message": "$1 Use ● Clip or ✂ Trim to record directly from the tab player."
+  },
+  "uiSaveVideoFail": {
+    "message": "Failed to save downloaded video."
+  },
+  "uiBlobReadFail": {
+    "message": "Could not read blob URL from page."
+  },
+  "uiBlobInvalidId": {
+    "message": "Invalid temporary blob identifier."
+  },
+  "uiBlobEmpty": {
+    "message": "Temporary blob file is empty."
+  },
+  "uiHlsDlFail": {
+    "message": "HLS download failed."
+  },
+  "uiExtractAudioFail": {
+    "message": "Failed to extract M4A audio from this video."
+  },
+  "uiAudioExtractedToast": {
+    "message": "Audio extracted and saved successfully!"
+  },
+  "uiStartDlFail": {
+    "message": "Failed to start download."
+  },
+  "uiInvalidMediaData": {
+    "message": "Invalid audio data."
+  },
+  "uiSunoNoId": {
+    "message": "Suno track has no identifier."
+  },
+  "uiSunoLoadFail": {
+    "message": "Could not load this Suno track."
+  },
+  "uiSunoTmpFail": {
+    "message": "Failed to read audio track from temporary storage."
+  },
+  "uiSaveFileFail": {
+    "message": "Failed to save file."
+  },
+  "uiYtInvalidItem": {
+    "message": "Invalid item."
+  },
+  "uiYtNoId": {
+    "message": "YouTube video ID not found."
+  },
+  "uiYtLoadVideoFail": {
+    "message": "Could not load this YouTube video."
+  },
+  "uiYtCommFail": {
+    "message": "Communication error."
+  },
+  "uiYtLiveStream": {
+    "message": "Live stream."
+  },
+  "uiCardOpenLabel": {
+    "message": "Open $1"
+  },
+  "uiCardSelectLabel": {
+    "message": "Select $1"
+  },
+  "uiCardQualityAria": {
+    "message": "Video quality"
+  },
+  "uiCardFavAdd": {
+    "message": "Save to Favorites"
+  },
+  "uiCardFavRemove": {
+    "message": "Remove from Favorites"
+  },
+  "uiCardRemoveGallery": {
+    "message": "Remove from gallery"
+  },
+  "uiCtxFirefoxPerm": {
+    "message": "On Firefox, allow site access to detect media automatically on all pages."
+  },
+  "uiCtxFirefoxAllow": {
+    "message": "Allow site access"
+  },
+  "uiCtxFirefoxDenied": {
+    "message": "Permission not granted. Allow access in about:addons for automatic detection."
+  },
+  "uiCtxUnresolved": {
+    "message": "Some videos have not exposed a direct MP4 yet. Reload the source tab or play the video to capture."
+  },
+  "uiCtxReloadTab": {
+    "message": "Reload tab"
+  },
+  "uiCtxReloadingToast": {
+    "message": "Reloading tab to capture streams..."
+  },
+  "uiCtxSunoNotice": {
+    "message": "Some Suno tracks could not be loaded. Play the tracks or rescan the page."
+  },
+  "uiCtxXVideosTab": {
+    "message": "Profile @$1 on the Videos tab. Previously seen photos remain collected here."
+  },
+  "uiCtxXPhotosTab": {
+    "message": "Profile @$1 on the Photos tab. Switch to Videos to load videos from this profile."
+  },
+  "uiCtxXOpenPhotos": {
+    "message": "Open Photos tab on X"
+  },
+  "uiCtxXOpenVideos": {
+    "message": "Open Videos tab on X"
+  },
+  "uiCtxXOpeningPhotos": {
+    "message": "Opening Photos on X..."
+  },
+  "uiCtxXOpeningVideos": {
+    "message": "Opening Videos on X..."
+  },
+  "uiFallbackWatchLive": {
+    "message": "Watch live"
+  },
+  "uiFallbackHls": {
+    "message": "HLS Stream (.m3u8)"
+  },
+  "uiFallbackNoThumb": {
+    "message": "No thumbnail"
+  },
+  "uiFallbackAudio": {
+    "message": "Audio"
+  },
+  "uiFallbackNoPreview": {
+    "message": "No preview"
+  },
+  "uiCardBadgeSaving": {
+    "message": "SAVING"
+  },
+  "uiCardBadgeRecording": {
+    "message": "● RECORDING"
+  },
+  "uiCardBtnFinalizing": {
+    "message": "Finalizing..."
+  },
+  "uiCardBtnStopTime": {
+    "message": "■ Stop $1"
+  },
+  "uiCardBtnRecordLive": {
+    "message": "● Record live"
+  },
+  "uiCardBtnRecord": {
+    "message": "● Record"
+  },
+  "uiCardBtnStopTitle": {
+    "message": "Stop recording ($1)"
+  },
+  "uiCardBtnActiveTitle": {
+    "message": "A recording is already active in this tab"
+  },
+  "uiCardBtnRecordLiveTitle": {
+    "message": "Record live stream"
+  },
+  "uiCardBtnRecordMseTitle": {
+    "message": "Record in real time while the video plays in the tab (original quality)"
+  },
+  "uiCardBtnOpenInTab": {
+    "message": "Open in tab"
+  },
+  "uiCardBtnOpenInTabTitle": {
+    "message": "Open this video in the tab to play and record"
+  },
+  "uiCardOpeningInTabToast": {
+    "message": "Opening video in tab so it can be recorded..."
+  },
+  "uiCardBtnClipCount": {
+    "message": "● Clip ($1)"
+  },
+  "uiCardBtnClip": {
+    "message": "● Clip"
+  },
+  "uiCardBtnStopClipTitle": {
+    "message": "Stop clip recording ($1)"
+  },
+  "uiCardBtnClipSavedTitleOne": {
+    "message": "1 clip saved in Recordings — click to record another clip"
+  },
+  "uiCardBtnClipSavedTitleMany": {
+    "message": "$1 clips saved in Recordings — click to record another clip"
+  },
+  "uiCardBtnClipTitle": {
+    "message": "Record only the currently playing segment"
+  },
+  "uiEmptyUnsupportedTitle": {
+    "message": "Unsupported page"
+  },
+  "uiEmptyUnsupportedDesc": {
+    "message": "Open a regular HTTP/HTTPS page to browse and download media."
+  },
+  "uiEmptyNoMediaTitle": {
+    "message": "No media found yet"
+  },
+  "uiEmptyNoMediaDesc": {
+    "message": "Scroll the page to load images or videos and click Rescan."
+  },
+  "uiEmptyFilteredTitle": {
+    "message": "No items in this category or filter"
+  },
+  "uiEmptyFilteredDesc": {
+    "message": "Try switching to All, clearing the search, or unchecking \"Hide downloaded\"."
+  },
+  "uiAllSitesCount": {
+    "message": "All sites ($1)"
+  },
+  "uiFavOpenLink": {
+    "message": "Open ↗"
+  },
+  "uiFavFolder": {
+    "message": "Folder"
+  },
+  "uiFavShowInFolderTitle": {
+    "message": "Show file in folder"
+  },
+  "uiFavEdit": {
+    "message": "Edit"
+  },
+  "uiFavDeleteTitle": {
+    "message": "Remove from Favorites?"
+  },
+  "uiFavDeleteMsg": {
+    "message": "\"$1\" will be removed from your Favorites list (files already downloaded to disk are not deleted)."
+  },
+  "uiFavDeleteOk": {
+    "message": "Remove favorite"
+  },
+  "uiFavThisItem": {
+    "message": "This item"
+  },
+  "uiRecActiveSavingClip": {
+    "message": "Saving clip..."
+  },
+  "uiRecActiveFinalizing": {
+    "message": "Finalizing recording..."
+  },
+  "uiRecActiveRecordingClip": {
+    "message": "Recording clip now"
+  },
+  "uiRecActiveRecordingLive": {
+    "message": "Recording live now"
+  },
+  "uiRecBtnSaving": {
+    "message": "Saving..."
+  },
+  "uiRecBtnStopSave": {
+    "message": "■ Stop and save"
+  },
+  "uiRecTodayTime": {
+    "message": "Today, $1"
+  },
+  "uiRecYesterdayTime": {
+    "message": "Yesterday, $1"
+  },
+  "uiRecPreparing": {
+    "message": "Preparing..."
+  },
+  "uiRecExportingToast": {
+    "message": "Saving copy: $1"
+  },
+  "uiRecExportFail": {
+    "message": "Failed to export recording."
+  },
+  "uiRecCopySaveFail": {
+    "message": "Failed to save a copy of the recording."
+  },
+  "uiRecFileNotFound": {
+    "message": "Original file not found in the library or on disk."
+  },
+  "uiRecStoragePc": {
+    "message": "Library: PC folder"
+  },
+  "uiRecEmptyFilterTitle": {
+    "message": "No recordings match this filter"
+  },
+  "uiRecEmptyFilterDesc": {
+    "message": "Clear the search or switch between All, Lives, and Clips."
+  },
+  "uiRecBadgeClip": {
+    "message": "CLIP"
+  },
+  "uiRecBadgeVideo": {
+    "message": "VIDEO"
+  },
+  "uiRecBadgeAudio": {
+    "message": "AUDIO"
+  },
+  "uiRecWatch": {
+    "message": "▶ Watch"
+  },
+  "uiRecCopyTitle": {
+    "message": "Save a new copy of this video"
+  },
+  "uiRecDeleteAria": {
+    "message": "Delete recording from library"
+  },
+  "uiRecDeleteTitle": {
+    "message": "Delete recording from library?"
+  },
+  "uiRecDeleteMsg": {
+    "message": "\"$1\" will be removed from the Recordings tab$2. The file already saved in your Downloads/PC folder will not be deleted."
+  },
+  "uiRecDeleteFreed": {
+    "message": " and frees $1 of extension storage"
+  },
+  "uiRecDeleteOk": {
+    "message": "Delete"
+  },
+  "uiRecDeletedToast": {
+    "message": "Recording removed from library."
+  },
+  "uiRecClearTitle": {
+    "message": "Clear $1 recordings from library?"
+  },
+  "uiRecClearMsg": {
+    "message": "This will clear the entire Recordings tab$1. Files already saved in Downloads or your custom PC folder will not be deleted."
+  },
+  "uiRecClearFreed": {
+    "message": " and free $1 of internal storage"
+  },
+  "uiRecClearedToast": {
+    "message": "Recordings library cleared."
+  },
+  "uiRecNotReadyToast": {
+    "message": "Recording is not available in the library yet."
+  },
+  "uiRecPlayAria": {
+    "message": "Play $1"
+  },
+  "uiRecKindClip": {
+    "message": "Saved clip"
+  },
+  "uiRecKindAudio": {
+    "message": "Saved audio"
+  },
+  "uiRecKindVideo": {
+    "message": "Recording"
+  },
+  "uiRecUntitled": {
+    "message": "recording"
+  },
+  "uiRecSaveCopyShortcut": {
+    "message": "Save copy (D)"
+  },
+  "uiRecDeleteBtn": {
+    "message": "Delete"
+  },
+  "uiLbLoadingRec": {
+    "message": "Loading recording..."
+  },
+  "uiLbShowFolder": {
+    "message": "Show in folder"
+  },
+  "uiLbFileMissing": {
+    "message": "File not found on disk"
+  },
+  "uiLbFileMovedHint": {
+    "message": "The file may have been moved from its original folder."
+  },
+  "uiLbPermPopupBtn": {
+    "message": "Open in full tab to allow folder"
+  },
+  "uiLbPermPopupHint": {
+    "message": "Browser requires folder read permission after restart — open in a full tab to authorize."
+  },
+  "uiLbPermRetryBtn": {
+    "message": "Allow folder access"
+  },
+  "uiLbPermRetryHint": {
+    "message": "Click to grant read access to your PC folder and play this recording."
+  },
+  "uiLbOpenRecFail": {
+    "message": "Could not open this recording"
+  },
+  "uiLbLoadingPlayer": {
+    "message": "Loading player..."
+  },
+  "uiLbRecordClipNow": {
+    "message": "● Record clip now"
+  },
+  "uiLbRecordClipHint": {
+    "message": "Direct capture from the tab player — record now or trim Start/End below"
+  },
+  "uiLbRetryPlayer": {
+    "message": "▶ Retry loading player"
+  },
+  "uiLbLoadVideoFail": {
+    "message": "Could not load this video"
+  },
+  "uiLbRecordThisVideo": {
+    "message": "● Record this video"
+  },
+  "uiLbRecordMseHint": {
+    "message": "Records while the video plays in the tab — or set Start/End below"
+  },
+  "uiLbOpenTabToRecord": {
+    "message": "Open in tab to record"
+  },
+  "uiLbAudioRetry": {
+    "message": "Failed to load audio — click to retry"
+  },
+  "uiLbOpenOriginalTab": {
+    "message": "Open in original tab"
+  },
+  "uiLbBlobOriginHint": {
+    "message": "blob: videos belong to the original tab and cannot be played directly in the viewer."
+  },
+  "uiLbTrimStart": {
+    "message": "Start"
+  },
+  "uiLbTrimEnd": {
+    "message": "End"
+  },
+  "uiLbTrimTimeTitle": {
+    "message": "Timecode (MM:SS or HH:MM:SS)"
+  },
+  "uiLbTrimNowStart": {
+    "message": "[ Now"
+  },
+  "uiLbTrimNowStartTitle": {
+    "message": "Use current video time in tab as start"
+  },
+  "uiLbTrimNowEnd": {
+    "message": "Now ]"
+  },
+  "uiLbTrimNowEndTitle": {
+    "message": "Use current video time in tab as end"
+  },
+  "uiLbTrimStopRec": {
+    "message": "■ Stop recording"
+  },
+  "uiLbTrimRecordFromTab": {
+    "message": "✂ Record clip from tab"
+  },
+  "uiLbTrimRange": {
+    "message": "Clip: $1"
+  },
+  "uiLbTrimInvalid": {
+    "message": "Invalid clip"
+  },
+  "uiLbTrimStarting": {
+    "message": "Starting..."
+  },
+  "uiLbTrimStartedToast": {
+    "message": "Recording clip from the tab player (auto-stops at $1)."
+  },
+  "uiLbTrimStartFail": {
+    "message": "Failed to start clip recording."
+  },
+  "uiLbTrimPreview": {
+    "message": "▶ Preview clip"
+  },
+  "uiLbTrimPreviewTitle": {
+    "message": "Play only from marked start to end"
+  },
+  "uiLbTrimCutDownload": {
+    "message": "✂ Download clip"
+  },
+  "uiLbTrimToggleLabel": {
+    "message": "✂ Trim"
+  },
+  "uiLbTrimToggleVideoTitle": {
+    "message": "Trim and download only a segment of the video"
+  },
+  "uiLbTrimToggleVideoAria": {
+    "message": "Trim video segment"
+  },
+  "uiLbTrimToggleAudioTitle": {
+    "message": "Trim and download only a segment of the audio"
+  },
+  "uiLbTrimToggleAudioAria": {
+    "message": "Trim audio segment"
+  },
+  "uiLbTrimHandleStartTitle": {
+    "message": "Drag trim start"
+  },
+  "uiLbTrimHandleEndTitle": {
+    "message": "Drag trim end"
+  },
+  "uiLbTrimAvailableHint": {
+    "message": "Trimming is available for MP4, HLS VOD, YouTube, and saved MP4 recordings."
+  },
+  "uiLbTrimDoneToast": {
+    "message": "Clip saved to Recordings: $1"
+  },
+  "uiLbTrimCutFail": {
+    "message": "Failed to trim clip."
+  },
+  "uiLbTrimAudioCutFail": {
+    "message": "Failed to trim audio."
+  },
+  "uiLbTrimMarkStartKeyTitle": {
+    "message": "Mark current time as start (I)"
+  },
+  "uiLbTrimMarkEndKeyTitle": {
+    "message": "Mark current time as end (O)"
+  },
+  "uiPlayerPlayPauseTitle": {
+    "message": "Play / Pause (Space or K)"
+  },
+  "uiPlayerPlayPauseAria": {
+    "message": "Play or pause"
+  },
+  "uiPlayerStopTitle": {
+    "message": "Stop (stop and rewind to start)"
+  },
+  "uiPlayerStopAria": {
+    "message": "Stop playback"
+  },
+  "uiPlayerStopAudioTitle": {
+    "message": "Stop"
+  },
+  "uiPlayerBackTitle": {
+    "message": "Skip back (J or Shift+←)"
+  },
+  "uiPlayerBackAudioTitle": {
+    "message": "Skip back (J)"
+  },
+  "uiPlayerBackAria": {
+    "message": "Back $1 seconds"
+  },
+  "uiPlayerStepAria": {
+    "message": "Skip step in seconds"
+  },
+  "uiPlayerFwdTitle": {
+    "message": "Skip forward (L or Shift+→)"
+  },
+  "uiPlayerFwdAudioTitle": {
+    "message": "Skip forward (L)"
+  },
+  "uiPlayerFwdAria": {
+    "message": "Forward $1 seconds"
+  },
+  "uiPlayerProgressVideoAria": {
+    "message": "Video progress"
+  },
+  "uiPlayerProgressAudioAria": {
+    "message": "Audio progress"
+  },
+  "uiPlayerSpeedTitle": {
+    "message": "Playback speed"
+  },
+  "uiPlayerMuteTitle": {
+    "message": "Mute / Unmute (M)"
+  },
+  "uiPlayerMuteAria": {
+    "message": "Mute or unmute"
+  },
+  "uiPlayerVolumeAria": {
+    "message": "Volume"
+  },
+  "uiPlayerMutedText": {
+    "message": "Muted"
+  },
+  "uiPlayerFsTitle": {
+    "message": "Fullscreen (F)"
+  },
+  "uiPlayerFsAria": {
+    "message": "Fullscreen"
+  },
+  "uiPlayerConnecting": {
+    "message": "● CONNECTING"
+  },
+  "uiPlayerLoadingStream": {
+    "message": "Loading stream..."
+  },
+  "uiPlayerReconnect": {
+    "message": "↻ Reconnect"
+  },
+  "uiPlayerReconnectTitle": {
+    "message": "Reconnect to live stream"
+  },
+  "uiPlayerAudioTrackNum": {
+    "message": "Audio $1"
+  },
+  "uiPlayerAudioTempFail": {
+    "message": "Audio track temporarily unavailable for preview."
+  },
+  "uiPlayerAudioDirectFail": {
+    "message": "Could not play this audio track directly."
+  },
+  "uiPlayerStopSaveLive": {
+    "message": "■ Stop and save recording"
+  },
+  "uiPlayerRecordLive": {
+    "message": "● Record live stream"
+  },
+  "uiPlayerLiveTabHint": {
+    "message": "Stream playing in the tab — records at original quality with audio"
+  },
+  "uiPlayerReconnectInterrupted": {
+    "message": "Connection interrupted — reconnect"
+  },
+  "uiPlayerRetryPlayback": {
+    "message": "Playback failed — click to retry"
+  },
+  "uiPlayerStreamErr": {
+    "message": "Error playing stream"
+  },
+  "uiPlayerLoadVideoErr": {
+    "message": "Error loading video"
+  },
+  "uiPlayerAudioOnlyReconnect": {
+    "message": "Audio-only playlist — click Reconnect"
+  },
+  "uiPlayerFindingStream": {
+    "message": "Looking for active stream..."
+  },
+  "uiPlayerStreamHttpErr": {
+    "message": "Stream unavailable (HTTP $1) — reconnect"
+  },
+  "uiPlayerStreamFail": {
+    "message": "Stream error ($1) — reconnect"
+  },
+  "uiPlayerHttpLoadingErr": {
+    "message": "HTTP $1 error loading stream..."
+  },
+  "uiPlayerCoverAlt": {
+    "message": "Track artwork"
+  },
+  "uiPlayerUntitledAudio": {
+    "message": "Audio track"
+  },
+  "uiClipSavingShort": {
+    "message": "Saving clip..."
+  },
+  "uiClipFinalizing": {
+    "message": "Finalizing recording..."
+  },
+  "uiClipRecordingShort": {
+    "message": "Recording clip"
+  },
+  "uiClipRecordingLive": {
+    "message": "Recording live"
+  },
+  "uiClipDirectDisk": {
+    "message": "• Saving directly to disk$1"
+  },
+  "uiClipOriginalQual": {
+    "message": "• Original quality"
+  },
+  "uiClipOrigVideoAudio": {
+    "message": "• Original quality (Video + Audio)"
+  },
+  "uiClipVideoAudio": {
+    "message": "• Video + Audio"
+  },
+  "uiClipVideoOnly": {
+    "message": "• Video"
+  },
+  "uiClipTabAudio": {
+    "message": "• Tab audio$1"
+  },
+  "uiClipTabCapture": {
+    "message": "• Tab capture$1"
+  },
+  "uiClipStopsAt": {
+    "message": " • Stops at $1"
+  },
+  "uiClipSavedLabel": {
+    "message": "Clip saved: $1"
+  },
+  "uiClipRecSavedLabel": {
+    "message": "Recording saved: $1"
+  },
+  "uiClipWatchNow": {
+    "message": "▶ Watch now"
+  },
+  "uiClipNewClip": {
+    "message": "● New clip"
+  },
+  "uiClipRecordAgain": {
+    "message": "● Record again"
+  },
+  "uiClipTabVideoLabel": {
+    "message": "Tab video: $1"
+  },
+  "uiClipMseVodHint": {
+    "message": "Records in real time while the video plays in the tab."
+  },
+  "uiClipVodPartHint": {
+    "message": "Want only a segment? Click Record clip while that moment plays."
+  },
+  "uiClipRecordVideo": {
+    "message": "● Record video"
+  },
+  "uiClipRecordClip": {
+    "message": "● Record clip"
+  },
+  "uiClipRecordClipCount": {
+    "message": "● Record clip ($1)"
+  },
+  "uiClipRecordClipTitle": {
+    "message": "Record only a segment while the video plays"
+  },
+  "uiClipRecordClipSavedTitleOne": {
+    "message": "1 clip saved in Recordings — click to record another clip"
+  },
+  "uiClipRecordClipSavedTitleMany": {
+    "message": "$1 clips saved in Recordings — click to record another clip"
+  },
+  "uiClipLiveBadgeRecording": {
+    "message": "● RECORDING • $1"
+  },
+  "uiClipLiveBadgeClipRecording": {
+    "message": "● RECORDING CLIP • $1"
+  },
+  "uiClipStopWithStats": {
+    "message": "■ Stop ($1)"
+  },
+  "uiClipLiveRecordNotice": {
+    "message": "This video is a live stream — use Record live."
+  },
+  "uiClipPrepFail": {
+    "message": "Could not prepare clipping for this video."
+  },
+  "uiClipInvalidRange": {
+    "message": "Invalid clip range (minimum 0.5s)."
+  },
+  "uiClipActiveExists": {
+    "message": "A recording is already active in this tab. Stop it before starting another."
+  },
+  "uiClipOpenTabToClip": {
+    "message": "Open this video in the tab and press play to record the clip from the player."
+  },
+  "uiClipStartTabClipFail": {
+    "message": "Could not start tab clip recording."
+  },
+  "uiClipFileMissing": {
+    "message": "Recording file not found for trimming."
+  },
+  "uiClipAudioMissing": {
+    "message": "Audio file not found."
+  },
+  "uiClipAudioEmpty": {
+    "message": "Page audio is empty."
+  },
+  "uiClipAudioDownloadFail": {
+    "message": "Failed to download audio for trimming (HTTP $1)."
+  },
+  "uiClipAudioSavedToast": {
+    "message": "Audio clip saved: $1"
+  },
+  "uiClipUseTrimHint": {
+    "message": "Use \"Trim\" (✂) or open the video in the original tab to record."
+  },
+  "uiClipStartingPlayerToast": {
+    "message": "Recording clip from player — click \"Stop\" when done."
+  },
+  "uiClipStartingTabToast": {
+    "message": "Recording clip from tab — click \"Stop and save\" when done."
+  },
+  "uiClipDirectUnavailable": {
+    "message": "Direct download unavailable for this video. Open it in the tab to record from the player."
+  },
+  "uiClipStreamUrlMissing": {
+    "message": "Stream URL unavailable for recording."
+  },
+  "uiClipStartFail": {
+    "message": "Could not start recording."
+  },
+  "uiClipStartedMseToast": {
+    "message": "Recording started in original quality (you may close the popup)."
+  },
+  "uiClipStartedBgToast": {
+    "message": "Recording started in background (you may close the popup)."
+  },
+  "uiClipStartedMutedToast": {
+    "message": "Recording from tab. Tip: unmute the player to record audio."
+  },
+  "uiClipStartedAudioToast": {
+    "message": "Recording audio directly from tab player — click \"Stop and save\" when done."
+  },
+  "uiClipStartedTabToast": {
+    "message": "Recording clip directly from tab player — click \"Stop and save\" when done."
+  },
+  "uiClipStopFail": {
+    "message": "Could not stop recording."
   }
 }

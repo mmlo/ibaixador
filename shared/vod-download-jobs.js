@@ -57,8 +57,10 @@ export async function runYouTubeVodDownloadJob(job, ctx = {}) {
     vodInfo = await fetchYouTubeVodInfo(videoId || item.url || item.postUrl || '', {
       ensureDnrRule,
       forceRefresh: true,
+      signal,
     });
   }
+  if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
   if (!vodInfo?.ok) {
     throw new Error(vodInfo?.error || 'Não foi possível resolver os streams deste vídeo do YouTube.');
   }
@@ -111,6 +113,7 @@ export async function runYouTubeVodDownloadJob(job, ctx = {}) {
   let chunkSeq = 0;
 
   if (customDirHandle) {
+    if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
     try {
       writableInfo = await openWritableFileInCustomDir(customDirHandle, segs.folders, segs.filename);
       directDisk = Boolean(writableInfo?.writable);
@@ -227,8 +230,10 @@ export async function runYouTubeClipDownloadJob(job, ctx = {}) {
     vodInfo = await fetchYouTubeVodInfo(videoId || item.url || item.postUrl || '', {
       ensureDnrRule,
       forceRefresh: true,
+      signal,
     });
   }
+  if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
   if (!vodInfo?.ok) {
     throw new Error(vodInfo?.error || 'Não foi possível resolver o vídeo do YouTube para recorte.');
   }
@@ -272,6 +277,7 @@ export async function runYouTubeClipDownloadJob(job, ctx = {}) {
   let chunkSeq = 0;
 
   if (customDirHandle) {
+    if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
     try {
       writableInfo = await openWritableFileInCustomDir(customDirHandle, segs.folders, segs.filename);
       directDisk = Boolean(writableInfo?.writable);
@@ -628,6 +634,7 @@ export async function runDirectMp4MediaJob(job, ctx = {}) {
   let chunkSeq = 0;
 
   if (customDirHandle) {
+    if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
     try {
       writableInfo = await openWritableFileInCustomDir(customDirHandle, segs.folders, segs.filename);
       directDisk = Boolean(writableInfo?.writable);

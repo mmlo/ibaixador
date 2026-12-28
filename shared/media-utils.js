@@ -1438,7 +1438,7 @@
       if (rawUrl.endsWith(',')) {
         rawUrl = rawUrl.replace(/,+$/, '');
         if (rawUrl) {
-          for (const part of rawUrl.split(/,(?=https?:\/\/|\/\/)/i)) {
+          for (const part of rawUrl.split(/,(?=(?:https?:\/\/|\/\/|\/))/i)) {
             if (part) rawEntries.push({ rawUrl: part, desc: '' });
           }
         }
@@ -1458,10 +1458,12 @@
       desc = srcset.slice(descStart, pos).trim().split(/\s+/)[0] || '';
       if (pos < len && srcset[pos] === ',') pos++;
       if (rawUrl) {
-        if (!desc && /,(?=https?:\/\/|\/\/)/i.test(rawUrl)) {
-          for (const part of rawUrl.split(/,(?=https?:\/\/|\/\/)/i)) {
-            if (part) rawEntries.push({ rawUrl: part, desc: '' });
+        const parts = rawUrl.split(/,(?=(?:https?:\/\/|\/\/|\/))/i).filter(Boolean);
+        if (parts.length > 1) {
+          for (let i = 0; i < parts.length - 1; i++) {
+            rawEntries.push({ rawUrl: parts[i], desc: '' });
           }
+          rawEntries.push({ rawUrl: parts[parts.length - 1], desc });
         } else {
           rawEntries.push({ rawUrl, desc });
         }
@@ -1880,16 +1882,32 @@
         ? other.filename
         : (winner.filename || other.filename || '');
 
-    // Priority for variants: live -> [] ; else probed (/probe) > detected (YT_PLAYER_DATA) > fallback DOM presets
+    // Priority for variants: live -> [] ; else probed (/probe) > detected (YT_PLAYER_DATA, preserving richer list) > fallback DOM presets
     const hasProbed = (vList) => (vList || []).some((v) => v.probed);
     const hasDetected = (vList) => (vList || []).some((v) => v.detected);
+    const pickRicherVariantList = (existingList, incomingList, flagKey) => {
+      const countVideo = (list) => (list || []).filter((v) => v && v[flagKey] && !v.audioOnly).length;
+      const maxHeight = (list) =>
+        (list || []).reduce((m, v) => (v && v[flagKey] && !v.audioOnly ? Math.max(m, Number(v.height) || 0) : m), 0);
+      const eCount = countVideo(existingList);
+      const iCount = countVideo(incomingList);
+      if (eCount > iCount) return mergeVariants(existingList, []);
+      if (eCount === iCount && maxHeight(existingList) > maxHeight(incomingList)) {
+        return mergeVariants(existingList, []);
+      }
+      return mergeVariants(incomingList, []);
+    };
     let variants;
     if (mergedIsLive && isVirtualEngine(resolvedEngine)) {
       variants = [];
+    } else if (hasProbed(incoming.variants) && hasProbed(existing.variants)) {
+      variants = pickRicherVariantList(existing.variants, incoming.variants, 'probed');
     } else if (hasProbed(incoming.variants)) {
       variants = mergeVariants(incoming.variants, []);
     } else if (hasProbed(existing.variants)) {
       variants = mergeVariants(existing.variants, []);
+    } else if (hasDetected(incoming.variants) && hasDetected(existing.variants)) {
+      variants = pickRicherVariantList(existing.variants, incoming.variants, 'detected');
     } else if (hasDetected(incoming.variants)) {
       variants = mergeVariants(incoming.variants, []);
     } else if (hasDetected(existing.variants)) {
@@ -1960,9 +1978,15 @@
       incoming.postUrl ||
       existing.postUrl ||
       '';
+    const isPlaceholderCaption = (s) =>
+      /^(?:YouTube_[A-Za-z0-9_-]{6,}|XVideos_\d+|Suno\s+[0-9a-f]{6,})$/i.test(String(s || '').trim());
+    const inCap = incoming.caption ? incoming.caption.trim() : '';
+    const exCap = existing.caption ? existing.caption.trim() : '';
     const bestCaption =
-      (incoming.caption && incoming.caption.trim()) ||
-      (existing.caption && existing.caption.trim()) ||
+      (inCap && !isPlaceholderCaption(inCap) ? inCap : '') ||
+      (exCap && !isPlaceholderCaption(exCap) ? exCap : '') ||
+      inCap ||
+      exCap ||
       '';
 
     return {

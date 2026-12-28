@@ -140,6 +140,7 @@ function createByteReader({ bytes = null, blob = null, url = '', fetchFn = null,
         headers: { Range: `bytes=${cursor}-${reqEnd}` },
       });
       if (!res.ok && res.status !== 206) {
+        res.body?.cancel?.().catch(() => {});
         throw new Error(`Falha ao ler faixa de mídia (HTTP ${res.status}).`);
       }
       const readLimit =
@@ -801,7 +802,7 @@ function createPrefetchRangeReader(baseReader, windowBytes = 2 * 1024 * 1024) {
   };
 }
 
-function parseSidxJumpOffset(sidxBytes, sidxEndFileOffset, targetSec) {
+function parseSidxJumpOffset(sidxBytes, sidxEndFileOffset, targetSec, { requireSap = false } = {}) {
   if (!sidxBytes || sidxBytes.byteLength < 32) return null;
   const view = makeView(sidxBytes);
   const ver = sidxBytes[8];
@@ -817,16 +818,22 @@ function parseSidxJumpOffset(sidxBytes, sidxEndFileOffset, targetSec) {
   off += 4;
   let curByte = sidxEndFileOffset + firstOff;
   let jumpByte = null;
+  let lastSapByte = null;
   for (let i = 0; i < refCount && off + 12 <= sidxBytes.byteLength; i++) {
     const w0 = view.getUint32(off, false);
     const subDur = view.getUint32(off + 4, false);
+    const w2 = view.getUint32(off + 8, false);
     off += 12;
     const refType = (w0 >>> 31) & 1;
     const refSize = w0 & 0x7fffffff;
+    const startsWithSap = ((w2 >>> 31) & 1) === 1;
     const endSec = earliestPtsSec + (relTicks + subDur) / timescale;
     if (refType === 0 && refSize > 0) {
+      if (startsWithSap) {
+        lastSapByte = curByte;
+      }
       if (endSec >= earliestPtsSec + targetSec) {
-        jumpByte = curByte;
+        jumpByte = !requireSap || startsWithSap ? curByte : lastSapByte;
         break;
       }
       curByte += refSize;
@@ -932,6 +939,7 @@ export async function extractOrTrimMp4({
       if (audioOnly) {
         let aMux = null;
         let aScale = 48000;
+        let aOrigTrackId = null;
         let sidxChecked = false;
         let sidxJumped = false;
         let sidxOriginSec = 0;
@@ -946,6 +954,7 @@ export async function extractOrTrimMp4({
             throw new Error('Este vídeo não possui faixa de áudio.');
           }
           aScale = aMux.getTimescale() || 48000;
+          aOrigTrackId = aMux.getOrigAudioTrackId() || null;
           return aMux;
         };
         let firstAudioFragSec = null;
@@ -978,7 +987,7 @@ export async function extractOrTrimMp4({
             pendingMoof = await scanReader.readRange(cursor, cursor + boxSize);
             pendingMoofGap = 0;
             if (hasRange && endSec > 0) {
-              const dt = readFragmentDecodeTime(pendingMoof);
+              const dt = readFragmentDecodeTimeForTrack(pendingMoof, aOrigTrackId);
               if (dt !== null) {
                 const aSec = Number(dt) / aScale;
                 if (firstAudioFragSec === null) firstAudioFragSec = aSec;
@@ -1000,7 +1009,7 @@ export async function extractOrTrimMp4({
             pendingMoof = null;
             pendingMoofGap = 0;
             for (const c of out) await emitOut(c);
-          } else if (pendingMoof && (hdr.type === 'prft' || hdr.type === 'emsg' || hdr.type === 'free' || hdr.type === 'skip' || hdr.type === 'sidx' || hdr.type === 'uuid')) {
+          } else if (pendingMoof && (hdr.type === 'prft' || hdr.type === 'emsg' || hdr.type === 'free' || hdr.type === 'skip' || hdr.type === 'sidx' || hdr.type === 'ssix' || hdr.type === 'meta' || hdr.type === 'uuid')) {
             pendingMoofGap += boxSize;
           } else {
             pendingMoof = null;
@@ -1046,6 +1055,7 @@ export async function extractOrTrimMp4({
       let sidxJumped = false;
       let sidxOriginSec = 0;
       let firstRawBaseSec = null;
+      let firstAudioRawBaseSec = null;
 
       while (total === 0 || scanPos < total) {
         if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
@@ -1057,7 +1067,9 @@ export async function extractOrTrimMp4({
         if (boxSize < hdr.headerSize) break;
         if (!pendingMoofInfo && !sidxChecked && hdr.type === 'sidx' && hasRange && startSec > 6 && boxSize <= 512 * 1024) {
           const sidxBytes = await scanReader.readRange(scanPos, scanPos + boxSize);
-          const sidxRes = parseSidxJumpOffset(sidxBytes, scanPos + boxSize, Math.max(0, startSec - 4));
+          const sidxRes = parseSidxJumpOffset(sidxBytes, scanPos + boxSize, Math.max(0, startSec - 4), {
+            requireSap: true,
+          });
           sidxChecked = true;
           if (sidxRes?.jumpByte && sidxRes.jumpByte > scanPos + boxSize && (total === 0 || sidxRes.jumpByte < total)) {
             sidxJumped = true;
@@ -1089,13 +1101,23 @@ export async function extractOrTrimMp4({
             ? readFragmentDecodeTimeForTrack(moofBytes, aOrig)
             : (readFragmentDecodeTimeForTrack(moofBytes, vOrig) ?? readFragmentDecodeTime(moofBytes));
           const sec = dt !== null ? Number(dt) / trackScale : 0;
+          const targetDurTid = isPureAudio ? aOrig : (tids.includes(vOrig) ? vOrig : null);
           const durTicks = readFragmentDurationTicks(
             moofBytes,
-            isPureAudio ? (aEmb?.defaultSampleDuration || 1024) : (parsedInit?.defaultSampleDuration || 0)
+            isPureAudio ? (aEmb?.defaultSampleDuration || 1024) : (parsedInit?.defaultSampleDuration || 0),
+            targetDurTid
           );
           const durSec = durTicks > 0n && trackScale > 0 ? Number(durTicks) / trackScale : 0;
-          const isSync = isPureAudio ? false : isVideoFragmentSyncStart(moofBytes, { videoTrackId: vOrig });
+          const isSync = isPureAudio
+            ? false
+            : isVideoFragmentSyncStart(moofBytes, {
+                videoTrackId: tids.includes(vOrig) ? vOrig : null,
+                defaultSampleFlags: parsedInit?.defaultSampleFlags || null,
+              });
           if (firstRawBaseSec === null || sec < firstRawBaseSec) firstRawBaseSec = sec;
+          if (isPureAudio) {
+            if (firstAudioRawBaseSec === null || sec < firstAudioRawBaseSec) firstAudioRawBaseSec = sec;
+          }
           fragEntries.push({
             moofStart: pendingMoofInfo.start,
             moofSize: pendingMoofInfo.size,
@@ -1112,14 +1134,29 @@ export async function extractOrTrimMp4({
           const passedLimit = sidxJumped
             ? sec > sidxOriginSec + endSec + 2.5
             : sec - firstRawBaseSec > endSec + 2.5;
-          if (hasRange && passedLimit) {
-            if (isPureAudio) audioPassedEnd = true;
-            else videoPassedEnd = true;
+          if (hasRange) {
+            if (passedLimit) {
+              if (isPureAudio) audioPassedEnd = true;
+              else videoPassedEnd = true;
+            }
+            if (!isPureAudio && aEmb && tids.includes(aOrig)) {
+              const aDt = readFragmentDecodeTimeForTrack(moofBytes, aOrig);
+              if (aDt !== null && aScale > 0) {
+                const aSec = Number(aDt) / aScale;
+                if (firstAudioRawBaseSec === null || aSec < firstAudioRawBaseSec) firstAudioRawBaseSec = aSec;
+                const aPassed = sidxJumped
+                  ? aSec > sidxOriginSec + endSec + 2.5
+                  : aSec - firstAudioRawBaseSec > endSec + 2.5;
+                if (aPassed) audioPassedEnd = true;
+              } else if (passedLimit) {
+                audioPassedEnd = true;
+              }
+            }
             if (videoPassedEnd && audioPassedEnd && fragEntries.length > 1) {
               break;
             }
           }
-        } else if (pendingMoofInfo && (hdr.type === 'prft' || hdr.type === 'emsg' || hdr.type === 'free' || hdr.type === 'skip' || hdr.type === 'sidx' || hdr.type === 'uuid')) {
+        } else if (pendingMoofInfo && (hdr.type === 'prft' || hdr.type === 'emsg' || hdr.type === 'free' || hdr.type === 'skip' || hdr.type === 'sidx' || hdr.type === 'ssix' || hdr.type === 'meta' || hdr.type === 'uuid')) {
           pendingMoofGap += boxSize;
         } else {
           pendingMoofInfo = null;
@@ -1297,12 +1334,19 @@ export async function extractOrTrimMp4({
         ? readFragmentDecodeTimeForTrack(f.moof, aOrig)
         : (readFragmentDecodeTimeForTrack(f.moof, vOrig) ?? readFragmentDecodeTime(f.moof));
       const sec = dt !== null ? Number(dt) / trackScale : 0;
+      const targetDurTid = isPureAudio ? aOrig : (tids.includes(vOrig) ? vOrig : null);
       const durTicks = readFragmentDurationTicks(
         f.moof,
-        isPureAudio ? (aEmb?.defaultSampleDuration || 1024) : (parsedInit?.defaultSampleDuration || 0)
+        isPureAudio ? (aEmb?.defaultSampleDuration || 1024) : (parsedInit?.defaultSampleDuration || 0),
+        targetDurTid
       );
       const durSec = durTicks > 0n && trackScale > 0 ? Number(durTicks) / trackScale : 0;
-      const isSync = isPureAudio ? false : isVideoFragmentSyncStart(f.moof, { videoTrackId: vOrig });
+      const isSync = isPureAudio
+        ? false
+        : isVideoFragmentSyncStart(f.moof, {
+            videoTrackId: tids.includes(vOrig) ? vOrig : null,
+            defaultSampleFlags: parsedInit?.defaultSampleFlags || null,
+          });
       return { isPureAudio, sec, durSec, isSync };
     });
 
@@ -1456,9 +1500,14 @@ export async function extractOrTrimMp4({
     if (selectedVideoSamples.length === 0) {
       throw new Error('Trecho selecionado fora da duração do vídeo.');
     }
-    const firstVPresTicks =
+    let minPresTicks =
       selectedVideoSamples[0].dts + BigInt(selectedVideoSamples[0].ctsOffset || 0) - vEditStart;
-    actualStartSec = Math.max(0, vEditDelay + Number(firstVPresTicks) / vScale);
+    const scanLimit = Math.min(16, selectedVideoSamples.length);
+    for (let i = 1; i < scanLimit; i++) {
+      const cand = selectedVideoSamples[i].dts + BigInt(selectedVideoSamples[i].ctsOffset || 0) - vEditStart;
+      if (cand < minPresTicks) minPresTicks = cand;
+    }
+    actualStartSec = Math.max(0, vEditDelay + Number(minPresTicks) / vScale);
     const lastV = selectedVideoSamples[selectedVideoSamples.length - 1];
     actualEndSec = Math.max(actualStartSec + 0.05, vEditDelay + Number(lastV.dts + BigInt(lastV.duration) - vEditStart) / vScale);
   }

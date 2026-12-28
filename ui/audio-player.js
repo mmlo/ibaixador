@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 export function mountCustomAudioPlayer(item, audioSrc, deps) {
   const {
     state,
@@ -26,10 +28,12 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   const coverSrc = item.thumbDataUrl || item.posterUrl || item.previewUrl || '';
   if (coverSrc && !(U.isVideoUrlLike?.(coverSrc)) && !(U.isAudioUrlLike?.(coverSrc))) {
     const img = document.createElement('img');
-    img.alt = item.caption || item.title || 'Capa da música';
-    attachImageWithFallback(img, coverSrc, item.postUrl || item.pageUrl || state.pageUrl, () => {
+    img.alt = item.caption || item.title || t('uiPlayerCoverAlt', 'Capa da música');
+    const isDetachedItem = Boolean(item.isFavorite || item.isSavedRecording);
+    const coverRef = isDetachedItem ? (item.postUrl || item.pageUrl || '') : (item.postUrl || item.pageUrl || state.pageUrl || '');
+    attachImageWithFallback(img, coverSrc, coverRef, () => {
       img.replaceWith(buildFallbackNode({ ...item, kind: 'audio' }));
-    });
+    }, { allowPageFallback: !isDetachedItem });
     coverWrap.appendChild(img);
   } else {
     coverWrap.appendChild(buildFallbackNode({ ...item, kind: 'audio' }));
@@ -40,7 +44,7 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
 
   const titleEl = document.createElement('h3');
   titleEl.className = 'lb-music-title';
-  titleEl.textContent = item.caption || item.title || item.filename || 'Faixa de áudio';
+  titleEl.textContent = item.caption || item.title || item.filename || t('uiPlayerUntitledAudio', 'Faixa de áudio');
 
   const artistEl = document.createElement('div');
   artistEl.className = 'lb-music-artist';
@@ -89,7 +93,7 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   track.className = 'lb-timeline-track';
   track.setAttribute('role', 'slider');
   track.tabIndex = 0;
-  track.setAttribute('aria-label', 'Progresso do áudio');
+  track.setAttribute('aria-label', t('uiPlayerProgressAudioAria', 'Progresso do áudio'));
   track.setAttribute('aria-valuemin', '0');
   track.setAttribute('aria-valuemax', '100');
   track.setAttribute('aria-valuenow', '0');
@@ -104,11 +108,11 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   thumbEl.className = 'lb-timeline-thumb';
   const handleStart = document.createElement('div');
   handleStart.className = 'lb-trim-handle is-start';
-  handleStart.title = 'Arrastar início do recorte';
+  handleStart.title = t('uiLbTrimHandleStartTitle', 'Arrastar início do recorte');
   handleStart.hidden = true;
   const handleEnd = document.createElement('div');
   handleEnd.className = 'lb-trim-handle is-end';
-  handleEnd.title = 'Arrastar fim do recorte';
+  handleEnd.title = t('uiLbTrimHandleEndTitle', 'Arrastar fim do recorte');
   handleEnd.hidden = true;
   const hoverTooltip = document.createElement('div');
   hoverTooltip.className = 'lb-timeline-tooltip';
@@ -122,25 +126,25 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   const playBtn = document.createElement('button');
   playBtn.type = 'button';
   playBtn.className = 'lb-ctrl-btn is-primary';
-  playBtn.title = 'Play / Pause (Espaço ou K)';
-  playBtn.setAttribute('aria-label', 'Reproduzir ou pausar');
+  playBtn.title = t('uiPlayerPlayPauseTitle', 'Play / Pause (Espaço ou K)');
+  playBtn.setAttribute('aria-label', t('uiPlayerPlayPauseAria', 'Reproduzir ou pausar'));
   playBtn.textContent = '⏸';
 
   const stopBtn = document.createElement('button');
   stopBtn.type = 'button';
   stopBtn.className = 'lb-ctrl-btn';
-  stopBtn.title = 'Parar';
-  stopBtn.setAttribute('aria-label', 'Parar reprodução');
+  stopBtn.title = t('uiPlayerStopAudioTitle', 'Parar');
+  stopBtn.setAttribute('aria-label', t('uiPlayerStopAria', 'Parar reprodução'));
   stopBtn.textContent = '⏹';
 
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
   backBtn.className = 'lb-ctrl-btn';
-  backBtn.title = 'Voltar segundos (J)';
+  backBtn.title = t('uiPlayerBackAudioTitle', 'Voltar segundos (J)');
 
   const stepSelect = document.createElement('select');
   stepSelect.className = 'lb-step-select';
-  stepSelect.setAttribute('aria-label', 'Salto em segundos');
+  stepSelect.setAttribute('aria-label', t('uiPlayerStepAria', 'Salto em segundos'));
   for (const sec of [5, 10, 15, 30, 60]) {
     const opt = document.createElement('option');
     opt.value = String(sec);
@@ -152,14 +156,14 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   const fwdBtn = document.createElement('button');
   fwdBtn.type = 'button';
   fwdBtn.className = 'lb-ctrl-btn';
-  fwdBtn.title = 'Avançar segundos (L)';
+  fwdBtn.title = t('uiPlayerFwdAudioTitle', 'Avançar segundos (L)');
 
   const updateStepButtons = () => {
     const s = Number(state.settings.seekStepSec || 10);
     backBtn.textContent = `⏪ -${s}s`;
-    backBtn.setAttribute('aria-label', `Voltar ${s} segundos`);
+    backBtn.setAttribute('aria-label', t('uiPlayerBackAria', 'Voltar $1 segundos', [String(s)]));
     fwdBtn.textContent = `+${s}s ⏩`;
-    fwdBtn.setAttribute('aria-label', `Avançar ${s} segundos`);
+    fwdBtn.setAttribute('aria-label', t('uiPlayerFwdAria', 'Avançar $1 segundos', [String(s)]));
   };
   updateStepButtons();
 
@@ -169,15 +173,15 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   const speedBtn = document.createElement('button');
   speedBtn.type = 'button';
   speedBtn.className = 'lb-ctrl-btn';
-  speedBtn.title = 'Velocidade de reprodução';
-  speedBtn.setAttribute('aria-label', 'Velocidade de reprodução');
+  speedBtn.title = t('uiPlayerSpeedTitle', 'Velocidade de reprodução');
+  speedBtn.setAttribute('aria-label', t('uiPlayerSpeedTitle', 'Velocidade de reprodução'));
   speedBtn.textContent = '1×';
 
   const muteBtn = document.createElement('button');
   muteBtn.type = 'button';
   muteBtn.className = 'lb-ctrl-btn';
-  muteBtn.title = 'Mudo / Som (M)';
-  muteBtn.setAttribute('aria-label', 'Silenciar ou ativar som');
+  muteBtn.title = t('uiPlayerMuteTitle', 'Mudo / Som (M)');
+  muteBtn.setAttribute('aria-label', t('uiPlayerMuteAria', 'Silenciar ou ativar som'));
   muteBtn.textContent = '🔊';
 
   const volSlider = document.createElement('input');
@@ -187,14 +191,15 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   volSlider.max = '1';
   volSlider.step = '0.05';
   volSlider.value = '1';
-  volSlider.setAttribute('aria-label', 'Volume');
+  volSlider.setAttribute('aria-label', t('uiPlayerVolumeAria', 'Volume'));
+  volSlider.setAttribute('aria-valuetext', '100%');
 
   const trimToggleBtn = document.createElement('button');
   trimToggleBtn.type = 'button';
   trimToggleBtn.className = 'lb-ctrl-btn lb-trim-toggle-btn';
-  trimToggleBtn.title = 'Recortar e baixar apenas um trecho do áudio';
-  trimToggleBtn.setAttribute('aria-label', 'Recortar trecho do áudio');
-  trimToggleBtn.textContent = '✂ Recortar';
+  trimToggleBtn.title = t('uiLbTrimToggleAudioTitle', 'Recortar e baixar apenas um trecho do áudio');
+  trimToggleBtn.setAttribute('aria-label', t('uiLbTrimToggleAudioAria', 'Recortar trecho do áudio'));
+  trimToggleBtn.textContent = t('uiLbTrimToggleLabel', '✂ Recortar');
   trimToggleBtn.hidden = typeof onCutAudioClip !== 'function';
 
   controlsRow.append(
@@ -218,33 +223,33 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   const startGroup = document.createElement('label');
   startGroup.className = 'lb-trim-group';
   const startLabel = document.createElement('span');
-  startLabel.textContent = 'Início';
+  startLabel.textContent = t('uiLbTrimStart', 'Início');
   const startInput = document.createElement('input');
   startInput.type = 'text';
   startInput.className = 'lb-trim-input';
   startInput.value = '00:00';
-  startInput.title = 'Tempo inicial (MM:SS ou HH:MM:SS)';
+  startInput.title = t('uiLbTrimTimeTitle', 'Tempo inicial (MM:SS ou HH:MM:SS)');
   const markStartBtn = document.createElement('button');
   markStartBtn.type = 'button';
   markStartBtn.className = 'lb-ctrl-btn';
-  markStartBtn.textContent = '[ Agora';
-  markStartBtn.title = 'Marcar tempo atual como início (I)';
+  markStartBtn.textContent = t('uiLbTrimNowStart', '[ Agora');
+  markStartBtn.title = t('uiLbTrimMarkStartKeyTitle', 'Marcar tempo atual como início (I)');
   startGroup.append(startLabel, startInput, markStartBtn);
 
   const endGroup = document.createElement('label');
   endGroup.className = 'lb-trim-group';
   const endLabel = document.createElement('span');
-  endLabel.textContent = 'Fim';
+  endLabel.textContent = t('uiLbTrimEnd', 'Fim');
   const endInput = document.createElement('input');
   endInput.type = 'text';
   endInput.className = 'lb-trim-input';
   endInput.value = '00:30';
-  endInput.title = 'Tempo final (MM:SS ou HH:MM:SS)';
+  endInput.title = t('uiLbTrimTimeTitle', 'Tempo final (MM:SS ou HH:MM:SS)');
   const markEndBtn = document.createElement('button');
   markEndBtn.type = 'button';
   markEndBtn.className = 'lb-ctrl-btn';
-  markEndBtn.textContent = 'Agora ]';
-  markEndBtn.title = 'Marcar tempo atual como fim (O)';
+  markEndBtn.textContent = t('uiLbTrimNowEnd', 'Agora ]');
+  markEndBtn.title = t('uiLbTrimMarkEndKeyTitle', 'Marcar tempo atual como fim (O)');
   endGroup.append(endLabel, endInput, markEndBtn);
 
   const trimDurEl = document.createElement('span');
@@ -253,18 +258,18 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   const previewClipBtn = document.createElement('button');
   previewClipBtn.type = 'button';
   previewClipBtn.className = 'lb-ctrl-btn';
-  previewClipBtn.textContent = '▶ Ver trecho';
-  previewClipBtn.title = 'Reproduzir somente do início ao fim marcados';
+  previewClipBtn.textContent = t('uiLbTrimPreview', '▶ Ver trecho');
+  previewClipBtn.title = t('uiLbTrimPreviewTitle', 'Reproduzir somente do início ao fim marcados');
 
   const resetTrimBtn = document.createElement('button');
   resetTrimBtn.type = 'button';
   resetTrimBtn.className = 'lb-ctrl-btn';
-  resetTrimBtn.textContent = 'Limpar';
+  resetTrimBtn.textContent = t('uiClear', 'Limpar');
 
   const cutDlBtn = document.createElement('button');
   cutDlBtn.type = 'button';
   cutDlBtn.className = 'primary-btn lb-trim-cut-btn';
-  cutDlBtn.textContent = '✂ Baixar trecho';
+  cutDlBtn.textContent = t('uiLbTrimCutDownload', '✂ Baixar trecho');
 
   trimBar.append(startGroup, endGroup, trimDurEl, previewClipBtn, resetTrimBtn, cutDlBtn);
   deck.append(timelineWrap, controlsRow, trimBar);
@@ -299,7 +304,9 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
     startInput.classList.toggle('is-invalid', !valid);
     endInput.classList.toggle('is-invalid', !valid);
     cutDlBtn.disabled = !valid || cutDlBtn.classList.contains('is-progress');
-    trimDurEl.textContent = valid ? `Trecho: ${U.formatTimecode(span, span >= 3600)}` : 'Trecho inválido';
+    trimDurEl.textContent = valid
+      ? t('uiLbTrimRange', 'Trecho: $1', [U.formatTimecode(span, span >= 3600)])
+      : t('uiLbTrimInvalid', 'Trecho inválido');
 
     if (trimOpen && dur > 0) {
       const leftPct = Math.max(0, Math.min(100, (clipStartSec / dur) * 100));
@@ -322,11 +329,14 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
     const dur = getKnownDuration();
     const cur = Number.isFinite(audioEl.currentTime) ? audioEl.currentTime : 0;
     const forceHours = dur >= 3600;
-    timeReadout.textContent = `${U.formatTimecode(cur, forceHours)} / ${dur > 0 ? U.formatTimecode(dur, forceHours) : '--:--'}`;
+    const curStr = U.formatTimecode(cur, forceHours);
+    const durStr = dur > 0 ? U.formatTimecode(dur, forceHours) : '--:--';
+    timeReadout.textContent = `${curStr} / ${durStr}`;
     const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
     progressEl.style.width = `${pct}%`;
     thumbEl.style.left = `${pct}%`;
     track.setAttribute('aria-valuenow', String(Math.round(pct)));
+    track.setAttribute('aria-valuetext', dur > 0 ? `${curStr} / ${durStr}` : curStr);
 
     if (dur > 0 && audioEl.buffered && audioEl.buffered.length > 0) {
       try {
@@ -358,9 +368,27 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
     seekTo(trimOpen && clipStartSec > 0 ? clipStartSec : 0);
     syncPlayState();
   };
+  let lastAudibleVolume = 1;
+  const syncMuteUi = () => {
+    const isMuted = Boolean(audioEl.muted || audioEl.volume === 0);
+    muteBtn.textContent = isMuted ? '🔇' : '🔊';
+    volSlider.value = String(isMuted ? 0 : audioEl.volume);
+    volSlider.setAttribute(
+      'aria-valuetext',
+      isMuted ? t('uiPlayerMutedText', 'Sem som') : `${Math.round(audioEl.volume * 100)}%`
+    );
+  };
   const toggleMute = () => {
-    audioEl.muted = !audioEl.muted;
-    muteBtn.textContent = audioEl.muted || audioEl.volume === 0 ? '🔇' : '🔊';
+    if (audioEl.muted || audioEl.volume === 0) {
+      if (audioEl.volume === 0) {
+        audioEl.volume = lastAudibleVolume > 0 ? lastAudibleVolume : 1;
+      }
+      audioEl.muted = false;
+    } else {
+      if (audioEl.volume > 0) lastAudibleVolume = audioEl.volume;
+      audioEl.muted = true;
+    }
+    syncMuteUi();
   };
   const syncPlayState = () => {
     const playing = !audioEl.paused;
@@ -511,9 +539,14 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
   });
   on(muteBtn, 'click', toggleMute);
   on(volSlider, 'input', () => {
-    audioEl.volume = parseFloat(volSlider.value) || 0;
-    if (audioEl.volume > 0 && audioEl.muted) audioEl.muted = false;
-    muteBtn.textContent = audioEl.muted || audioEl.volume === 0 ? '🔇' : '🔊';
+    const raw = parseFloat(volSlider.value);
+    const val = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1;
+    audioEl.volume = val;
+    if (val > 0) {
+      lastAudibleVolume = val;
+      if (audioEl.muted) audioEl.muted = false;
+    }
+    syncMuteUi();
   });
 
   on(trimToggleBtn, 'click', () => {
@@ -587,7 +620,7 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
     try {
       await onCutAudioClip(item, clipStartSec, clipEndSec, cutDlBtn);
     } catch (err) {
-      showToast(String(err?.message || err || 'Falha ao recortar áudio.'), 'error');
+      showToast(String(err?.message || err || t('uiLbTrimAudioCutFail', 'Falha ao recortar áudio.')), 'error');
     }
   });
 
@@ -610,11 +643,12 @@ export function mountCustomAudioPlayer(item, audioSrc, deps) {
       audioEl.pause();
     }
   });
-  on(audioEl, 'error', () => showToast('Não foi possível reproduzir esta faixa de áudio diretamente.', 'error'));
+  on(audioEl, 'error', () => showToast(t('uiPlayerAudioDirectFail', 'Não foi possível reproduzir esta faixa de áudio diretamente.'), 'error'));
 
   updateProgressUi();
   updateTrimUi();
   syncPlayState();
+  syncMuteUi();
 
   state.activeLightboxVideoCtrl = {
     togglePlay,

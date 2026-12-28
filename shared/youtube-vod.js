@@ -44,7 +44,7 @@ export function resetYouTubeVodCachesForTests() {
   visitorDataInFlight = null;
 }
 
-export async function fetchYouTubeVisitorData({ fetchFn = fetch, forceRefresh = false } = {}) {
+export async function fetchYouTubeVisitorData({ fetchFn = fetch, forceRefresh = false, signal = null } = {}) {
   const now = Date.now();
   if (!forceRefresh && cachedVisitorData?.value && now - cachedVisitorData.fetchedAt < VISITOR_DATA_TTL_MS) {
     return cachedVisitorData.value;
@@ -60,22 +60,26 @@ export async function fetchYouTubeVisitorData({ fetchFn = fetch, forceRefresh = 
         method: 'GET',
         credentials: 'omit',
         cache: 'no-store',
+        signal,
       });
       if (res && res.ok) {
         const text = await res.text();
         const m = String(text || '').match(/"(Cg[A-Za-z0-9_%=-]{10,})"/);
         if (m && m[1]) token = m[1];
+      } else {
+        res?.body?.cancel?.().catch(() => {});
       }
     } catch {
       // ignore and try fallback
     }
 
-    if (!token) {
+    if (!token && !signal?.aborted) {
       try {
         const res = await fetchFn(YT_EMBED_FALLBACK_URL, {
           method: 'GET',
           credentials: 'omit',
           cache: 'no-store',
+          signal,
         });
         if (res && res.ok) {
           const text = await res.text();
@@ -647,7 +651,7 @@ export function pickYouTubeVodStream(info, presetKey = 'best', audioTrackId = ''
 
 export async function fetchYouTubeVodInfo(
   videoIdOrUrl,
-  { fetchFn = fetch, ensureDnrRule = null, forceRefresh = false, hl = 'pt-BR', gl = 'BR' } = {}
+  { fetchFn = fetch, ensureDnrRule = null, forceRefresh = false, hl = 'pt-BR', gl = 'BR', signal = null } = {}
 ) {
   const videoId = extractYouTubeVodId(videoIdOrUrl);
   if (!videoId) {
@@ -719,6 +723,7 @@ export async function fetchYouTubeVodInfo(
         method: 'POST',
         credentials: 'omit',
         headers,
+        signal,
         body: JSON.stringify({
           videoId,
           context: { client },
@@ -727,10 +732,14 @@ export async function fetchYouTubeVodInfo(
         }),
       });
     } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted) {
+        return { ok: false, status: 'ABORTED', error: 'Operação cancelada.' };
+      }
       return { ok: false, status: 'NETWORK_ERROR', error: String(err?.message || err || 'Erro de rede.') };
     }
 
     if (!resp.ok) {
+      resp.body?.cancel?.().catch(() => {});
       return { ok: false, status: `HTTP_${resp.status}`, error: `YouTube retornou HTTP ${resp.status}.` };
     }
 
@@ -745,14 +754,14 @@ export async function fetchYouTubeVodInfo(
   };
 
   const prevVdFetchedAt = cachedVisitorData?.fetchedAt || 0;
-  let visitorData = await fetchYouTubeVisitorData({ fetchFn, forceRefresh });
+  let visitorData = await fetchYouTubeVisitorData({ fetchFn, forceRefresh, signal });
   const usedStaleVdCache = Boolean(!forceRefresh && visitorData && prevVdFetchedAt > 0 && now - prevVdFetchedAt > 30_000);
 
   let usedClient = 'visionos';
   let parsed = await requestInnertubePlayer('visionos', visitorData);
 
-  if (!parsed.ok && !parsed.isLive && usedStaleVdCache) {
-    const freshVd = await fetchYouTubeVisitorData({ fetchFn, forceRefresh: true });
+  if (!parsed.ok && !parsed.isLive && usedStaleVdCache && !signal?.aborted) {
+    const freshVd = await fetchYouTubeVisitorData({ fetchFn, forceRefresh: true, signal });
     if (freshVd && freshVd !== visitorData) {
       visitorData = freshVd;
       parsed = await requestInnertubePlayer('visionos', visitorData);
@@ -826,6 +835,7 @@ async function fetchRangeChunk(url, start, end, { fetchFn = fetch, signal } = {}
         return { bytes: new Uint8Array(0), totalBytes: start, done: true };
       }
       if (!res.ok) {
+        res.body?.cancel?.().catch(() => {});
         lastErr = new Error(`HTTP ${res.status}`);
         lastErr.status = res.status;
         if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
@@ -1889,6 +1899,8 @@ export function attachYouTubeDashMse(
     }
     const switchAc = new AbortController();
     activeAbort = switchAc;
+    const prevAudioTrack = aTrack;
+    let clearedPrevBuffer = false;
     try {
       const nextAIdx = await fetchDashTrackIndex(nextAudioFormat, { fetchFn, signal: switchAc.signal });
       if (destroyed || switchEpoch !== seekEpoch || ms.readyState === 'closed' || !nextAIdx?.segments?.length) {
@@ -1901,6 +1913,7 @@ export function attachYouTubeDashMse(
         toRemove.push([ranges.start(i), ranges.end(i)]);
       }
       for (const [s, e] of toRemove) {
+        clearedPrevBuffer = true;
         await removeRangeSafe(aTrack.sb, Math.max(0, s), e + 0.5);
       }
       if (destroyed || switchEpoch !== seekEpoch || ms.readyState === 'closed') return false;
@@ -1923,6 +1936,24 @@ export function attachYouTubeDashMse(
       await pump();
       return true;
     } catch {
+      if (clearedPrevBuffer && !destroyed && switchEpoch === seekEpoch && ms.readyState !== 'closed' && prevAudioTrack) {
+        try {
+          prevAudioTrack.appended.clear();
+          const prevMime = prevAudioTrack.format?.mimeType || '';
+          if (prevMime && typeof prevAudioTrack.sb.changeType === 'function') {
+            try { prevAudioTrack.sb.changeType(prevMime); } catch { /* ignore */ }
+          }
+          aTrack = prevAudioTrack;
+          switchingAudio = false;
+          const prevIdx = await fetchDashTrackIndex(prevAudioTrack.format, { fetchFn });
+          if (!destroyed && switchEpoch === seekEpoch && ms.readyState !== 'closed' && prevIdx?.initBytes) {
+            await appendSafe(prevAudioTrack.sb, prevIdx.initBytes);
+            await pump();
+          }
+        } catch {
+          // best-effort recovery
+        }
+      }
       return false;
     } finally {
       if (activeAbort === switchAc) activeAbort = null;

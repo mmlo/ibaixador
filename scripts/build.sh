@@ -99,6 +99,16 @@ for loc in ["_locales/en/messages.json", "_locales/pt_BR/messages.json"]:
     ext_desc = data["extDescription"]["message"]
     assert len(ext_name) <= 45, f"{loc}: extName length {len(ext_name)} > 45"
     assert len(ext_desc) <= 132, f"{loc}: extDescription length {len(ext_desc)} > 132"
+    # Enforce Chrome MessageBundle variable syntax (catches adjacent $1$2 parsed as named var $1$)
+    for key, entry in data.items():
+        msg = entry.get("message", "")
+        placeholders = {pk.lower() for pk in (entry.get("placeholders") or {}).keys()}
+        named = re.findall(r"\$([A-Za-z0-9_@]+)\$", msg)
+        for name in named:
+            assert name.lower() in placeholders, f"{loc}:{key}: undefined named placeholder ${name}$ in {msg!r}"
+        stripped = re.sub(r"\$[A-Za-z0-9_@]+\$", "", msg)
+        bad = re.findall(r"\$(?![1-9$])", stripped)
+        assert not bad, f"{loc}:{key}: invalid $ placeholder syntax in {msg!r}"
     print(f"    {loc}: OK (extName={len(ext_name)}, extDescription={len(ext_desc)}, keys={len(data)})")
 
 # Validate every __MSG_*__ token in both manifests exists in every locale
@@ -155,6 +165,10 @@ print(f"    Checked {len(targets)} public metadata/doc files: OK")
 echo "==> Checking JavaScript syntax..."
 find background content shared ui -type f \( -name "*.js" -o -name "*.mjs" \) -print0 | xargs -0 -n1 node --check
 
+echo "==> Checking for undeclared identifiers (no-undef)..."
+node --check scripts/check-undef.mjs
+node scripts/check-undef.mjs
+
 echo "==> Checking shell and Python scripts..."
 python3 -c '
 import ast, pathlib
@@ -196,7 +210,7 @@ zip -r -X "$ZIP_PATH" \
   shared \
   ui \
   vendor \
-  -x "*.DS_Store" "*/__pycache__/*" "*.pyc" "*.env" ".git/*" >/dev/null
+  -x "*.DS_Store" "*/__pycache__/*" "*.pyc" ".env*" "*/.env*" ".git/*" >/dev/null
 
 mkdir -p "$FIREFOX_DIR"
 cp manifest.firefox.json "${FIREFOX_DIR}/manifest.json"
@@ -224,6 +238,7 @@ echo "$ARCHIVE_FILES" | grep -qx "ui/video-player.js"
 echo "$ARCHIVE_FILES" | grep -qx "ui/clip-recorder.js"
 echo "$ARCHIVE_FILES" | grep -qx "ui/media-cards.js"
 echo "$ARCHIVE_FILES" | grep -qx "ui/downloads-controller.js"
+echo "$ARCHIVE_FILES" | grep -qx "ui/i18n.js"
 echo "$ARCHIVE_FILES" | grep -qx "ui/lightbox-view.js"
 echo "$ARCHIVE_FILES" | grep -qx "ui/recorder-offscreen.html"
 echo "$ARCHIVE_FILES" | grep -qx "ui/recorder-offscreen.js"
@@ -258,6 +273,7 @@ echo "$XPI_FILES" | grep -qx "ui/video-player.js"
 echo "$XPI_FILES" | grep -qx "ui/clip-recorder.js"
 echo "$XPI_FILES" | grep -qx "ui/media-cards.js"
 echo "$XPI_FILES" | grep -qx "ui/downloads-controller.js"
+echo "$XPI_FILES" | grep -qx "ui/i18n.js"
 echo "$XPI_FILES" | grep -qx "ui/lightbox-view.js"
 echo "$XPI_FILES" | grep -qx "icons/sites/generic.svg"
 echo "$XPI_FILES" | grep -qx "_locales/en/messages.json"

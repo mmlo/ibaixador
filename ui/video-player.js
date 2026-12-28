@@ -8,6 +8,7 @@ import {
 import { attachYouTubeDashMse } from '../shared/youtube-vod.js';
 import { concatBytes, extractFragments, isVideoFragmentSyncStart } from '../shared/fmp4-muxer.js';
 import { updateRecordingMeta } from '../shared/recording-store.js';
+import { t } from './i18n.js';
 
 export async function sendTabFetchFromGallery(tabId, req, ext = globalThis.IBaixadorBrowser?.getExtApi?.()) {
   if (!tabId) {
@@ -183,15 +184,17 @@ function attachTabMseLivePreview(vid, tabId, { onError, ext: extParam } = {}) {
     }
   };
 
-  const onRuntimeMessage = (msg, sender) => {
+  const onRuntimeMessage = (msg, sender, sendResponse) => {
     if (destroyed || !msg || msg.previewId !== previewId) return;
     if (ext.runtime?.id && sender?.id !== ext.runtime.id) return;
     if (sender?.tab?.id !== tabId) return;
     if (msg.type === 'MSE_PREVIEW_ENDED') {
+      sendResponse?.({ ok: true });
       fail(new Error('Transmissão encerrada na aba.'));
       return;
     }
     if (msg.type === 'MSE_PREVIEW_CHUNK' && msg.base64) {
+      sendResponse?.({ ok: true });
       let buf = base64ToArrayBuffer(msg.base64);
       if (!buf || buf.byteLength === 0) return;
 
@@ -671,7 +674,7 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   track.className = 'lb-timeline-track';
   track.setAttribute('role', 'slider');
   track.tabIndex = 0;
-  track.setAttribute('aria-label', 'Progresso do vídeo');
+  track.setAttribute('aria-label', t('uiPlayerProgressVideoAria', 'Progresso do vídeo'));
   track.setAttribute('aria-valuemin', '0');
   track.setAttribute('aria-valuemax', '100');
   track.setAttribute('aria-valuenow', '0');
@@ -691,12 +694,12 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
 
   const handleStart = document.createElement('div');
   handleStart.className = 'lb-trim-handle is-start';
-  handleStart.title = 'Arrastar início do recorte';
+  handleStart.title = t('uiLbTrimHandleStartTitle', 'Arrastar início do recorte');
   handleStart.hidden = true;
 
   const handleEnd = document.createElement('div');
   handleEnd.className = 'lb-trim-handle is-end';
-  handleEnd.title = 'Arrastar fim do recorte';
+  handleEnd.title = t('uiLbTrimHandleEndTitle', 'Arrastar fim do recorte');
   handleEnd.hidden = true;
 
   const hoverTooltip = document.createElement('div');
@@ -713,25 +716,25 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   const playBtn = document.createElement('button');
   playBtn.type = 'button';
   playBtn.className = 'lb-ctrl-btn is-primary';
-  playBtn.title = 'Play / Pause (Espaço ou K)';
-  playBtn.setAttribute('aria-label', 'Reproduzir ou pausar');
+  playBtn.title = t('uiPlayerPlayPauseTitle', 'Play / Pause (Espaço ou K)');
+  playBtn.setAttribute('aria-label', t('uiPlayerPlayPauseAria', 'Reproduzir ou pausar'));
   playBtn.textContent = '⏸';
 
   const stopBtn = document.createElement('button');
   stopBtn.type = 'button';
   stopBtn.className = 'lb-ctrl-btn';
-  stopBtn.title = 'Stop (parar e voltar ao início)';
-  stopBtn.setAttribute('aria-label', 'Parar reprodução');
+  stopBtn.title = t('uiPlayerStopTitle', 'Stop (parar e voltar ao início)');
+  stopBtn.setAttribute('aria-label', t('uiPlayerStopAria', 'Parar reprodução'));
   stopBtn.textContent = '⏹';
 
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
   backBtn.className = 'lb-ctrl-btn';
-  backBtn.title = 'Voltar segundos (J ou Shift+←)';
+  backBtn.title = t('uiPlayerBackTitle', 'Voltar segundos (J ou Shift+←)');
 
   const stepSelect = document.createElement('select');
   stepSelect.className = 'lb-step-select';
-  stepSelect.setAttribute('aria-label', 'Salto em segundos');
+  stepSelect.setAttribute('aria-label', t('uiPlayerStepAria', 'Salto em segundos'));
   for (const sec of [5, 10, 15, 30, 60]) {
     const opt = document.createElement('option');
     opt.value = String(sec);
@@ -743,14 +746,14 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   const fwdBtn = document.createElement('button');
   fwdBtn.type = 'button';
   fwdBtn.className = 'lb-ctrl-btn';
-  fwdBtn.title = 'Avançar segundos (L ou Shift+→)';
+  fwdBtn.title = t('uiPlayerFwdTitle', 'Avançar segundos (L ou Shift+→)');
 
   const updateStepButtons = () => {
     const s = Number(state.settings.seekStepSec || 10);
     backBtn.textContent = `⏪ -${s}s`;
-    backBtn.setAttribute('aria-label', `Voltar ${s} segundos`);
+    backBtn.setAttribute('aria-label', t('uiPlayerBackAria', 'Voltar $1 segundos', [String(s)]));
     fwdBtn.textContent = `+${s}s ⏩`;
-    fwdBtn.setAttribute('aria-label', `Avançar ${s} segundos`);
+    fwdBtn.setAttribute('aria-label', t('uiPlayerFwdAria', 'Avançar $1 segundos', [String(s)]));
   };
   updateStepButtons();
 
@@ -759,8 +762,8 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
 
   const playerAudioSelect = document.createElement('select');
   playerAudioSelect.className = 'lb-step-select lb-audio-select';
-  playerAudioSelect.setAttribute('aria-label', 'Canal de áudio');
-  playerAudioSelect.title = 'Idioma / canal de áudio';
+  playerAudioSelect.setAttribute('aria-label', t('uiLbAudioTrackAria', 'Canal de áudio'));
+  playerAudioSelect.title = t('uiLbAudioTrackTitle', 'Idioma / canal de áudio');
   playerAudioSelect.hidden = true;
 
   if (!liveMode && Array.isArray(item.audioTracks) && item.audioTracks.length > 1) {
@@ -778,15 +781,15 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   const speedBtn = document.createElement('button');
   speedBtn.type = 'button';
   speedBtn.className = 'lb-ctrl-btn';
-  speedBtn.title = 'Velocidade de reprodução';
-  speedBtn.setAttribute('aria-label', 'Velocidade de reprodução');
+  speedBtn.title = t('uiPlayerSpeedTitle', 'Velocidade de reprodução');
+  speedBtn.setAttribute('aria-label', t('uiPlayerSpeedTitle', 'Velocidade de reprodução'));
   speedBtn.textContent = '1×';
 
   const muteBtn = document.createElement('button');
   muteBtn.type = 'button';
   muteBtn.className = 'lb-ctrl-btn';
-  muteBtn.title = 'Mudo / Som (M)';
-  muteBtn.setAttribute('aria-label', 'Silenciar ou ativar som');
+  muteBtn.title = t('uiPlayerMuteTitle', 'Mudo / Som (M)');
+  muteBtn.setAttribute('aria-label', t('uiPlayerMuteAria', 'Silenciar ou ativar som'));
   muteBtn.textContent = '🔊';
 
   const volSlider = document.createElement('input');
@@ -796,39 +799,40 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   volSlider.max = '1';
   volSlider.step = '0.05';
   volSlider.value = '1';
-  volSlider.setAttribute('aria-label', 'Volume');
+  volSlider.setAttribute('aria-label', t('uiPlayerVolumeAria', 'Volume'));
+  volSlider.setAttribute('aria-valuetext', '100%');
 
   const fsBtn = document.createElement('button');
   fsBtn.type = 'button';
   fsBtn.className = 'lb-ctrl-btn';
-  fsBtn.title = 'Tela cheia (F)';
-  fsBtn.setAttribute('aria-label', 'Tela cheia');
+  fsBtn.title = t('uiPlayerFsTitle', 'Tela cheia (F)');
+  fsBtn.setAttribute('aria-label', t('uiPlayerFsAria', 'Tela cheia'));
   fsBtn.textContent = '⛶';
 
   const trimToggleBtn = document.createElement('button');
   trimToggleBtn.type = 'button';
   trimToggleBtn.className = 'lb-ctrl-btn lb-trim-toggle-btn';
-  trimToggleBtn.title = 'Recortar e baixar apenas um trecho do vídeo';
-  trimToggleBtn.setAttribute('aria-label', 'Recortar trecho do vídeo');
-  trimToggleBtn.textContent = '✂ Recortar';
+  trimToggleBtn.title = t('uiLbTrimToggleVideoTitle', 'Recortar e baixar apenas um trecho do vídeo');
+  trimToggleBtn.setAttribute('aria-label', t('uiLbTrimToggleVideoAria', 'Recortar trecho do vídeo'));
+  trimToggleBtn.textContent = t('uiLbTrimToggleLabel', '✂ Recortar');
   trimToggleBtn.hidden = liveMode || !isTrimmableVideoItem(item);
 
   const livePill = document.createElement('span');
   livePill.className = 'lb-live-pill';
-  livePill.textContent = liveMode ? '● CONECTANDO' : '● AO VIVO';
+  livePill.textContent = liveMode ? t('uiPlayerConnecting', '● CONECTANDO') : `● ${t('uiLiveBadge', 'AO VIVO')}`;
   if (liveMode) livePill.classList.add('is-connecting');
   livePill.hidden = !liveMode;
 
   const liveStatusEl = document.createElement('span');
   liveStatusEl.className = 'lb-live-status';
-  liveStatusEl.textContent = 'Carregando stream...';
+  liveStatusEl.textContent = t('uiPlayerLoadingStream', 'Carregando stream...');
   liveStatusEl.hidden = !liveMode;
 
   const reconnectBtn = document.createElement('button');
   reconnectBtn.type = 'button';
   reconnectBtn.className = 'lb-ctrl-btn';
-  reconnectBtn.textContent = '↻ Reconectar';
-  reconnectBtn.title = 'Reconectar à transmissão ao vivo';
+  reconnectBtn.textContent = t('uiPlayerReconnect', '↻ Reconectar');
+  reconnectBtn.title = t('uiPlayerReconnectTitle', 'Reconectar à transmissão ao vivo');
   reconnectBtn.hidden = !liveMode;
   reconnectBtn.addEventListener('click', () => {
     reconnectLiveLightbox(item);
@@ -871,33 +875,33 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   const startGroup = document.createElement('label');
   startGroup.className = 'lb-trim-group';
   const startLabel = document.createElement('span');
-  startLabel.textContent = 'Início';
+  startLabel.textContent = t('uiLbTrimStart', 'Início');
   const startInput = document.createElement('input');
   startInput.type = 'text';
   startInput.className = 'lb-trim-input';
   startInput.value = '00:00';
-  startInput.title = 'Tempo inicial (MM:SS ou HH:MM:SS)';
+  startInput.title = t('uiLbTrimTimeTitle', 'Tempo inicial (MM:SS ou HH:MM:SS)');
   const markStartBtn = document.createElement('button');
   markStartBtn.type = 'button';
   markStartBtn.className = 'lb-ctrl-btn';
-  markStartBtn.textContent = '[ Agora';
-  markStartBtn.title = 'Marcar tempo atual como início (I)';
+  markStartBtn.textContent = t('uiLbTrimNowStart', '[ Agora');
+  markStartBtn.title = t('uiLbTrimMarkStartKeyTitle', 'Marcar tempo atual como início (I)');
   startGroup.append(startLabel, startInput, markStartBtn);
 
   const endGroup = document.createElement('label');
   endGroup.className = 'lb-trim-group';
   const endLabel = document.createElement('span');
-  endLabel.textContent = 'Fim';
+  endLabel.textContent = t('uiLbTrimEnd', 'Fim');
   const endInput = document.createElement('input');
   endInput.type = 'text';
   endInput.className = 'lb-trim-input';
   endInput.value = '00:30';
-  endInput.title = 'Tempo final (MM:SS ou HH:MM:SS)';
+  endInput.title = t('uiLbTrimTimeTitle', 'Tempo final (MM:SS ou HH:MM:SS)');
   const markEndBtn = document.createElement('button');
   markEndBtn.type = 'button';
   markEndBtn.className = 'lb-ctrl-btn';
-  markEndBtn.textContent = 'Agora ]';
-  markEndBtn.title = 'Marcar tempo atual como fim (O)';
+  markEndBtn.textContent = t('uiLbTrimNowEnd', 'Agora ]');
+  markEndBtn.title = t('uiLbTrimMarkEndKeyTitle', 'Marcar tempo atual como fim (O)');
   endGroup.append(endLabel, endInput, markEndBtn);
 
   const trimDurEl = document.createElement('span');
@@ -906,18 +910,18 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   const previewClipBtn = document.createElement('button');
   previewClipBtn.type = 'button';
   previewClipBtn.className = 'lb-ctrl-btn';
-  previewClipBtn.textContent = '▶ Ver trecho';
-  previewClipBtn.title = 'Reproduzir somente do início ao fim marcados';
+  previewClipBtn.textContent = t('uiLbTrimPreview', '▶ Ver trecho');
+  previewClipBtn.title = t('uiLbTrimPreviewTitle', 'Reproduzir somente do início ao fim marcados');
 
   const resetTrimBtn = document.createElement('button');
   resetTrimBtn.type = 'button';
   resetTrimBtn.className = 'lb-ctrl-btn';
-  resetTrimBtn.textContent = 'Limpar';
+  resetTrimBtn.textContent = t('uiClear', 'Limpar');
 
   const cutDlBtn = document.createElement('button');
   cutDlBtn.type = 'button';
   cutDlBtn.className = 'primary-btn lb-trim-cut-btn';
-  cutDlBtn.textContent = '✂ Baixar trecho';
+  cutDlBtn.textContent = t('uiLbTrimCutDownload', '✂ Baixar trecho');
 
   trimBar.append(startGroup, endGroup, trimDurEl, previewClipBtn, resetTrimBtn, cutDlBtn);
   deck.append(timelineWrap, controlsRow, trimBar);
@@ -971,7 +975,9 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
     startInput.classList.toggle('is-invalid', !valid);
     endInput.classList.toggle('is-invalid', !valid);
     cutDlBtn.disabled = !valid || cutDlBtn.classList.contains('is-progress');
-    trimDurEl.textContent = valid ? `Trecho: ${U.formatTimecode(span, span >= 3600)}` : 'Trecho inválido';
+    trimDurEl.textContent = valid
+      ? t('uiLbTrimRange', 'Trecho: $1', [U.formatTimecode(span, span >= 3600)])
+      : t('uiLbTrimInvalid', 'Trecho inválido');
 
     if (trimOpen && dur > 0) {
       const leftPct = Math.max(0, Math.min(100, (clipStartSec / dur) * 100));
@@ -1002,6 +1008,7 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
     progressEl.style.width = `${pct}%`;
     thumbEl.style.left = `${pct}%`;
     track.setAttribute('aria-valuenow', String(Math.round(pct)));
+    track.setAttribute('aria-valuetext', dur > 0 ? `${curStr} / ${durStr}` : curStr);
 
     if (dur > 0 && vid.buffered && vid.buffered.length > 0) {
       try {
@@ -1017,8 +1024,16 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
     playBtn.textContent = vid.paused ? '▶' : '⏸';
   };
 
+  let lastAudibleVolume = 1;
+
   const syncMuteUi = () => {
-    muteBtn.textContent = audioTarget.muted || audioTarget.volume === 0 ? '🔇' : '🔊';
+    const isMuted = Boolean(audioTarget.muted || audioTarget.volume === 0);
+    muteBtn.textContent = isMuted ? '🔇' : '🔊';
+    volSlider.value = String(isMuted ? 0 : audioTarget.volume);
+    volSlider.setAttribute(
+      'aria-valuetext',
+      isMuted ? t('uiPlayerMutedText', 'Sem som') : `${Math.round(audioTarget.volume * 100)}%`
+    );
   };
 
   const togglePlay = () => {
@@ -1042,7 +1057,15 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   };
 
   const toggleMute = () => {
-    audioTarget.muted = !audioTarget.muted;
+    if (audioTarget.muted || audioTarget.volume === 0) {
+      if (audioTarget.volume === 0) {
+        audioTarget.volume = lastAudibleVolume > 0 ? lastAudibleVolume : 1;
+      }
+      audioTarget.muted = false;
+    } else {
+      if (audioTarget.volume > 0) lastAudibleVolume = audioTarget.volume;
+      audioTarget.muted = true;
+    }
     syncMuteUi();
   };
 
@@ -1092,10 +1115,14 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   const renderVisualSeekPreview = (targetSec, dur) => {
     const clamped = Math.max(0, dur > 0 ? Math.min(dur, targetSec) : targetSec);
     const forceHours = dur >= 3600;
-    timeReadout.textContent = `${U.formatTimecode(clamped, forceHours)} / ${dur > 0 ? U.formatTimecode(dur, forceHours) : '--:--'}`;
+    const curStr = U.formatTimecode(clamped, forceHours);
+    const durStr = dur > 0 ? U.formatTimecode(dur, forceHours) : '--:--';
+    timeReadout.textContent = `${curStr} / ${durStr}`;
     const pct = dur > 0 ? Math.max(0, Math.min(100, (clamped / dur) * 100)) : 0;
     progressEl.style.width = `${pct}%`;
     thumbEl.style.left = `${pct}%`;
+    track.setAttribute('aria-valuenow', String(Math.round(pct)));
+    track.setAttribute('aria-valuetext', dur > 0 ? `${curStr} / ${durStr}` : curStr);
   };
 
   const scheduleThrottledSeek = (targetSec) => {
@@ -1113,8 +1140,9 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
 
   const finishPointerDrag = () => {
     const flushSec = pendingDragSeekSec;
+    const activeDrag = dragMode;
     clearDragSeekThrottle();
-    if (dragMode === 'seek' && flushSec !== null && !playerDestroyed) {
+    if (activeDrag && flushSec !== null && !playerDestroyed) {
       seekTo(flushSec);
     }
     dragMode = null;
@@ -1211,8 +1239,8 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
       lbAudioTrack.value = String(idx);
     }
     const tr = hlsInstance.audioTracks[idx];
-    const label = tr?.name || tr?.lang || `Áudio ${idx + 1}`;
-    showToast(`Áudio: ${label}`, 'info');
+    const label = tr?.name || tr?.lang || t('uiPlayerAudioTrackNum', 'Áudio $1', [String(idx + 1)]);
+    showToast(t('uiAudioToast', 'Áudio: $1', [label]), 'info');
   };
 
   const syncHlsAudioTracksUi = () => {
@@ -1224,7 +1252,7 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
       hlsInstance.audioTracks.forEach((tr, idx) => {
         const opt = document.createElement('option');
         opt.value = String(idx);
-        opt.textContent = `🔊 ${tr.name || tr.lang || `Áudio ${idx + 1}`}`;
+        opt.textContent = `🔊 ${tr.name || tr.lang || t('uiPlayerAudioTrackNum', 'Áudio $1', [String(idx + 1)])}`;
         if (idx === curIdx) opt.selected = true;
         sel.appendChild(opt);
       });
@@ -1253,9 +1281,13 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
   });
   on(muteBtn, 'click', toggleMute);
   on(volSlider, 'input', () => {
-    const val = parseFloat(volSlider.value);
-    audioTarget.volume = Number.isFinite(val) ? val : 1;
-    if (audioTarget.volume > 0 && audioTarget.muted) audioTarget.muted = false;
+    const raw = parseFloat(volSlider.value);
+    const val = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1;
+    audioTarget.volume = val;
+    if (val > 0) {
+      lastAudibleVolume = val;
+      if (audioTarget.muted) audioTarget.muted = false;
+    }
     syncMuteUi();
   });
   on(fsBtn, 'click', toggleFullscreen);
@@ -1328,19 +1360,19 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
 
   on(cutDlBtn, 'click', async () => {
     if (!isTrimmableVideoItem(item)) {
-      showToast('Recorte disponível para vídeos MP4, HLS VOD, YouTube e gravações MP4.', 'info');
+      showToast(t('uiLbTrimAvailableHint', 'Recorte disponível para vídeos MP4, HLS VOD, YouTube e gravações MP4.'), 'info');
       return;
     }
     try {
       const saved = await saveVodVideoClip(item, clipStartSec, clipEndSec, cutDlBtn);
       if (saved?.mode === 'tab-capture-scheduled') {
         const endLabel = U.formatTimecode(clipEndSec, clipEndSec >= 3600);
-        showToast(`Gravando trecho pelo player da aba (para automaticamente em ${endLabel}).`, 'success');
+        showToast(t('uiLbTrimStartedToast', 'Gravando trecho pelo player da aba (para automaticamente em $1).', [endLabel]), 'success');
       } else {
-        showToast(`Trecho salvo em Gravações: ${saved.filename}`, 'success');
+        showToast(t('uiLbTrimDoneToast', 'Trecho salvo em Gravações: $1', [saved.filename]), 'success');
       }
     } catch (err) {
-      showToast(String(err?.message || err || 'Falha ao recortar trecho.'), 'error');
+      showToast(String(err?.message || err || t('uiLbTrimCutFail', 'Falha ao recortar trecho.')), 'error');
     }
   });
 
@@ -1366,7 +1398,7 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
       clearWatchdogs();
       vid.removeAttribute('poster');
       livePill.classList.remove('is-connecting');
-      livePill.textContent = '● AO VIVO';
+      livePill.textContent = `● ${t('uiLiveBadge', 'AO VIVO')}`;
       liveStatusEl.hidden = true;
       item.width = vid.videoWidth;
       item.height = vid.videoHeight;
@@ -1490,7 +1522,7 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
 
   if (audio) {
     on(audio, 'error', () => {
-      showToast('Faixa de áudio temporariamente indisponível para prévia.', 'error');
+      showToast(t('uiPlayerAudioTempFail', 'Faixa de áudio temporariamente indisponível para prévia.'), 'error');
     });
   }
 
@@ -1507,7 +1539,7 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
         const isThisRec = isRecordingMatchingItem(state.recording, item);
         renderPosterWithOverlay(
           item,
-          isThisRec ? '■ Parar e salvar gravação' : '● Gravar transmissão ao vivo',
+          isThisRec ? t('uiPlayerStopSaveLive', '■ Parar e salvar gravação') : t('uiPlayerRecordLive', '● Gravar transmissão ao vivo'),
           true,
           () => {
             if (isRecordingMatchingItem(state.recording, item)) {
@@ -1516,18 +1548,18 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
               startRecordingStream(item);
             }
           },
-          'Transmissão reproduzindo na aba — grava na qualidade original com áudio'
+          t('uiPlayerLiveTabHint', 'Transmissão reproduzindo na aba — grava na qualidade original com áudio')
         );
         return;
       }
       if (liveMode && item.hlsUrl) {
-        renderPosterWithOverlay(item, customMsg || 'Conexão interrompida — reconectar', true, () => {
+        renderPosterWithOverlay(item, customMsg || t('uiPlayerReconnectInterrupted', 'Conexão interrompida — reconectar'), true, () => {
           reconnectLiveLightbox(item);
         });
       } else if (isYouTubeVodItem(item)) {
         renderPosterWithOverlay(
           item,
-          customMsg || 'Falha ao reproduzir vídeo — clique para tentar novamente',
+          customMsg || t('uiPlayerRetryPlayback', 'Falha ao reproduzir vídeo — clique para tentar novamente'),
           true,
           () => {
             state.ytVodCacheById.delete(item.id);
@@ -1538,9 +1570,9 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
           }
         );
       } else if (mode !== 'direct') {
-        renderPosterWithOverlay(item, customMsg || 'Erro ao reproduzir stream', false);
+        renderPosterWithOverlay(item, customMsg || t('uiPlayerStreamErr', 'Erro ao reproduzir stream'), false);
       } else {
-        renderPosterWithOverlay(item, 'Erro ao carregar vídeo', false);
+        renderPosterWithOverlay(item, t('uiPlayerLoadVideoErr', 'Erro ao carregar vídeo'), false);
       }
     }
   };
@@ -1558,13 +1590,12 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
         data.levels.length > 0 &&
         data.levels.every((lv) => !lv.videoCodec && !lv.width && lv.audioCodec)
       ) {
-        liveStatusEl.textContent = 'Playlist apenas de áudio — clique em Reconectar';
+        liveStatusEl.textContent = t('uiPlayerAudioOnlyReconnect', 'Playlist apenas de áudio — clique em Reconectar');
       }
       if (autoPlay !== false) {
         vid.play().catch(() => {
           if (!vid.muted) {
             vid.muted = true;
-            volSlider.value = '0';
             syncMuteUi();
             vid.play().catch(() => {});
           }
@@ -1589,14 +1620,14 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
         (errDetails === 'manifestLoadError' || errCode === 401 || errCode === 403 || errCode === 404 || errCode === 410)
       ) {
         fallbackTried = true;
-        liveStatusEl.textContent = 'Buscando stream ativo...';
+        liveStatusEl.textContent = t('uiPlayerFindingStream', 'Buscando stream ativo...');
         Promise.resolve(tryFailoverToLiveSubPlaylists?.())
           .then((ok) => {
             if (!ok && data.fatal && !playerDestroyed) {
               const reason = errCode
-                ? `Stream indisponível (HTTP ${errCode}) — reconectar`
+                ? t('uiPlayerStreamHttpErr', 'Stream indisponível (HTTP $1) — reconectar', [String(errCode)])
                 : errDetails
-                  ? `Falha no stream (${errDetails}) — reconectar`
+                  ? t('uiPlayerStreamFail', 'Falha no stream ($1) — reconectar', [errDetails])
                   : '';
               triggerStreamReloadOverlay(reason);
             }
@@ -1625,9 +1656,9 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
             /manifest|level|frag/i.test(errDetails)
           ) {
             nonFatalHttpErrors++;
-            liveStatusEl.textContent = `Erro HTTP ${errCode} ao carregar stream...`;
+            liveStatusEl.textContent = t('uiPlayerHttpLoadingErr', 'Erro HTTP $1 ao carregar stream...', [String(errCode)]);
             if (nonFatalHttpErrors >= 3) {
-              triggerStreamReloadOverlay(`Stream indisponível (HTTP ${errCode}) — reconectar`);
+              triggerStreamReloadOverlay(t('uiPlayerStreamHttpErr', 'Stream indisponível (HTTP $1) — reconectar', [String(errCode)]));
             }
           }
         }
@@ -1646,9 +1677,9 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
         }
       }
       const reason = errCode
-        ? `Stream indisponível (HTTP ${errCode}) — reconectar`
+        ? t('uiPlayerStreamHttpErr', 'Stream indisponível (HTTP $1) — reconectar', [String(errCode)])
         : errDetails
-          ? `Falha no stream (${errDetails}) — reconectar`
+          ? t('uiPlayerStreamFail', 'Falha no stream ($1) — reconectar', [errDetails])
           : '';
       triggerStreamReloadOverlay(reason);
     });
@@ -1658,9 +1689,9 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
     watchdogTimer1 = setTimeout(() => {
       if (firstFrameRendered || playerDestroyed) return;
       if (lastHlsError?.code) {
-        liveStatusEl.textContent = `Erro HTTP ${lastHlsError.code} (${lastHlsError.details || 'rede'})...`;
+        liveStatusEl.textContent = t('uiPlayerHttpLoadingErr', 'Erro HTTP $1 ao carregar stream...', [String(lastHlsError.code)]);
       } else {
-        liveStatusEl.textContent = 'Aguardando vídeo...';
+        liveStatusEl.textContent = t('uiPlayerLoadingStream', 'Carregando stream...');
       }
       try {
         hlsInstance?.startLoad(-1);
@@ -1671,14 +1702,14 @@ export function mountCustomVideoPlayer(item, { videoSrc = '', audioSrc = '', hls
     watchdogTimer2 = setTimeout(() => {
       if (firstFrameRendered || playerDestroyed) return;
       if (vid.readyState >= 2 && vid.videoWidth === 0) {
-        liveStatusEl.textContent = 'Sem trilha de vídeo — clique em Reconectar';
+        liveStatusEl.textContent = t('uiPlayerAudioOnlyReconnect', 'Playlist apenas de áudio — clique em Reconectar');
         return;
       }
       const reason = lastHlsError?.code
-        ? `Falha ao reproduzir (HTTP ${lastHlsError.code}) — reconectar`
+        ? t('uiPlayerStreamHttpErr', 'Stream indisponível (HTTP $1) — reconectar', [String(lastHlsError.code)])
         : lastHlsError?.details
-          ? `Falha ao reproduzir (${lastHlsError.details}) — reconectar`
-          : 'Tempo esgotado ao carregar vídeo — reconectar';
+          ? t('uiPlayerStreamFail', 'Falha no stream ($1) — reconectar', [lastHlsError.details])
+          : t('uiPlayerReconnectInterrupted', 'Conexão interrompida — reconectar');
       triggerStreamReloadOverlay(reason);
     }, 15000);
   }

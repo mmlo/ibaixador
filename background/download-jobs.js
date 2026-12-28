@@ -48,6 +48,7 @@ export function createDownloadJobsManager({
   isAllowedOwnDownloadUrl,
   releaseAuthorizedTempBlob,
   allocateAuthorizedTempBlob,
+  onClipJobSettled = () => {},
 }) {
 function serializeBgJobsForTab(tabId) {
   const jobs = [];
@@ -72,7 +73,7 @@ function serializeBgJobsForTab(tabId) {
       allRunningJobs.push(serialized);
     }
   }
-  const batch = tabId ? activeBgBatchByTab.get(tabId) || null : null;
+  const batch = (tabId ? activeBgBatchByTab.get(tabId) : null) || activeBgBatchByTab.get(0) || null;
   return {
     jobs,
     allRunningJobs,
@@ -233,7 +234,9 @@ async function startBackgroundVodJob(jobType, payload) {
   }
 
   const jobId = `bg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const tabId = await resolveTargetTabId(payload.tabId);
+  const isExplicitlyDetached =
+    Boolean(payload.isolated) || payload.tabId === null || payload.tabId === 0;
+  const tabId = isExplicitlyDetached ? 0 : await resolveTargetTabId(payload.tabId);
   const settings = await getDownloadSettings(payload.settings);
   const canUseOffscreen = Boolean(ext.offscreen?.createDocument);
   const job = {
@@ -259,7 +262,9 @@ async function startBackgroundVodJob(jobType, payload) {
     itemId: reqItemId,
     presetKey: reqPresetKey,
     audioTrackId: reqAudioTrackId,
-    manifestHosts: [...(tabStreamState?.get?.(job.tabId)?.manifestHosts || [])].slice(0, 32),
+    manifestHosts: job.tabId
+      ? [...(tabStreamState?.get?.(job.tabId)?.manifestHosts || [])].slice(0, 32)
+      : [],
     title: job.item?.caption || job.title || job.item?.filename || 'Download',
     status: 'running',
     progress: { percent: 0, loadedBytes: 0, totalBytes: 0 },
@@ -298,6 +303,7 @@ async function startBackgroundVodJob(jobType, payload) {
       const errMsg = String(err?.message || err);
       entry.status = 'error';
       entry.error = errMsg;
+      onClipJobSettled(entry.job, { status: 'error', error: errMsg });
       broadcastBgJobsUpdated(entry.tabId, { kind: 'error', jobId, jobType, itemId: entry.itemId, error: errMsg });
       resolveWaiter({ ok: false, error: errMsg });
       throw err;
@@ -347,7 +353,13 @@ async function startBackgroundVodJob(jobType, payload) {
           {
             signal: entry.controller.signal,
             fetchFn,
-            onHostDiscovered: (discoveredUrl) => ensureRefererRuleForUrl(discoveredUrl, job.pageUrl || ''),
+            onHostDiscovered: (discoveredUrl) => {
+              const host = U.safeParseUrl?.(discoveredUrl)?.hostname?.toLowerCase() || '';
+              if (host && entry.manifestHosts.length < 32 && !entry.manifestHosts.includes(host)) {
+                entry.manifestHosts.push(host);
+              }
+              return ensureRefererRuleForUrl(discoveredUrl, job.pageUrl || '');
+            },
             onProgress,
             canUseCustomDir: false,
           }
@@ -368,7 +380,13 @@ async function startBackgroundVodJob(jobType, payload) {
           {
             signal: entry.controller.signal,
             fetchFn,
-            onHostDiscovered: (discoveredUrl) => ensureRefererRuleForUrl(discoveredUrl, job.pageUrl || ''),
+            onHostDiscovered: (discoveredUrl) => {
+              const host = U.safeParseUrl?.(discoveredUrl)?.hostname?.toLowerCase() || '';
+              if (host && entry.manifestHosts.length < 32 && !entry.manifestHosts.includes(host)) {
+                entry.manifestHosts.push(host);
+              }
+              return ensureRefererRuleForUrl(discoveredUrl, job.pageUrl || '');
+            },
             onProgress,
             canUseCustomDir: false,
           }
@@ -383,6 +401,7 @@ async function startBackgroundVodJob(jobType, payload) {
       entry.relativePath = finalized.relativePath;
       activeBgJobs.delete(jobId);
       syncBgKeepAliveHeartbeat();
+      onClipJobSettled(entry.job, { status: 'done', finalized });
       broadcastBgJobsUpdated(entry.tabId, {
         kind: 'done',
         jobId,
@@ -398,6 +417,7 @@ async function startBackgroundVodJob(jobType, payload) {
       entry.error = errMsg;
       activeBgJobs.delete(jobId);
       syncBgKeepAliveHeartbeat();
+      onClipJobSettled(entry.job, { status: aborted ? 'cancelled' : 'error', error: errMsg });
       broadcastBgJobsUpdated(entry.tabId, {
         kind: aborted ? 'cancelled' : 'error',
         jobId,
@@ -424,7 +444,11 @@ async function performSingleDirectItemDownload(item, { tabId, settings, saveAs }
       item,
       videoId: item.postId || item.videoId || '',
       presetKey: item.presetKey || 'best',
+      variantKey: item.variantKey || '',
+      isDefaultVariant: Boolean(item.isDefaultVariant),
       audioTrackId: item.audioTrackId || '',
+      isDefaultAudio: Boolean(item.isDefaultAudio ?? !item.audioTrackId),
+      audioOnly: Boolean(item.audioOnly),
       settings: { ...settings, saveAs: false },
     });
     return await entry.donePromise;
@@ -437,6 +461,10 @@ async function performSingleDirectItemDownload(item, { tabId, settings, saveAs }
       item,
       hlsUrl: hlsCandidate,
       variantUrl: item.variantUrl || '',
+      variantKey: item.variantKey || '',
+      isDefaultVariant: Boolean(item.isDefaultVariant),
+      audioTrackId: item.audioTrackId || '',
+      isDefaultAudio: Boolean(item.isDefaultAudio ?? !item.audioTrackId),
       audioOnly: Boolean(item.audioOnly),
       pageUrl: item.postUrl || item.pageUrl || '',
       settings: { ...settings, saveAs: false },
@@ -587,6 +615,10 @@ async function performSingleDirectItemDownload(item, { tabId, settings, saveAs }
               .catch(() => null);
         if (directRes?.ok) {
           if (item.id) {
+            const hasVariantMeta =
+              item.variantKey !== undefined ||
+              item.isDefaultVariant !== undefined ||
+              item.audioTrackId !== undefined;
             await recordDownload({
               id: item.id,
               url: rawUrl,
@@ -595,6 +627,14 @@ async function performSingleDirectItemDownload(item, { tabId, settings, saveAs }
               localPath: directRes.relativePath || customSegs.filename,
               downloadId: null,
               downloadedAt: Date.now(),
+              ...(hasVariantMeta
+                ? {
+                    variantKey: item.variantKey || '',
+                    audioTrackId: item.audioTrackId || '',
+                    isDefaultVariant: Boolean(item.isDefaultVariant),
+                    isDefaultAudio: Boolean(item.isDefaultAudio ?? !item.audioTrackId),
+                  }
+                : {}),
             }).catch(() => {});
           }
           return { ok: true, directDisk: true, filename: directRes.relativePath || customSegs.filename };
@@ -623,6 +663,10 @@ async function performSingleDirectItemDownload(item, { tabId, settings, saveAs }
         saveAs: Boolean(saveAs),
       });
   if (item.id) {
+    const hasVariantMeta =
+      item.variantKey !== undefined ||
+      item.isDefaultVariant !== undefined ||
+      item.audioTrackId !== undefined;
     await recordDownload({
       id: item.id,
       url: rawUrl,
@@ -631,6 +675,14 @@ async function performSingleDirectItemDownload(item, { tabId, settings, saveAs }
       localPath: filename,
       downloadId,
       downloadedAt: Date.now(),
+      ...(hasVariantMeta
+        ? {
+            variantKey: item.variantKey || '',
+            audioTrackId: item.audioTrackId || '',
+            isDefaultVariant: Boolean(item.isDefaultVariant),
+            isDefaultAudio: Boolean(item.isDefaultAudio ?? !item.audioTrackId),
+          }
+        : {}),
     }).catch(() => {});
   }
   return { ok: true, downloadId, filename };

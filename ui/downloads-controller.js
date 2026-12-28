@@ -1,6 +1,7 @@
 import { recordDownload, getDownloadMap } from '../shared/favorites-db.js';
 import { ensureDirPermission, downloadUrlToCustomDir, writeBlobToCustomDir } from '../shared/folder-writer.js';
 import { readRecordingAsBlob, deleteRecordingChunks } from '../shared/recording-store.js';
+import { t } from './i18n.js';
 
 export function createDownloadsController(deps) {
   const {
@@ -50,25 +51,27 @@ async function tryWriteToCustomFolder(segs, blobOrUrl, signal, refererUrl = '', 
 
 async function downloadSingleItem(item, btnEl, signal) {
   if (isMseOnlyItem(item)) {
-    showToast('Use o botão "● Gravar" para salvar este vídeo enquanto ele toca na aba.', 'info');
+    showToast(t('uiMseOnlyDlHint', 'Use o botão "● Gravar" para salvar este vídeo enquanto ele toca na aba.'), 'info');
     return false;
   }
   if (getRunningFullBgJobForItem(item.id)) {
     syncLightboxDownloadState();
-    showToast('Este vídeo já está sendo baixado em segundo plano.', 'info');
+    showToast(t('uiAlreadyDownloadingToast', 'Este vídeo já está sendo baixado em segundo plano.'), 'info');
     return false;
   }
   const selMeta = getDownloadSelectionMeta(item);
   const selectedVariant = selMeta.selectedVariant;
   const chosenUrl = getSelectedUrlForItem(item);
   if (!chosenUrl) {
-    showToast('URL da mídia indisponível.', 'error');
+    showToast(t('uiMediaUrlMissing', 'URL da mídia indisponível.'), 'error');
     return false;
   }
 
   if (btnEl) {
     btnEl.disabled = true;
-    btnEl.textContent = selectedVariant?.audioOnly ? 'Extraindo áudio...' : 'Baixando...';
+    btnEl.textContent = selectedVariant?.audioOnly
+      ? t('uiExtractingAudio', 'Extraindo áudio...')
+      : t('uiDownloading', 'Baixando...');
   }
 
   // Request custom folder permission immediately while user activation is active (never prompt inside popup)
@@ -128,13 +131,13 @@ async function downloadSingleItem(item, btnEl, signal) {
     } else if (isYouTubeVodItem(item, selectedVariant)) {
       const vodRes = await resolveYouTubeVodForItem(item);
       if (vodRes?.isLive) {
-        showToast('Este vídeo é uma transmissão ao vivo — use o botão ● Gravar.', 'info');
+        showToast(t('uiYtLiveNoticeToast', 'Este vídeo é uma transmissão ao vivo — use o botão ● Gravar.'), 'info');
         return false;
       }
       if (!vodRes?.ok || !vodRes.info) {
-        const baseErr = vodRes?.error || 'Não foi possível obter os streams deste vídeo.';
+        const baseErr = vodRes?.error || t('uiYtLoadFail', 'Não foi possível obter os streams deste vídeo.');
         if (isActiveSourceTabVideoItem(item)) {
-          throw new Error(`${baseErr} Use ● Trecho ou ✂ Recortar para gravar direto do player da aba.`);
+          throw new Error(t('uiYtTabClipHint', '$1 Use ● Trecho ou ✂ Recortar para gravar direto do player da aba.', [baseErr]));
         }
         throw new Error(baseErr);
       }
@@ -147,6 +150,7 @@ async function downloadSingleItem(item, btnEl, signal) {
       const bgRes = await ext.runtime.sendMessage({
         type: 'START_BG_VOD_DOWNLOAD',
         tabId: item.isFavorite ? null : state.tabId,
+        isolated: Boolean(item.isFavorite),
         videoId: item.postId || vodRes.info.videoId || '',
         presetKey,
         variantKey: ytMeta.variantKey || presetKey,
@@ -170,7 +174,7 @@ async function downloadSingleItem(item, btnEl, signal) {
         waitForCompletion: true,
       });
       if (!bgRes?.ok) {
-        throw new Error(bgRes?.error || 'Falha ao salvar o vídeo baixado.');
+        throw new Error(bgRes?.error || t('uiSaveVideoFail', 'Falha ao salvar o vídeo baixado.'));
       }
       handledByBgJob = true;
       downloadId = bgRes.downloadId ?? null;
@@ -189,15 +193,15 @@ async function downloadSingleItem(item, btnEl, signal) {
           filename: segs.filename,
           tmpId: allocatedTmpId,
         });
-        if (!resp?.ok) throw new Error(resp?.error || 'Não foi possível ler URL blob da página.');
+        if (!resp?.ok) throw new Error(resp?.error || t('uiBlobReadFail', 'Não foi possível ler URL blob da página.'));
         if (resp.tmpRecordingId) {
           if (!allocatedTmpId || resp.tmpRecordingId !== allocatedTmpId) {
-            throw new Error('Identificador de blob temporário inválido.');
+            throw new Error(t('uiBlobInvalidId', 'Identificador de blob temporário inválido.'));
           }
           if (state.customDirHandle && !state.settings.saveAs) {
             const tmpBlob = await readRecordingAsBlob(resp.tmpRecordingId, resp.mimeType || item.mimeType || 'application/octet-stream');
             await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
-            if (!tmpBlob || tmpBlob.size === 0) throw new Error('Arquivo blob temporário vazio.');
+            if (!tmpBlob || tmpBlob.size === 0) throw new Error(t('uiBlobEmpty', 'Arquivo blob temporário vazio.'));
             const customRes = await tryWriteToCustomFolder(segs, tmpBlob, signal);
             if (customRes) {
               recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
@@ -226,7 +230,7 @@ async function downloadSingleItem(item, btnEl, signal) {
             if (!dlRes?.ok) {
               handedOffToExport = false;
               await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
-              throw new Error(dlRes?.error || 'Falha no download.');
+              throw new Error(dlRes?.error || t('uiStartDlFail', 'Falha no download.'));
             }
             downloadId = dlRes.downloadId;
             recordedPath = dlRes.filename;
@@ -243,7 +247,7 @@ async function downloadSingleItem(item, btnEl, signal) {
               settings: state.settings,
               saveAs: state.settings.saveAs,
             });
-            if (!dlRes?.ok) throw new Error(dlRes?.error || 'Falha no download.');
+            if (!dlRes?.ok) throw new Error(dlRes?.error || t('uiStartDlFail', 'Falha no download.'));
             downloadId = dlRes.downloadId;
             recordedPath = dlRes.filename;
           }
@@ -263,6 +267,7 @@ async function downloadSingleItem(item, btnEl, signal) {
       const bgRes = await ext.runtime.sendMessage({
         type: 'START_BG_HLS_DOWNLOAD',
         tabId: item.isFavorite ? null : state.tabId,
+        isolated: Boolean(item.isFavorite),
         hlsUrl: masterUrl,
         variantUrl,
         variantKey: selMeta.variantKey,
@@ -286,7 +291,7 @@ async function downloadSingleItem(item, btnEl, signal) {
         waitForCompletion: true,
       });
       if (!bgRes?.ok) {
-        throw new Error(bgRes?.error || 'Falha no download HLS.');
+        throw new Error(bgRes?.error || t('uiHlsDlFail', 'Falha no download HLS.'));
       }
       handledByBgJob = true;
       downloadId = bgRes.downloadId ?? null;
@@ -296,6 +301,7 @@ async function downloadSingleItem(item, btnEl, signal) {
         type: 'START_BG_MEDIA_CUT_JOB',
         jobType: 'mp4-audio',
         tabId: item.isFavorite ? null : state.tabId,
+        isolated: Boolean(item.isFavorite),
         mediaUrl: chosenUrl,
         audioOnly: true,
         pageUrl: item.postUrl || (item.isFavorite ? '' : state.pageUrl) || '',
@@ -314,7 +320,7 @@ async function downloadSingleItem(item, btnEl, signal) {
         waitForCompletion: true,
       });
       if (!bgRes?.ok) {
-        throw new Error(bgRes?.error || 'Falha ao extrair áudio M4A deste vídeo.');
+        throw new Error(bgRes?.error || t('uiExtractAudioFail', 'Falha ao extrair áudio M4A deste vídeo.'));
       }
       handledByBgJob = true;
       downloadId = bgRes.downloadId ?? null;
@@ -337,7 +343,7 @@ async function downloadSingleItem(item, btnEl, signal) {
           settings: state.settings,
           saveAs: state.settings.saveAs,
         });
-        if (!dlRes?.ok) throw new Error(dlRes?.error || 'Falha ao iniciar download.');
+        if (!dlRes?.ok) throw new Error(dlRes?.error || t('uiStartDlFail', 'Falha ao iniciar download.'));
         downloadId = dlRes.downloadId;
         recordedPath = dlRes.filename;
       }
@@ -366,7 +372,7 @@ async function downloadSingleItem(item, btnEl, signal) {
     if (!isAudioOnlyExtract) {
       state.reDownloadDirtyIds.delete(item.id);
     } else {
-      showToast('Áudio extraído e salvo com sucesso!', 'success');
+      showToast(t('uiAudioExtractedToast', 'Áudio extraído e salvo com sucesso!'), 'success');
     }
     if (btnEl) {
       bindAndSyncDownloadButton(btnEl, {
@@ -376,6 +382,9 @@ async function downloadSingleItem(item, btnEl, signal) {
       });
     }
     updateClearDlHistoryBtn();
+    if (!isAudioOnlyExtract) {
+      renderGallery();
+    }
     syncLightboxDownloadState();
     if (state.favoritesById.has(item.id)) {
       await loadFavoritesAndDownloads();
@@ -400,7 +409,7 @@ async function downloadSingleItem(item, btnEl, signal) {
 async function runBatchDownload(items) {
   const downloadable = items.filter(isBatchDownloadableItem);
   if (downloadable.length === 0) {
-    showToast('Nenhuma mídia pronta para download.', 'error');
+    showToast(t('uiBatchNoMediaToast', 'Nenhuma mídia pronta para download.'), 'error');
     return;
   }
 
@@ -410,7 +419,8 @@ async function runBatchDownload(items) {
   }
 
   const serialized = downloadable.map((it) => {
-    const selectedVariant = getSelectedVariantForItem(it);
+    const selMeta = getDownloadSelectionMeta(it);
+    const selectedVariant = selMeta.selectedVariant || getSelectedVariantForItem(it);
     const chosenUrl = getSelectedUrlForItem(it);
     const masterHls =
       selectedVariant?.hlsMasterUrl ||
@@ -422,8 +432,11 @@ async function runBatchDownload(items) {
       engine: it.engine || '',
       isLiveStream: Boolean(it.isLiveStream),
       url: chosenUrl || it.url || '',
-      hlsUrl: it.hlsUrl || '',
+      hlsUrl: masterHls || it.hlsUrl || '',
       variantUrl,
+      variantKey: selMeta.variantKey || '',
+      isDefaultVariant: Boolean(selMeta.isDefaultVariant),
+      isDefaultAudio: Boolean(selMeta.isDefaultAudio),
       postUrl: it.postUrl || state.pageUrl || '',
       pageUrl: state.pageUrl || it.postUrl || '',
       site: it.site || '',
@@ -435,8 +448,8 @@ async function runBatchDownload(items) {
       sunoClipId: it.sunoClipId || '',
       sunoEncrypted: Boolean(it.sunoEncrypted),
       presetKey: selectedVariant?.preset || selectedVariant?.key || 'best',
-      audioTrackId: getSelectedAudioTrackIdForItem(it),
-      audioOnly: Boolean(selectedVariant?.audioOnly),
+      audioTrackId: selMeta.audioTrackId || getSelectedAudioTrackIdForItem(it),
+      audioOnly: Boolean(selMeta.audioOnly || selectedVariant?.audioOnly),
     };
   });
 
@@ -450,12 +463,12 @@ async function runBatchDownload(items) {
     .catch((err) => ({ ok: false, error: String(err?.message || err) }));
 
   if (!res?.ok) {
-    showToast(res?.error || 'Não foi possível iniciar o download em lote.', 'error');
+    showToast(res?.error || t('uiBatchStartFailToast', 'Não foi possível iniciar o download em lote.'), 'error');
     return;
   }
 
   progressWrap.hidden = false;
-  progressText.textContent = `Baixando 0 de ${serialized.length}...`;
+  progressText.textContent = t('uiProgressDownloading', 'Baixando $1 de $2...', ['0', String(serialized.length)]);
   progressFill.style.width = '0%';
 }
 

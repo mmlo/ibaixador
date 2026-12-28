@@ -336,6 +336,7 @@
 
     // Pass 1: Primary active video on /watch, /shorts, or /live
     if (activeVideoId) {
+      seenVideoIds.add(activeVideoId);
       const isShorts = typeof location !== 'undefined' && location.pathname.startsWith('/shorts/');
       const flexyEl = !isShorts ? document.querySelector?.('ytd-watch-flexy') : null;
       const flexyVideoId = flexyEl?.getAttribute?.('video-id') || '';
@@ -347,7 +348,6 @@
               'ytd-reel-video-renderer[is-active] h2.title',
               'ytd-reel-video-renderer[is-active] yt-shorts-video-title-view-model h2',
               '#shorts-container ytd-reel-video-renderer[is-active] h2',
-              'meta[property="og:title"]',
             ]) || cleanYouTubeTitle(document.title || '')
           : extractDomText([
               'ytd-watch-metadata h1 yt-formatted-string',
@@ -390,7 +390,6 @@
         }
         thumbs.push({ url: `https://i.ytimg.com/vi/${activeVideoId}/hqdefault.jpg`, width: 480, height: 360 });
 
-        seenVideoIds.add(activeVideoId);
         items.push(
           ...buildItemsFromPlayerData(
             {
@@ -404,7 +403,7 @@
               maxHeight: h,
               thumbnails: thumbs,
               thumbSrc: validOgThumb || `https://i.ytimg.com/vi/${activeVideoId}/hqdefault.jpg`,
-              availableHeights: h > 0 ? [h] : [],
+              availableHeights: [],
               source: 'youtube-dom',
             },
             getOrder

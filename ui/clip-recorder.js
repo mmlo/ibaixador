@@ -9,6 +9,7 @@ import {
 import { createTabFallbackFetch, safeMediaFetch, readBytesWithLimit } from '../shared/tab-fetch.js';
 import { extractYouTubeVodId } from '../shared/youtube-vod.js';
 import { extractOrTrimMp4, trimAudioBytes } from '../shared/media-cutter.js';
+import { t } from './i18n.js';
 
 export function createClipRecorderController(deps) {
   const {
@@ -84,33 +85,37 @@ function updateRecordingDomOnly() {
       recBtn.classList.toggle('is-recording', isThis);
       recBtn.disabled = isThis ? rec.status === 'stopping' : active;
       if (isThis) {
-        recBtn.textContent = rec.status === 'stopping' ? 'Finalizando...' : `■ Parar ${timeStr}`;
-        recBtn.title = stats ? `Parar gravação (${stats})` : 'Parar gravação';
+        recBtn.textContent = rec.status === 'stopping'
+          ? t('uiCardBtnFinalizing', 'Finalizando...')
+          : t('uiCardBtnStopTime', '■ Parar $1', [timeStr]);
+        recBtn.title = stats
+          ? t('uiCardBtnStopTitle', 'Parar gravação ($1)', [stats])
+          : t('uiRecBtnStopSave', '■ Parar e salvar');
       } else {
         const cardItem = state.items.find((it) => it.id === cardId);
         const cardIsLive = isLiveStreamItem(cardItem);
         const cardIsClip = recBtn.classList.contains('is-clip');
         const savedClips = cardIsClip && cardItem ? countSavedClipsForItem(cardItem) : 0;
         recBtn.textContent = cardIsLive
-          ? '● Gravar live'
+          ? t('uiCardBtnRecordLive', '● Gravar live')
           : cardIsClip
-            ? (savedClips > 0 ? `● Trecho (${savedClips})` : '● Trecho')
-            : '● Gravar';
+            ? (savedClips > 0 ? t('uiCardBtnClipCount', `● Trecho (${savedClips})`, [String(savedClips)]) : t('uiCardBtnClip', '● Trecho'))
+            : t('uiCardBtnRecord', '● Gravar');
         recBtn.title = active
-          ? 'Já existe uma gravação ativa nesta aba'
+          ? t('uiCardBtnActiveTitle', 'Já existe uma gravação ativa nesta aba')
           : cardIsLive
-            ? 'Gravar transmissão ao vivo'
+            ? t('uiCardBtnRecordLiveTitle', 'Gravar transmissão ao vivo')
             : cardIsClip
-              ? 'Gravar apenas o trecho em reprodução'
-              : 'Gravar em tempo real enquanto o vídeo toca na aba (qualidade original)';
+              ? t('uiCardBtnClipTitle', 'Gravar apenas o trecho em reprodução')
+              : t('uiCardBtnRecordMseTitle', 'Gravar em tempo real enquanto o vídeo toca na aba (qualidade original)');
       }
     }
     const badge = card.querySelector('.card-live-badge');
     if (badge) {
       badge.classList.toggle('is-recording', isThis);
       badge.textContent = isThis
-        ? (rec.status === 'stopping' ? 'SALVANDO' : '● GRAVANDO')
-        : 'AO VIVO';
+        ? (rec.status === 'stopping' ? t('uiCardBadgeSaving', 'SALVANDO') : t('uiCardBadgeRecording', '● GRAVANDO'))
+        : t('uiLiveBadge', 'AO VIVO');
     }
   }
 
@@ -157,8 +162,8 @@ function renderLiveRecordBar() {
 
     const label = document.createElement('strong');
     label.textContent = rec.status === 'stopping'
-      ? (rec.isClip ? 'Salvando trecho...' : 'Finalizando gravação...')
-      : (rec.isClip ? 'Gravando trecho' : 'Gravando live');
+      ? (rec.isClip ? t('uiClipSavingShort', 'Salvando trecho...') : t('uiClipFinalizing', 'Finalizando gravação...'))
+      : (rec.isClip ? t('uiClipRecordingShort', 'Gravando trecho') : t('uiClipRecordingLive', 'Gravando live'));
 
     const stats = document.createElement('span');
     stats.id = 'live-rec-stats';
@@ -169,17 +174,17 @@ function renderLiveRecordBar() {
     engineLabel.className = 'live-record-stats';
     const stopTargetSuffix =
       rec.mode === 'tab-capture' && Number.isFinite(Number(rec.clipEndSec)) && Number(rec.clipEndSec) > 0
-        ? ` • Para em ${U.formatTimecode(Number(rec.clipEndSec), Number(rec.clipEndSec) >= 3600)}`
+        ? t('uiClipStopsAt', ' • Para em $1', [U.formatTimecode(Number(rec.clipEndSec), Number(rec.clipEndSec) >= 3600)])
         : '';
     engineLabel.textContent = rec.directDisk
-      ? `• Salvando direto no disco${stopTargetSuffix}`
+      ? t('uiClipDirectDisk', '• Salvando direto no disco$1', [stopTargetSuffix])
       : rec.mode === 'yt-vod-clip'
-        ? '• Trecho em qualidade original'
+        ? t('uiClipOriginalQual', '• Trecho em qualidade original')
         : rec.mode === 'mse-capture'
-          ? (rec.hasAudioTrack ? '• Qualidade original (Vídeo + Áudio)' : '• Qualidade original')
+          ? (rec.hasAudioTrack ? t('uiClipOrigVideoAudio', '• Qualidade original (Vídeo + Áudio)') : t('uiClipOriginalQual', '• Qualidade original'))
           : rec.mode === 'browser-bg'
-            ? (rec.hasAudioTrack ? '• Vídeo + Áudio' : '• Vídeo')
-            : `${rec.audioOnly ? '• Áudio da aba' : '• Captura da aba'}${stopTargetSuffix}`;
+            ? (rec.hasAudioTrack ? t('uiClipVideoAudio', '• Vídeo + Áudio') : t('uiClipVideoOnly', '• Vídeo'))
+            : `${rec.audioOnly ? t('uiClipTabAudio', '• Áudio da aba$1', [stopTargetSuffix]) : t('uiClipTabCapture', '• Captura da aba$1', [stopTargetSuffix])}`;
 
     meta.append(dot, label, stats, engineLabel);
 
@@ -189,7 +194,9 @@ function renderLiveRecordBar() {
     stopBtn.type = 'button';
     stopBtn.className = 'record-btn is-recording';
     stopBtn.disabled = rec.status === 'stopping';
-    stopBtn.textContent = rec.status === 'stopping' ? 'Salvando...' : '■ Parar e salvar';
+    stopBtn.textContent = rec.status === 'stopping'
+      ? t('uiRecBtnSaving', 'Salvando...')
+      : t('uiRecBtnStopSave', '■ Parar e salvar');
     stopBtn.addEventListener('click', () => stopRecordingStream());
     actions.appendChild(stopBtn);
 
@@ -205,7 +212,9 @@ function renderLiveRecordBar() {
     const text = document.createElement('span');
     const name = rec.filename || rec.relativePath || 'stream.mp4';
     const sizeText = rec.bytesWritten ? ` (${U.formatBytes(rec.bytesWritten)})` : '';
-    text.textContent = `${rec.isClip ? 'Trecho salvo' : 'Gravação salva'}: ${name}${sizeText}`;
+    text.textContent = rec.isClip
+      ? t('uiClipSavedLabel', 'Trecho salvo: $1', [`${name}${sizeText}`])
+      : t('uiClipRecSavedLabel', 'Gravação salva: $1', [`${name}${sizeText}`]);
     meta.appendChild(text);
 
     const actions = document.createElement('div');
@@ -213,7 +222,7 @@ function renderLiveRecordBar() {
     const watchBtn = document.createElement('button');
     watchBtn.type = 'button';
     watchBtn.className = 'primary-btn';
-    watchBtn.textContent = '▶ Assistir agora';
+    watchBtn.textContent = t('uiClipWatchNow', '▶ Assistir agora');
     watchBtn.addEventListener('click', () => {
       openSavedRecordingById(rec.recordingId, rec.filename || '');
     });
@@ -222,7 +231,7 @@ function renderLiveRecordBar() {
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'ghost-btn';
-      openBtn.textContent = 'Mostrar na pasta';
+      openBtn.textContent = t('uiLbShowFolder', 'Mostrar na pasta');
       openBtn.addEventListener('click', () => {
         ext.runtime.sendMessage({ type: 'SHOW_DOWNLOAD_IN_FOLDER', downloadId: rec.downloadId }).catch(() => {});
       });
@@ -232,14 +241,14 @@ function renderLiveRecordBar() {
       const againBtn = document.createElement('button');
       againBtn.type = 'button';
       againBtn.className = `record-btn${rec.isClip ? ' is-vod' : ''}`;
-      againBtn.textContent = rec.isClip ? '● Novo trecho' : '● Gravar novamente';
+      againBtn.textContent = rec.isClip ? t('uiClipNewClip', '● Novo trecho') : t('uiClipRecordAgain', '● Gravar novamente');
       againBtn.addEventListener('click', () => startRecordingStream(primaryStream));
       actions.appendChild(againBtn);
     }
     const dismissBtn = document.createElement('button');
     dismissBtn.type = 'button';
     dismissBtn.className = 'ghost-btn';
-    dismissBtn.textContent = 'Fechar';
+    dismissBtn.textContent = t('uiClose', 'Fechar');
     dismissBtn.addEventListener('click', () => {
       state.recording = null;
       renderLiveRecordBar();
@@ -270,32 +279,32 @@ function renderLiveRecordBar() {
     const dot = document.createElement('span');
     dot.className = 'live-dot';
     dot.setAttribute('aria-hidden', 'true');
-    pill.append(dot, document.createTextNode('AO VIVO'));
+    pill.append(dot, document.createTextNode(t('uiLiveBadge', 'AO VIVO')));
     const title = document.createElement('span');
     title.className = 'live-record-title';
-    title.textContent = primaryStream.caption || state.pageTitle || primaryStream.site || 'Transmissão ao vivo';
+    title.textContent = primaryStream.caption || state.pageTitle || primaryStream.site || t('uiLiveBadge', 'AO VIVO');
     meta.append(pill, title);
 
     recBtn.className = 'record-btn';
-    recBtn.textContent = '● Gravar live';
+    recBtn.textContent = t('uiCardBtnRecordLive', '● Gravar live');
   } else {
     liveRecordBar.classList.add('is-vod');
     const copy = document.createElement('div');
     copy.className = 'live-record-copy';
     const title = document.createElement('span');
     title.className = 'live-record-title';
-    title.textContent = `Vídeo na aba: ${primaryStream.caption || state.pageTitle || primaryStream.site || 'vídeo'}`;
+    title.textContent = t('uiClipTabVideoLabel', 'Vídeo na aba: $1', [primaryStream.caption || state.pageTitle || primaryStream.site || t('uiKindVideo', 'Vídeo')]);
     const hint = document.createElement('span');
     hint.className = 'live-record-hint';
     const isMseOnlyVod = isMseOnlyItem(primaryStream);
     hint.textContent = isMseOnlyVod
-      ? 'Grava em tempo real enquanto o vídeo toca na aba.'
-      : 'Quer salvar só uma parte? Clique em Gravar trecho enquanto o momento toca.';
+      ? t('uiClipMseVodHint', 'Grava em tempo real enquanto o vídeo toca na aba.')
+      : t('uiClipVodPartHint', 'Quer salvar só uma parte? Clique em Gravar trecho enquanto o momento toca.');
     copy.append(title, hint);
     meta.append(copy);
 
     recBtn.className = 'record-btn is-vod';
-    recBtn.textContent = isMseOnlyVod ? '● Gravar vídeo' : '● Gravar trecho';
+    recBtn.textContent = isMseOnlyVod ? t('uiClipRecordVideo', '● Gravar vídeo') : t('uiClipRecordClip', '● Gravar trecho');
   }
 
   recBtn.addEventListener('click', () => startRecordingStream(primaryStream));
@@ -329,9 +338,11 @@ function syncLightboxRecordButton(item) {
       lbLiveBadge.classList.toggle('is-recording', isThisRecording);
       lbLiveBadge.textContent = isThisRecording
         ? (rec.status === 'stopping'
-            ? 'Salvando...'
-            : `${rec.isClip ? '● GRAVANDO TRECHO' : '● GRAVANDO'} • ${formatRecordingStats(rec)}`)
-        : 'AO VIVO';
+            ? t('uiRecBtnSaving', 'Salvando...')
+            : (rec.isClip
+                ? t('uiClipLiveBadgeClipRecording', '● GRAVANDO TRECHO • $1', [formatRecordingStats(rec)])
+                : t('uiClipLiveBadgeRecording', '● GRAVANDO • $1', [formatRecordingStats(rec)])))
+        : t('uiLiveBadge', 'AO VIVO');
     } else {
       lbLiveBadge.hidden = true;
       lbLiveBadge.classList.remove('is-recording');
@@ -348,19 +359,23 @@ function syncLightboxRecordButton(item) {
   if (isThisRecording) {
     lbRecord.disabled = rec.status === 'stopping';
     lbRecord.textContent = rec.status === 'stopping'
-      ? 'Salvando...'
-      : `■ Parar (${formatRecordingStats(rec)})`;
+      ? t('uiRecBtnSaving', 'Salvando...')
+      : t('uiClipStopWithStats', '■ Parar ($1)', [formatRecordingStats(rec)]);
   } else {
     lbRecord.disabled = isRecordingActive(rec);
     if (isLive) {
-      lbRecord.textContent = '● Gravar live';
+      lbRecord.textContent = t('uiCardBtnRecordLive', '● Gravar live');
       lbRecord.title = '';
     } else {
       const savedClips = countSavedClipsForItem(item);
-      lbRecord.textContent = savedClips > 0 ? `● Gravar trecho (${savedClips})` : '● Gravar trecho';
+      lbRecord.textContent = savedClips > 0
+        ? t('uiClipRecordClipCount', '● Gravar trecho ($1)', [String(savedClips)])
+        : t('uiClipRecordClip', '● Gravar trecho');
       lbRecord.title = savedClips > 0
-        ? `${savedClips} ${savedClips === 1 ? 'trecho salvo' : 'trechos salvos'} na aba Gravações — clique para gravar outro trecho`
-        : 'Gravar apenas um trecho enquanto o vídeo toca';
+        ? (savedClips === 1
+            ? t('uiClipRecordClipSavedTitleOne', '1 trecho salvo na aba Gravações — clique para gravar outro trecho')
+            : t('uiClipRecordClipSavedTitleMany', '$1 trechos salvos na aba Gravações — clique para gravar outro trecho', [String(savedClips)]))
+        : t('uiClipRecordClipTitle', 'Gravar apenas um trecho enquanto o vídeo toca');
     }
   }
 }
@@ -368,10 +383,10 @@ function syncLightboxRecordButton(item) {
 async function saveYouTubeVodClip(item, startSec, endSec, btnEl = null, existingRecordingId = '') {
   const vodRes = await resolveYouTubeVodForItem(item);
   if (vodRes?.isLive) {
-    throw new Error('Este vídeo é uma transmissão ao vivo — use Gravar live.');
+    throw new Error(t('uiClipLiveRecordNotice', 'Este vídeo é uma transmissão ao vivo — use Gravar live.'));
   }
   if (!vodRes?.ok || !vodRes.info) {
-    throw new Error(vodRes?.error || 'Não foi possível preparar o recorte deste vídeo.');
+    throw new Error(vodRes?.error || t('uiClipPrepFail', 'Não foi possível preparar o recorte deste vídeo.'));
   }
   const recordingId =
     existingRecordingId || `ytclip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -394,6 +409,7 @@ async function saveYouTubeVodClip(item, startSec, endSec, btnEl = null, existing
     const res = await ext.runtime.sendMessage({
       type: 'START_BG_CLIP_DOWNLOAD',
       tabId: favTabId,
+      isolated: Boolean(item.isFavorite),
       recordingId,
       videoId: item.postId || vodRes.info.videoId || '',
       presetKey,
@@ -450,13 +466,13 @@ function isActiveSourceTabVideoItem(item) {
 
 async function startSynchronizedTabClipRecording(item, startSec, endSec) {
   if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec + 0.4) {
-    throw new Error('Intervalo de recorte inválido (mínimo 0,5s).');
+    throw new Error(t('uiClipInvalidRange', 'Intervalo de recorte inválido (mínimo 0,5s).'));
   }
   if (isRecordingActive(state.recording)) {
-    throw new Error('Já existe uma gravação ativa nesta aba. Pare-a antes de iniciar outra.');
+    throw new Error(t('uiClipActiveExists', 'Já existe uma gravação ativa nesta aba. Pare-a antes de iniciar outra.'));
   }
   if (!isActiveSourceTabVideoItem(item)) {
-    throw new Error('Abra este vídeo na aba e dê play para gravar o trecho pelo player.');
+    throw new Error(t('uiClipOpenTabToClip', 'Abra este vídeo na aba e dê play para gravar o trecho pelo player.'));
   }
 
   const selectedVariant = getSelectedVariantForItem(item);
@@ -496,7 +512,7 @@ async function startSynchronizedTabClipRecording(item, startSec, endSec) {
   }).catch((err) => ({ ok: false, error: String(err?.message || err) }));
 
   if (!res?.ok || !res.recording) {
-    throw new Error(res?.error || 'Não foi possível iniciar a gravação do trecho na aba.');
+    throw new Error(res?.error || t('uiClipStartTabClipFail', 'Não foi possível iniciar a gravação do trecho na aba.'));
   }
 
   state.recording = res.recording;
@@ -691,6 +707,7 @@ async function saveVodVideoClip(item, startSec, endSec, btnEl = null) {
           type: 'START_BG_MEDIA_CUT_JOB',
           jobType: 'hls-clip',
           tabId: cutTabId,
+          isolated: Boolean(item.isFavorite),
           hlsUrl: selectedVariant?.hlsMasterUrl || item.hlsUrl || chosenUrl,
           variantUrl: chosenUrl !== (selectedVariant?.hlsMasterUrl || item.hlsUrl) ? chosenUrl : '',
           pageUrl: cutPageUrl,
@@ -720,6 +737,7 @@ async function saveVodVideoClip(item, startSec, endSec, btnEl = null) {
           type: 'START_BG_MEDIA_CUT_JOB',
           jobType: 'mp4-clip',
           tabId: cutTabId,
+          isolated: Boolean(item.isFavorite),
           mediaUrl: chosenUrl,
           pageUrl: cutPageUrl,
           startSec,
@@ -793,12 +811,12 @@ async function cutAndDownloadAudioClip(item, startSec, endSec, btnEl = null) {
       mimeHint = decrypted.mimeType || mimeHint;
     } else if (item.isSavedRecording) {
       const blob = await resolveRecordingPlaybackBlob(item, { requestPermission: mode !== 'popup' });
-      if (!blob) throw new Error('Arquivo de áudio não encontrado.');
+      if (!blob) throw new Error(t('uiClipAudioMissing', 'Arquivo de áudio não encontrado.'));
       rawBytes = new Uint8Array(await blob.arrayBuffer());
       mimeHint = blob.type || mimeHint;
     } else {
       const targetUrl = getSelectedUrlForItem(item) || item.url || item.mediaUrl || '';
-      if (!targetUrl) throw new Error('URL do áudio indisponível.');
+      if (!targetUrl) throw new Error(t('uiMediaUrlMissing', 'URL do áudio indisponível.'));
       if (targetUrl.startsWith('blob:')) {
         const alloc = await ext.runtime.sendMessage({
           type: 'ALLOCATE_TEMP_BLOB_ID',
@@ -813,19 +831,19 @@ async function cutAndDownloadAudioClip(item, startSec, endSec, btnEl = null) {
             tmpId: allocatedTmpId,
           });
           if (!resp?.ok || (!resp.dataUrl && !resp.tmpRecordingId)) {
-            throw new Error(resp?.error || 'Não foi possível ler o áudio da página.');
+            throw new Error(resp?.error || t('uiBlobReadFail', 'Não foi possível ler o áudio da página.'));
           }
           let blob = null;
           if (resp.tmpRecordingId) {
             if (!allocatedTmpId || resp.tmpRecordingId !== allocatedTmpId) {
-              throw new Error('Identificador de mídia temporária inválido.');
+              throw new Error(t('uiBlobInvalidId', 'Identificador de mídia temporária inválido.'));
             }
             blob = await readRecordingAsBlob(resp.tmpRecordingId, resp.mimeType || mimeHint || 'audio/mpeg');
             await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
           } else {
             blob = dataUrlToBlob(resp.dataUrl);
           }
-          if (!blob || blob.size === 0) throw new Error('Áudio da página vazio.');
+          if (!blob || blob.size === 0) throw new Error(t('uiClipAudioEmpty', 'Áudio da página vazio.'));
           rawBytes = new Uint8Array(await blob.arrayBuffer());
           mimeHint = resp.mimeType || mimeHint;
         } finally {
@@ -848,7 +866,7 @@ async function cutAndDownloadAudioClip(item, startSec, endSec, btnEl = null) {
             })
           : (u, init) => safeMediaFetch(u, init, { allowPrivateNetwork: false });
         const res = await tabFetch(targetUrl, { responseType: 'arraybuffer' });
-        if (!res.ok) throw new Error(`Falha ao baixar áudio para recorte (HTTP ${res.status}).`);
+        if (!res.ok) throw new Error(t('uiClipAudioDownloadFail', 'Falha ao baixar áudio para recorte (HTTP $1).', [String(res.status)]));
         rawBytes = await readBytesWithLimit(res, 64 * 1024 * 1024);
         mimeHint = res.headers?.get?.('content-type') || mimeHint;
       }
@@ -876,7 +894,7 @@ async function cutAndDownloadAudioClip(item, startSec, endSec, btnEl = null) {
 
     const customRes = await tryWriteToCustomFolder(segs, outBlob);
     if (customRes) {
-      showToast(`Trecho de áudio salvo: ${customRes.filename || segs.filename}`, 'success');
+      showToast(t('uiClipAudioSavedToast', 'Trecho de áudio salvo: $1', [customRes.filename || segs.filename]), 'success');
       return { ok: true, filename: customRes.filename || segs.filename };
     }
 
@@ -887,13 +905,13 @@ async function cutAndDownloadAudioClip(item, startSec, endSec, btnEl = null) {
       filename: segs.filename,
       skipRecord: true,
     });
-    showToast(`Trecho de áudio salvo: ${dlRes.filename || segs.filename}`, 'success');
+    showToast(t('uiClipAudioSavedToast', 'Trecho de áudio salvo: $1', [dlRes.filename || segs.filename]), 'success');
     return dlRes;
   } finally {
     if (btnEl) {
       btnEl.disabled = false;
       btnEl.classList.remove('is-progress');
-      btnEl.textContent = prevText || '✂ Baixar trecho';
+      btnEl.textContent = prevText || t('uiLbTrimCutDownload', '✂ Baixar trecho');
     }
   }
 }
@@ -920,11 +938,15 @@ let isStartingRecording = false;
 
 async function startRecordingStream(item) {
   if (!item) return;
+  if (item.isFavorite || item.isSavedRecording) {
+    showToast(t('uiClipUseTrimHint', 'Use "Recortar" (✂) ou abra o vídeo na aba original para gravar.'), 'info');
+    return;
+  }
   if (isRecordingActive(state.recording)) {
     if (isRecordingMatchingItem(state.recording, item)) {
       await stopRecordingStream();
     } else {
-      showToast('Já existe uma gravação ativa nesta aba. Pare-a antes de iniciar outra.', 'error');
+      showToast(t('uiClipActiveExists', 'Já existe uma gravação ativa nesta aba. Pare-a antes de iniciar outra.'), 'error');
     }
     return;
   }
@@ -973,14 +995,14 @@ async function startRecordingStream(item) {
         syncLightboxRecordButton(getCurrentLightboxItem());
         showToast(
           pos.source === 'lightbox'
-            ? 'Gravando trecho do player — clique em "Parar" quando terminar.'
-            : 'Gravando trecho da aba — clique em "Parar e salvar" quando terminar.',
+            ? t('uiClipStartingPlayerToast', 'Gravando trecho do player — clique em "Parar" quando terminar.')
+            : t('uiClipStartingTabToast', 'Gravando trecho da aba — clique em "Parar e salvar" quando terminar.'),
           'success'
         );
         return;
       }
       if (!vodRes?.isLive && !isActiveSourceTabVideoItem(item)) {
-        showToast('Download direto indisponível neste vídeo. Abra-o na aba para gravar pelo player.', 'error');
+        showToast(t('uiClipDirectUnavailable', 'Download direto indisponível neste vídeo. Abra-o na aba para gravar pelo player.'), 'error');
         return;
       }
     }
@@ -990,7 +1012,7 @@ async function startRecordingStream(item) {
       : ((item.url && /\.m3u8(?:[?#]|$)/i.test(item.url)) ? item.url : '');
     const streamUrl = hlsTarget || item.url || item.postUrl || state.pageUrl || '';
     if (!streamUrl) {
-      showToast('URL do stream indisponível para gravação.', 'error');
+      showToast(t('uiClipStreamUrlMissing', 'URL do stream indisponível para gravação.'), 'error');
       return;
     }
 
@@ -1026,7 +1048,7 @@ async function startRecordingStream(item) {
     }).catch((err) => ({ ok: false, error: String(err?.message || err) }));
 
     if (!res?.ok || !res.recording) {
-      showToast(res?.error || 'Não foi possível iniciar a gravação.', 'error');
+      showToast(res?.error || t('uiClipStartFail', 'Não foi possível iniciar a gravação.'), 'error');
       return;
     }
 
@@ -1036,14 +1058,14 @@ async function startRecordingStream(item) {
     syncLightboxRecordButton(getCurrentLightboxItem());
     showToast(
       res.recording.mode === 'mse-capture'
-        ? 'Gravação iniciada em qualidade original (pode fechar o popup).'
+        ? t('uiClipStartedMseToast', 'Gravação iniciada em qualidade original (pode fechar o popup).')
         : res.recording.mode === 'browser-bg'
-          ? 'Gravação iniciada em segundo plano (pode fechar o popup).'
+          ? t('uiClipStartedBgToast', 'Gravação iniciada em segundo plano (pode fechar o popup).')
           : res.recording.muted
-            ? 'Gravando pela aba. Dica: ative o som no player para gravar áudio.'
+            ? t('uiClipStartedMutedToast', 'Gravando pela aba. Dica: ative o som no player para gravar áudio.')
             : res.recording.audioOnly
-              ? 'Gravando áudio direto do player da aba — clique em "Parar e salvar" quando terminar.'
-              : 'Gravando trecho direto do player da aba — clique em "Parar e salvar" quando terminar.',
+              ? t('uiClipStartedAudioToast', 'Gravando áudio direto do player da aba — clique em "Parar e salvar" quando terminar.')
+              : t('uiClipStartedTabToast', 'Gravando trecho direto do player da aba — clique em "Parar e salvar" quando terminar.'),
       'success'
     );
   } finally {
@@ -1082,6 +1104,9 @@ async function stopRecordingStream() {
     syncLightboxRecordButton(getCurrentLightboxItem());
     try {
       const saved = await saveYouTubeVodClip(targetItem, startSec, endSec, null, rec.recordingId);
+      const alreadyNotifiedDone =
+        state.recording?.recordingId === (saved.recordingId || rec.recordingId) &&
+        state.recording?.status === 'done';
       state.recording = {
         ...rec,
         recordingId: saved.recordingId || rec.recordingId,
@@ -1091,23 +1116,35 @@ async function stopRecordingStream() {
         bytesWritten: saved.bytesWritten,
         downloadId: saved.downloadId,
       };
-      ext.runtime.sendMessage({ type: 'BROWSER_RECORDING_STATE', tabId: state.tabId, recording: null }).catch(() => {});
+      if (!alreadyNotifiedDone) {
+        ext.runtime.sendMessage({ type: 'BROWSER_RECORDING_STATE', tabId: state.tabId, recording: null }).catch(() => {});
+      }
       renderLiveRecordBar();
       renderGallery();
       syncLightboxRecordButton(getCurrentLightboxItem());
-      showToast(`Trecho salvo em Gravações: ${saved.filename}`, 'success');
+      if (!alreadyNotifiedDone) {
+        showToast(t('uiLbTrimDoneToast', 'Trecho salvo em Gravações: $1', [saved.filename]), 'success');
+      }
     } catch (err) {
+      const alreadyClearedBySw =
+        !state.recording ||
+        state.recording.recordingId !== rec.recordingId ||
+        state.recording.status === 'error';
       state.recording = null;
-      ext.runtime.sendMessage({ type: 'BROWSER_RECORDING_STATE', tabId: state.tabId, recording: null }).catch(() => {});
+      if (!alreadyClearedBySw) {
+        ext.runtime.sendMessage({ type: 'BROWSER_RECORDING_STATE', tabId: state.tabId, recording: null }).catch(() => {});
+      }
       renderLiveRecordBar();
       renderGallery();
       syncLightboxRecordButton(getCurrentLightboxItem());
-      showToast(String(err?.message || err || 'Falha ao salvar trecho.'), 'error');
+      if (!alreadyClearedBySw) {
+        showToast(String(err?.message || err || t('uiLbTrimCutFail', 'Falha ao salvar trecho.')), 'error');
+      }
     }
     return;
   }
 
-  state.recording = { ...rec, status: 'stopping', stageLabel: 'Finalizando...' };
+  state.recording = { ...rec, status: 'stopping', stageLabel: t('uiCardBtnFinalizing', 'Finalizando...') };
   renderLiveRecordBar();
   syncLightboxRecordButton(getCurrentLightboxItem());
   const res = await ext.runtime.sendMessage({
@@ -1121,7 +1158,7 @@ async function stopRecordingStream() {
       renderGallery();
       syncLightboxRecordButton(getCurrentLightboxItem());
     }
-    showToast(res?.error || 'Não foi possível parar a gravação.', 'error');
+    showToast(res?.error || t('uiClipStopFail', 'Não foi possível parar a gravação.'), 'error');
     loadActiveRecording();
   }
 }

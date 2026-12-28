@@ -110,12 +110,12 @@ function enqueueTabCaptureTask(tabId, fn) {
 }
 
 ext?.runtime?.onConnect?.addListener?.((port) => {
-  if (
-    !port ||
-    port.name !== 'ibx-capture-keepalive' ||
-    (ext.runtime?.id && port.sender?.id !== ext.runtime.id) ||
-    !port.sender?.tab?.id
-  ) {
+  const isTabKeepAlive =
+    port?.name === 'ibx-capture-keepalive' &&
+    (!ext.runtime?.id || port.sender?.id === ext.runtime.id) &&
+    Boolean(port.sender?.tab?.id);
+  const isUiKeepAlive = port?.name === 'ibx-ui-keepalive' && isExtensionUiSender(port.sender);
+  if (!port || (!isTabKeepAlive && !isUiKeepAlive)) {
     try {
       port?.disconnect?.();
     } catch {
@@ -149,6 +149,12 @@ async function ensureFirefoxNativeKeepAlivePort() {
       const openTabs = await ext.tabs.query({ url: ['http://*/*', 'https://*/*'] }).catch(() => []);
       for (const t of openTabs || []) {
         if (t?.id > 0 && !candidateTabIds.includes(t.id)) candidateTabIds.push(t.id);
+      }
+      if (candidateTabIds.length === 0 && typeof ext.runtime?.getURL === 'function') {
+        const extTabs = await ext.tabs.query({ url: ext.runtime.getURL('*') }).catch(() => []);
+        for (const t of extTabs || []) {
+          if (t?.id > 0 && !candidateTabIds.includes(t.id)) candidateTabIds.push(t.id);
+        }
       }
     }
     const now = Date.now();
@@ -648,6 +654,13 @@ function revokeTrackedBlobUrl(downloadId) {
 }
 
 function registerBlobUrlForCleanup(downloadId, blobUrl, tmpId = '') {
+  if (typeof downloadId === 'number' && recentTerminalDownloadIds.has(downloadId)) {
+    recentTerminalDownloadIds.delete(downloadId);
+    try { URL.revokeObjectURL(blobUrl); } catch { /* ignore */ }
+    if (tmpId) deleteRecordingChunks(tmpId).catch(() => {});
+    syncBgKeepAliveHeartbeat();
+    return;
+  }
   const scheduleCheck = () =>
     setTimeout(async () => {
       const current = pendingBlobUrlsByDownloadId.get(downloadId);
@@ -749,6 +762,7 @@ function registerOffscreenBlobTracking(downloadId, blobKey, tmpId = '') {
     recentTerminalDownloadIds.delete(downloadId);
     ext.runtime.sendMessage({ type: 'OFFSCREEN_REVOKE_BLOB', recordingId: blobKey }).catch(() => {});
     if (tmpId) deleteRecordingChunks(tmpId).catch(() => {});
+    scheduleCloseOffscreenDocument(200);
     return;
   }
   pendingOffscreenBlobs.set(downloadId, { blobKey, tmpId });
@@ -1139,6 +1153,7 @@ const recordingMgr = createRecordingManager({
   enterOffscreenOp: () => { inFlightOffscreenOps++; },
   leaveOffscreenOp: () => { inFlightOffscreenOps = Math.max(0, inFlightOffscreenOps - 1); },
   maybeCloseOffscreenDocument,
+  enqueueTabCaptureTask,
 });
 const {
   persistActiveRecordings,
@@ -1152,6 +1167,42 @@ const {
   broadcastRecordingUpdated,
   restoreBadgeForTab,
 } = recordingMgr;
+
+function settleYtVodClipRecording(job, { status = 'done', finalized = null, error = '' } = {}) {
+  if (!job || typeof job !== 'object') return;
+  const isYtClip = job.jobType === 'youtube-clip';
+  const targetRecId = String(job.recordingId || '');
+  if (!isYtClip && !targetRecId) return;
+  let changed = false;
+  for (const [tid, rec] of [...activeRecordingsByTab.entries()]) {
+    if (!rec || rec.mode !== 'yt-vod-clip') continue;
+    const matchesId = Boolean(targetRecId && rec.recordingId === targetRecId);
+    const matchesTabStopping = Boolean(isYtClip && job.tabId && tid === job.tabId && rec.status === 'stopping');
+    if (!matchesId && !matchesTabStopping) continue;
+    activeRecordingsByTab.delete(tid);
+    changed = true;
+    restoreBadgeForTab(tid);
+    if (status === 'done') {
+      broadcastRecordingUpdated(tid, {
+        ...rec,
+        status: 'done',
+        filename: finalized?.filename || '',
+        relativePath: finalized?.relativePath || '',
+        bytesWritten: Number(finalized?.bytesWritten) || 0,
+        downloadId: finalized?.downloadId ?? null,
+      });
+    } else if (status === 'cancelled') {
+      broadcastRecordingUpdated(tid, null);
+    } else {
+      broadcastRecordingUpdated(tid, {
+        ...rec,
+        status: 'error',
+        error: error || 'Falha ao salvar trecho.',
+      });
+    }
+  }
+  if (changed) persistActiveRecordings();
+}
 
 const downloadJobsMgr = createDownloadJobsManager({
   ext,
@@ -1192,6 +1243,7 @@ const downloadJobsMgr = createDownloadJobsManager({
   isAllowedOwnDownloadUrl,
   releaseAuthorizedTempBlob,
   allocateAuthorizedTempBlob,
+  onClipJobSettled: settleYtVodClipRecording,
 });
 const {
   serializeBgJobsForTab,
@@ -1349,16 +1401,38 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false });
         return;
       }
+      const bootNonce =
+        typeof msg.bootNonce === 'string' && /^[0-9a-f]{32}$/.test(msg.bootNonce) ? msg.bootNonce : '';
       let frameSet = injectedMainHookByTab.get(tabId);
       if (!frameSet) {
         frameSet = new Set();
         injectedMainHookByTab.set(tabId, frameSet);
       }
-      if (frameSet.has(frameId)) {
+      if (frameSet.has(frameId) && !msg.force && !bootNonce) {
         sendResponse({ ok: true, alreadyInjected: true });
         return;
       }
       try {
+        if (bootNonce) {
+          await ext.scripting.executeScript({
+            target: { tabId, frameIds: [frameId] },
+            world: 'MAIN',
+            injectImmediately: true,
+            func: (nonce) => {
+              try {
+                Object.defineProperty(window, Symbol.for('__ibx_boot_nonce__'), {
+                  value: nonce,
+                  configurable: true,
+                  enumerable: false,
+                  writable: true,
+                });
+              } catch {
+                window[Symbol.for('__ibx_boot_nonce__')] = nonce;
+              }
+            },
+            args: [bootNonce],
+          });
+        }
         await ext.scripting.executeScript({
           target: { tabId, frameIds: [frameId] },
           files: ['content/page-hook.js'],
@@ -2401,8 +2475,11 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await cancelEntry(activeBgJobs.get(String(msg.jobId)));
       }
       if (msg.cancelBatch) {
-        const tid = msg.tabId ? (Number(msg.tabId) || 0) : ((await resolveTargetTabId(msg.tabId)) || 0);
-        if (tid > 0) {
+        const tid =
+          msg.tabId === 0 || msg.tabId === null
+            ? 0
+            : (msg.tabId ? (Number(msg.tabId) || 0) : ((await resolveTargetTabId(msg.tabId)) || 0));
+        if (tid >= 0) {
           const batch = activeBgBatchByTab.get(tid);
           if (batch) batch.cancelled = true;
           for (const entry of [...activeBgJobs.values()]) {
@@ -2463,6 +2540,7 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             activeBgJobs.delete(entry.jobId);
             persistActiveBgJobs();
             syncBgKeepAliveHeartbeat();
+            settleYtVodClipRecording(entry.job, { status: 'done', finalized });
             broadcastBgJobsUpdated(entry.tabId, {
               kind: 'done',
               jobId: entry.jobId,
@@ -2479,6 +2557,7 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             activeBgJobs.delete(entry.jobId);
             persistActiveBgJobs();
             syncBgKeepAliveHeartbeat();
+            settleYtVodClipRecording(entry.job, { status: 'error', error: errMsg });
             broadcastBgJobsUpdated(entry.tabId, {
               kind: 'error',
               jobId: entry.jobId,
@@ -2499,6 +2578,7 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         activeBgJobs.delete(entry.jobId);
         persistActiveBgJobs();
         syncBgKeepAliveHeartbeat();
+        settleYtVodClipRecording(entry.job, { status: aborted ? 'cancelled' : 'error', error: errMsg });
         broadcastBgJobsUpdated(entry.tabId, {
           kind: aborted ? 'cancelled' : 'error',
           jobId: entry.jobId,
@@ -3401,13 +3481,16 @@ ext.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const rec = msg.recording || null;
       if (rec && isRecordingActiveStatus(rec.status)) {
         const allowedMode = rec.mode === 'yt-vod-clip' ? 'yt-vod-clip' : 'browser';
-        activeRecordingsByTab.set(tabId, { ...rec, mode: allowedMode, updatedAt: Date.now() });
+        const storedRec = { ...rec, mode: allowedMode, updatedAt: Date.now() };
+        activeRecordingsByTab.set(tabId, storedRec);
         persistActiveRecordings();
         updateActionBadge(tabId, []);
+        broadcastRecordingUpdated(tabId, storedRec);
       } else {
         activeRecordingsByTab.delete(tabId);
         persistActiveRecordings();
         restoreBadgeForTab(tabId);
+        broadcastRecordingUpdated(tabId, null);
       }
       sendResponse({ ok: true });
     })();
@@ -3442,13 +3525,20 @@ ext.tabs.onRemoved.addListener((tabId) => {
             activeRec.status = 'stopping';
             activeRecordingsByTab.set(tabId, activeRec);
             persistActiveRecordings();
-            await ext.runtime.sendMessage({
+            const finAck = await ext.runtime.sendMessage({
               type: 'OFFSCREEN_MSE_FINISH',
               tabId,
               recordingId: activeRec.recordingId,
               durationSec: activeRec.durationSec,
               hasAudio: activeRec.hasAudioTrack,
-            }).catch(() => {});
+            }).catch(() => null);
+            if (!finAck?.ok) {
+              activeRecordingsByTab.delete(tabId);
+              persistActiveRecordings();
+              restoreBadgeForTab(tabId);
+              broadcastRecordingUpdated(tabId, { ...activeRec, status: 'error', error: 'Gravação interrompida.' });
+              scheduleCloseOffscreenDocument(200);
+            }
           } else {
             await finalizeBgMseCapture(tabId, activeRec);
           }
@@ -3459,7 +3549,11 @@ ext.tabs.onRemoved.addListener((tabId) => {
           } else {
             const entry = bgMseCapturesByTab.get(tabId);
             bgMseCapturesByTab.delete(tabId);
-            if (entry) await deleteRecordingChunks(entry.recordingId).catch(() => {});
+            if (entry) {
+              entry.failed = true;
+              await entry.chunkChain?.catch?.(() => {});
+              await deleteRecordingChunks(entry.recordingId).catch(() => {});
+            }
           }
           activeRecordingsByTab.delete(tabId);
           persistActiveRecordings();
@@ -3478,7 +3572,7 @@ ext.tabs.onRemoved.addListener((tabId) => {
             activeRec.status = 'stopping';
             activeRecordingsByTab.set(tabId, activeRec);
             persistActiveRecordings();
-            await ext.runtime.sendMessage({
+            const finAck = await ext.runtime.sendMessage({
               type: 'OFFSCREEN_CAPTURE_FINISH',
               tabId,
               recordingId: activeRec.recordingId,
@@ -3486,7 +3580,14 @@ ext.tabs.onRemoved.addListener((tabId) => {
               ext: activeRec.ext,
               mimeType: activeRec.mimeType,
               hasAudio: activeRec.hasAudioTrack,
-            }).catch(() => {});
+            }).catch(() => null);
+            if (!finAck?.ok) {
+              activeRecordingsByTab.delete(tabId);
+              persistActiveRecordings();
+              restoreBadgeForTab(tabId);
+              broadcastRecordingUpdated(tabId, { ...activeRec, status: 'error', error: 'Gravação interrompida.' });
+              scheduleCloseOffscreenDocument(200);
+            }
           } else {
             await finalizeBgTabCapture(tabId, activeRec);
           }
@@ -3497,7 +3598,11 @@ ext.tabs.onRemoved.addListener((tabId) => {
           } else {
             const entry = bgCapturesByTab.get(tabId);
             bgCapturesByTab.delete(tabId);
-            if (entry) await deleteRecordingChunks(entry.recordingId).catch(() => {});
+            if (entry) {
+              entry.failed = true;
+              await entry.chunkChain?.catch?.(() => {});
+              await deleteRecordingChunks(entry.recordingId).catch(() => {});
+            }
           }
           activeRecordingsByTab.delete(tabId);
           persistActiveRecordings();
@@ -3564,7 +3669,7 @@ ext.tabs.onUpdated.addListener((tabId, changeInfo) => {
     const prevCtx = lastContextByTab.get(tabId);
     const curRec = activeRecordingsByTab.get(tabId);
     const recCtxChanged = Boolean(curRec?.pageUrl && U.getContextKey(curRec.pageUrl) !== newCtx);
-    const needsHydratedCheck = !isInitialStateHydrated();
+    const needsHydratedCheck = !initialStateHydrated;
     if ((prevCtx && prevCtx !== newCtx) || recCtxChanged || needsHydratedCheck) {
       if ((prevCtx && prevCtx !== newCtx) || recCtxChanged) {
         clearTabTimers(tabId);
@@ -3585,13 +3690,24 @@ ext.tabs.onUpdated.addListener((tabId, changeInfo) => {
               activeRecordingsByTab.set(tabId, activeRec);
               persistActiveRecordings();
               if (activeRec.backend === 'offscreen') {
-                await ext.runtime.sendMessage({
+                const finAck = await ext.runtime.sendMessage({
                   type: 'OFFSCREEN_MSE_FINISH',
                   tabId,
                   recordingId: activeRec.recordingId,
                   durationSec: activeRec.durationSec,
                   hasAudio: activeRec.hasAudioTrack,
-                }).catch(() => {});
+                }).catch(() => null);
+                if (!finAck?.ok) {
+                  activeRecordingsByTab.delete(tabId);
+                  persistActiveRecordings();
+                  restoreBadgeForTab(tabId);
+                  broadcastRecordingUpdated(tabId, {
+                    ...activeRec,
+                    status: 'error',
+                    error: 'Gravação interrompida pela navegação.',
+                  });
+                  scheduleCloseOffscreenDocument(200);
+                }
               } else {
                 await finalizeBgMseCapture(tabId, activeRec);
               }
@@ -3623,7 +3739,7 @@ ext.tabs.onUpdated.addListener((tabId, changeInfo) => {
               activeRecordingsByTab.set(tabId, activeRec);
               persistActiveRecordings();
               if (activeRec.backend === 'offscreen') {
-                await ext.runtime.sendMessage({
+                const finAck = await ext.runtime.sendMessage({
                   type: 'OFFSCREEN_CAPTURE_FINISH',
                   tabId,
                   recordingId: activeRec.recordingId,
@@ -3631,7 +3747,18 @@ ext.tabs.onUpdated.addListener((tabId, changeInfo) => {
                   ext: activeRec.ext,
                   mimeType: activeRec.mimeType,
                   hasAudio: activeRec.hasAudioTrack,
-                }).catch(() => {});
+                }).catch(() => null);
+                if (!finAck?.ok) {
+                  activeRecordingsByTab.delete(tabId);
+                  persistActiveRecordings();
+                  restoreBadgeForTab(tabId);
+                  broadcastRecordingUpdated(tabId, {
+                    ...activeRec,
+                    status: 'error',
+                    error: 'Gravação interrompida pela navegação.',
+                  });
+                  scheduleCloseOffscreenDocument(200);
+                }
               } else {
                 await finalizeBgTabCapture(tabId, activeRec);
               }
