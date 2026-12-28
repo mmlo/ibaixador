@@ -1,6 +1,6 @@
-# Atualização na Chrome Web Store — iBaixador (`v1.6.4`)
+# Atualização na Chrome Web Store — iBaixador (`v1.6.5`)
 
-- **Console do Desenvolvedor:** https://chrome.google.com/webstore/devconsole/6944e3b3-dd24-4727-abeb-2601b5f32ed0/omnhhjpikolmkjkineepggcepfkcboba/edit
+- **Console do Desenvolvedor:** https://chrome.google.com/webstore/devconsole/<PUBLISHER_UUID>/omnhhjpikolmkjkineepggcepfkcboba/edit
 - **ID da extensão:** `omnhhjpikolmkjkineepggcepfkcboba`
 
 > **Pré-passo (se ainda estiver em `Revisão pendente`):** Clique no menu **`⋮` (Ver mais opções)** no topo direito e selecione **Cancelar análise** (*Cancel review*) para liberar a edição.
@@ -10,7 +10,7 @@
 ## 1. Aba `Pacote`
 
 1. Faça upload do arquivo:
-   `dist/ibaixador-v1.6.4.zip`
+   `dist/ibaixador-v1.6.5.zip`
 2. Os campos **Título do pacote** e **Resumo do pacote** serão atualizados automaticamente a partir do `manifest.json` + `_locales/`:
    - `en`: `iBaixador — Media Gallery & Downloader` / `Browse, preview, bookmark, and batch-download images, GIFs, and videos from web pages, with X.com post capture and site folders.`
    - `pt_BR`: `iBaixador — Galeria & Download de Mídias` / `Liste, visualize, favorite e baixe imagens, GIFs e vídeos de páginas web em lote, com captura de posts no X e pastas por site.`
@@ -30,7 +30,7 @@ Built with first-class support for X.com (Twitter) and Instagram (Reels, carouse
 KEY FEATURES
 • Smart Media Gallery (Popup, Side Panel & Full Tab): View all videos, audio tracks, GIFs, and images from the active page organized by type, with resolution and duration badges.
 • Smart Noise Filtering: Automatically ignores tiny avatars, UI icons, and decorative assets (configurable minimum size, default 150 px).
-• Built-in Lightbox, Music Player & Pro Video Player: Preview images, animated GIFs, audio tracks (album art, equalizer, playback speed, and MP3 clip trimmer), and videos right inside the gallery with timeline scrubbing, skip forward/backward, playback speed, clip trimming, and quality selection.
+• Built-in Lightbox, Music Player & Pro Video Player: Preview images, animated GIFs, audio tracks (album art, equalizer, playback speed, and audio clip trimming), and videos right inside the gallery with timeline scrubbing, skip forward/backward, playback speed, 1-click Audio M4A extraction, audio & video clip trimming, live stream snippet recording, and quality selection — 100% pure-browser with zero external apps.
 • Clean X.com Post Capture (PNG): Capture any post on X.com as a crisp PNG image with one click — directly from the post action bar or from the gallery.
 • Batch Selection & Organized Downloads: Select individual items or download an entire tab at once, track already-downloaded media, and organize files automatically into per-site folders (e.g., Downloads/iBaixador/x/, instagram/, reddit/) or a custom local folder.
 • Multi-Site Favorites Manager: Save favorite media and posts from any website with offline WebP thumbnails, original page links, site icons, collections, custom tags, personal notes, and JSON export/import backup.
@@ -72,7 +72,7 @@ Criado com suporte completo para o X.com (Twitter) e Instagram (Reels, carrossé
 PRINCIPAIS RECURSOS
 • Galeria Inteligente (Popup, Painel Lateral e Tela Cheia): Liste vídeos, faixas de áudio, GIFs e imagens da página atual separados por categoria, com selos de resolução e duração.
 • Filtro Inteligente de Assets: Ignora automaticamente avatares pequenos, ícones de interface e elementos decorativos (tamanho mínimo configurável, padrão 150 px).
-• Visualizador Lightbox, Player de Música e Player de Vídeo Integrados: Visualize imagens, GIFs animados, faixas de áudio (capa do álbum, equalizer, controle de velocidade e recorte em MP3) e vídeos diretamente na galeria com linha do tempo, avançar/voltar segundos, controle de velocidade, recorte de trechos e seleção de qualidade.
+• Visualizador Lightbox, Player de Música e Player de Vídeo Integrados: Visualize imagens, GIFs animados, faixas de áudio (capa do álbum, equalizador, controle de velocidade e recorte de trechos) e vídeos diretamente na galeria com linha do tempo, avançar/voltar segundos, controle de velocidade, extração de áudio M4A em 1 clique, recorte de trechos de áudio e vídeo, gravação de transmissões ao vivo e seleção de qualidade — 100% no navegador, sem programas externos.
 • Captura de Posts do X.com (PNG): Capture qualquer post do X.com em imagem PNG nítida com um clique — direto no botão do post ou pela galeria.
 • Download em Lote e Pastas por Site: Selecione os itens desejados ou baixe a aba inteira de uma vez, marque o que já foi baixado e organize tudo automaticamente por site (ex.: Downloads/iBaixador/x/, instagram/, reddit/) ou em uma pasta personalizada no PC.
 • Favoritos Multi-Site: Salve mídias e links favoritos de qualquer site com miniatura offline em WebP, link original da página, ícone do site, coleções, tags personalizadas, anotações e backup/restauração em JSON.
@@ -100,11 +100,46 @@ DESENVOLVEDOR E SUPORTE
 
 ## 3. Aba `Privacidade`
 
-Atualizar os 3 campos que citavam o nome anterior:
+Atualizar os campos de privacidade:
 
 - **Descrição do único propósito\*:**
 ```text
 iBaixador inspects the active web page to display its images, GIFs, and videos in an organized gallery, allowing users to preview media, capture X.com posts as PNG images, bookmark favorites locally, and download selected files into site-organized folders.
+```
+
+- **Justificativa `tabs`:**
+```text
+Used to query the active tab metadata, open the full-tab gallery view, and capture visible regions when the user triggers 1-click X.com post PNG capture.
+```
+
+- **Justificativa `downloads`:**
+```text
+Saves user-selected media files and recordings into site-organized subfolders under the browser Downloads directory.
+```
+
+- **Justificativa `scripting`:**
+```text
+Injects the extension content scripts into already-open tabs when the user opens the gallery before refreshing the page.
+```
+
+- **Justificativa `storage`:**
+```text
+Persists user preferences, folder organization options, and UI filter settings locally on the device.
+```
+
+- **Justificativa `unlimitedStorage`:**
+```text
+Allows storing local IndexedDB favorites with offline WebP thumbnails and temporary recorded stream chunks without premature browser eviction.
+```
+
+- **Justificativa `clipboardWrite`:**
+```text
+Copies captured X.com post PNG images or media URLs to the clipboard when explicitly clicked by the user.
+```
+
+- **Justificativa `favicon`:**
+```text
+Displays cached fallback website icons for bookmarks and source tabs when a site icon is unavailable. Static site icons also load from the public Homarr Dashboard Icons CDN (https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/) with local SVG fallbacks under icons/sites/.
 ```
 
 - **Justificativa `sidePanel`:**
@@ -112,12 +147,27 @@ iBaixador inspects the active web page to display its images, GIFs, and videos i
 Allows users to open the iBaixador gallery docked in Chrome's Side Panel alongside the web page they are browsing.
 ```
 
+- **Justificativa `offscreen`:**
+```text
+Required in Manifest V3 to create Blob URLs and assemble user-initiated HLS/MP4 media downloads and live recordings in the background even after the extension popup closes, without relying on any external server or native companion app.
+```
+
+- **Justificativa `webRequest`:**
+```text
+Used strictly in read-only observation mode on the active tab to detect HTML5 video, audio, and HLS (.m3u8) media URLs loaded by the page so they can be listed in the gallery for user preview and download.
+```
+
+- **Justificativa `declarativeNetRequestWithHostAccess`:**
+```text
+Applies session-scoped private-network block rules for extension-initiated fetches and attaches temporary session request headers (Referer, Origin, and User-Agent) scoped strictly to the extension's own initiator for loading media thumbnails, gallery previews, and user-initiated downloads on hosts/CDNs that check request headers.
+```
+
 - **Justificativa `Permissão do host`:**
 ```text
 iBaixador is a universal page media gallery and bookmarking tool that works on any website the user visits. Host access is required to scan DOM media elements on the user's current page, fetch thumbnails/media with proper referrer headers for preview and download, and capture X.com posts.
 ```
 
-*(Manter todas as demais justificativas de permissão e os 3 checkboxes de conformidade sem coleta de dados.)*
+*(Manter os 3 checkboxes de conformidade sem coleta de dados marcados.)*
 
 ---
 

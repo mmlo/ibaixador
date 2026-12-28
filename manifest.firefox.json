@@ -3,7 +3,7 @@
   "default_locale": "en",
   "name": "__MSG_extName__",
   "short_name": "__MSG_extShortName__",
-  "version": "1.6.4.1",
+  "version": "1.6.5",
   "description": "__MSG_extDescription__",
   "homepage_url": "https://t.me/iBaixadorBOT",
   "browser_specific_settings": {
@@ -22,7 +22,6 @@
     "128": "icons/icon128.png"
   },
   "permissions": [
-    "activeTab",
     "tabs",
     "downloads",
     "scripting",
@@ -70,15 +69,39 @@
       "js": [
         "shared/browser-compat.js",
         "shared/site-registry.js",
-        "shared/media-utils.js",
+        "shared/media-utils.js"
+      ],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    },
+    {
+      "matches": ["*://x.com/*", "*://*.x.com/*", "*://twitter.com/*", "*://*.twitter.com/*"],
+      "js": [
         "content/adapters/x-adapter.js",
+        "content/x-post-capture.js"
+      ],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    },
+    {
+      "matches": ["*://instagram.com/*", "*://*.instagram.com/*", "*://instagr.am/*", "*://*.instagr.am/*"],
+      "js": ["content/adapters/instagram-adapter.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    },
+    {
+      "matches": ["*://suno.com/*", "*://*.suno.com/*", "*://suno.ai/*", "*://*.suno.ai/*"],
+      "js": ["content/adapters/suno-adapter.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": [
         "content/adapters/youtube-adapter.js",
         "content/adapters/xvideos-adapter.js",
-        "content/adapters/instagram-adapter.js",
-        "content/adapters/suno-adapter.js",
         "content/adapters/universal-video-adapter.js",
         "content/adapters/generic-adapter.js",
-        "content/x-post-capture.js",
         "content/media-detector.js"
       ],
       "run_at": "document_start",
@@ -92,5 +115,8 @@
       },
       "description": "__MSG_cmdOpenGallery__"
     }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none';"
   }
 }

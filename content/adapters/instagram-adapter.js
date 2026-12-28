@@ -2,7 +2,11 @@
   'use strict';
 
   const U = root.IBaixadorUtils;
-  const STANDARD_QUALITIES = [2160, 1440, 1080, 720, 480, 360];
+  const RESERVED_ROUTE_SEGMENTS = new Set([
+    'explore', 'accounts', 'direct', 'stories', 'audio', 'reels', 'reel', 'p', 'tv',
+    'api', 'graphql', 'ajax', 'static', 'about', 'legal', 'developer', 'privacy',
+    'terms', 'nametag', 'directory', 'challenge', 'oauth', 'session', 'your_activity',
+  ]);
 
   function isInstagramHost(hostname) {
     return U.isInstagramHostname(hostname || (typeof location !== 'undefined' ? location.hostname : ''));
@@ -49,12 +53,7 @@
         pageUrl: u.href,
       };
     }
-    const reserved = new Set([
-      'explore', 'accounts', 'direct', 'stories', 'audio', 'reels', 'reel', 'p', 'tv',
-      'api', 'graphql', 'ajax', 'static', 'about', 'legal', 'developer', 'privacy',
-      'terms', 'nametag', 'directory', 'challenge', 'oauth', 'session', 'your_activity',
-    ]);
-    if (first && !reserved.has(first)) {
+    if (first && !RESERVED_ROUTE_SEGMENTS.has(first)) {
       return {
         mode: 'profile',
         activeShortcode: '',
@@ -65,7 +64,14 @@
     return { mode: 'feed', activeShortcode: '', profileUser: '', pageUrl: u.href };
   }
 
-  function buildIgCanonicalPostUrl(shortcode, productType, author) {
+  function buildIgCanonicalPostUrl(shortcode, productType, author, pk) {
+    if (productType === 'story' || (!shortcode && pk)) {
+      const userSeg = author || 'stories';
+      const storyId = pk || shortcode;
+      return storyId
+        ? `https://www.instagram.com/stories/${userSeg}/${storyId}/`
+        : `https://www.instagram.com/stories/${userSeg}/`;
+    }
     if (shortcode) {
       if (productType === 'clips') return `https://www.instagram.com/reel/${shortcode}/`;
       return `https://www.instagram.com/p/${shortcode}/`;
@@ -74,63 +80,8 @@
     return typeof location !== 'undefined' ? location.href : 'https://www.instagram.com/';
   }
 
-  function buildIgYtDlpPresets(canonicalUrl, width, height) {
-    const w = Number(width) || 0;
-    const h = Number(height) || 0;
-    const shortSide = w > 0 && h > 0 ? Math.min(w, h) : (h || w || 0);
-    const isPortrait = h > w && w > 0;
-    const variants = [];
-
-    if (shortSide > 0) {
-      const tiers = STANDARD_QUALITIES.filter((q) => q <= shortSide);
-      const list = tiers.length ? tiers : [shortSide];
-      list.forEach((q, idx) => {
-        // Keep vertical aspect ratio so yt-dlp's [height<=N] selector never drops 1080x1920 down to 720p
-        const targetH = idx === 0 && h > 0
-          ? h
-          : isPortrait
-            ? Math.round((q * h) / w)
-            : q;
-        const targetW = idx === 0 && w > 0
-          ? w
-          : isPortrait
-            ? q
-            : (w > 0 && h > 0 ? Math.round((q * w) / h) : Math.round((q * 16) / 9));
-        const prefix = q >= 2160 ? `${q}p 4K MP4` : q >= 1440 ? `${q}p 2K MP4` : `${q}p MP4`;
-        variants.push({
-          key: `h${targetH}`,
-          preset: `h${targetH}`,
-          url: canonicalUrl,
-          engine: 'yt-dlp',
-          height: targetH,
-          width: targetW,
-          audioOnly: false,
-          ext: 'mp4',
-          label: idx === 0 ? `${prefix} (Melhor)` : prefix,
-        });
-      });
-    } else {
-      variants.push(
-        { key: 'best', preset: 'best', url: canonicalUrl, engine: 'yt-dlp', height: 0, width: 0, audioOnly: false, ext: 'mp4', label: 'Melhor qualidade (MP4)' },
-        { key: 'h1080', preset: 'h1080', url: canonicalUrl, engine: 'yt-dlp', height: 1080, width: 1080, audioOnly: false, ext: 'mp4', label: '1080p MP4' },
-        { key: 'h720', preset: 'h720', url: canonicalUrl, engine: 'yt-dlp', height: 720, width: 720, audioOnly: false, ext: 'mp4', label: '720p MP4' },
-        { key: 'h480', preset: 'h480', url: canonicalUrl, engine: 'yt-dlp', height: 480, width: 480, audioOnly: false, ext: 'mp4', label: '480p MP4' }
-      );
-    }
-
-    variants.push({
-      key: 'audio-mp3',
-      preset: 'audio-mp3',
-      url: canonicalUrl,
-      engine: 'yt-dlp',
-      height: 0,
-      width: 0,
-      audioOnly: true,
-      ext: 'mp3',
-      label: 'Áudio MP3',
-    });
-
-    return variants;
+  function buildIgMsePresets() {
+    return [];
   }
 
   function buildIgFilename(author, idPart, ext, width, height, slideIndex) {
@@ -197,35 +148,6 @@
         };
       });
 
-      if (hasDashManifest && postUrl && shortcode) {
-        const shortOrig = w > 0 && h > 0 ? Math.min(w, h) : h;
-        const shortDirect = bestDirect.width > 0 && bestDirect.height > 0 ? Math.min(bestDirect.width, bestDirect.height) : 0;
-        if (shortOrig > shortDirect) {
-          variants.push({
-            key: 'ig-best-ytdlp',
-            preset: 'best',
-            url: postUrl,
-            engine: 'yt-dlp',
-            width: w,
-            height: h,
-            audioOnly: false,
-            ext: 'mp4',
-            label: `${shortOrig}p MP4 (Motor Local)`,
-          });
-        }
-        variants.push({
-          key: 'audio-mp3',
-          preset: 'audio-mp3',
-          url: postUrl,
-          engine: 'yt-dlp',
-          width: 0,
-          height: 0,
-          audioOnly: true,
-          ext: 'mp3',
-          label: 'Áudio MP3',
-        });
-      }
-
       return {
         id,
         kind: 'video',
@@ -256,12 +178,12 @@
       };
     }
 
-    // DASH-only / yt-dlp video (needs canonical postUrl)
-    if (!postUrl || !shortcode) return null;
+    // DASH-only video (capture via MSE in browser)
+    if (!postUrl || (!shortcode && !pk)) return null;
     return {
       id,
       kind: 'video',
-      engine: 'yt-dlp',
+      engine: 'mse',
       isPrimaryVideo: Boolean(isPrimaryVideo),
       url: postUrl,
       previewUrl: posterUrl,
@@ -272,7 +194,7 @@
       width: w,
       height: h,
       durationMs: Number(durationMs) || 0,
-      variants: buildIgYtDlpPresets(postUrl, w, h),
+      variants: buildIgMsePresets(),
       source: source || 'ig-graphql',
       site: 'instagram.com',
       author: author || '',
@@ -350,7 +272,7 @@
     if (!postKey) return [];
 
     // Strict route filtering so related grids ("More posts from ...") or background feeds don't pollute /p/<id>/
-    if (routeCtx.mode === 'post' && routeCtx.activeShortcode && shortcode && shortcode !== routeCtx.activeShortcode) {
+    if (routeCtx.mode === 'post' && routeCtx.activeShortcode && (!shortcode || shortcode !== routeCtx.activeShortcode)) {
       return [];
     }
     if (routeCtx.mode === 'profile' && routeCtx.profileUser && record.author) {
@@ -361,19 +283,62 @@
         return [];
       }
     }
+    if (routeCtx.mode === 'story' && routeCtx.profileUser && record.author) {
+      if (record.author.toLowerCase() !== routeCtx.profileUser.toLowerCase()) {
+        return [];
+      }
+    }
 
     const author = String(record.author || routeCtx.profileUser || '').trim();
     const authorName = String(record.authorName || '').trim();
     const caption = String(record.caption || '').trim();
-    const postUrl = buildIgCanonicalPostUrl(shortcode, record.productType, author);
+    const effectiveProductType = record.productType || (routeCtx.mode === 'story' ? 'story' : '');
+    const postUrl = buildIgCanonicalPostUrl(shortcode, effectiveProductType, author, pk);
     const isPrimary = Boolean(
       (routeCtx.mode === 'post' && shortcode && shortcode === routeCtx.activeShortcode) ||
-      (routeCtx.mode === 'reels' && shortcode && shortcode === routeCtx.activeShortcode)
+      (routeCtx.mode === 'reels' && shortcode && shortcode === routeCtx.activeShortcode) ||
+      (routeCtx.mode === 'story' &&
+        (!routeCtx.activeShortcode ||
+          pk === routeCtx.activeShortcode ||
+          shortcode === routeCtx.activeShortcode))
     );
 
     const out = [];
-    const slides = Array.isArray(record.carousel) ? record.carousel : [];
+    const rawSlides = Array.isArray(record.carousel) ? record.carousel : [];
+    const slides = [];
+    const seenSlideKeys = new Set();
+    for (const sl of rawSlides) {
+      if (!sl || typeof sl !== 'object') continue;
+      const slideKey =
+        (sl.pk ? `pk:${sl.pk}` : '') ||
+        (sl.videos?.[0]?.url ? `v:${U.normalizeUrlKey(sl.videos[0].url)}` : '') ||
+        (sl.images?.[0]?.url ? `i:${U.normalizeUrlKey(sl.images[0].url)}` : '');
+      if (slideKey && seenSlideKeys.has(slideKey)) continue;
+      if (slideKey) seenSlideKeys.add(slideKey);
+      slides.push(sl);
+    }
     if (slides.length > 0) {
+      let activeImgIndex = 0;
+      try {
+        const parsedRoute = U.safeParseUrl(routeCtx.pageUrl || '');
+        const rawIdx = Number(parsedRoute?.searchParams?.get('img_index') || 0);
+        if (Number.isInteger(rawIdx) && rawIdx >= 1 && rawIdx <= slides.length) {
+          activeImgIndex = rawIdx;
+        }
+      } catch {
+        // ignore
+      }
+      const videoSlideIndices = [];
+      slides.forEach((sl, i) => {
+        if (sl.mediaType === 2 || (sl.videos?.length || 0) > 0 || sl.hasDashManifest) {
+          videoSlideIndices.push(i + 1);
+        }
+      });
+      const primarySlideIndex =
+        activeImgIndex > 0
+          ? activeImgIndex
+          : (videoSlideIndices.length === 1 ? videoSlideIndices[0] : 0);
+
       slides.forEach((slide, idx) => {
         const slideIdx = idx + 1;
         const total = slides.length;
@@ -396,7 +361,7 @@
             images: slide.images,
             videos: slide.videos,
             hasDashManifest: slide.hasDashManifest,
-            isPrimaryVideo: false,
+            isPrimaryVideo: Boolean(isPrimary && primarySlideIndex === slideIdx),
             source: record.source,
             orderIndex: getOrder(),
             slideIndex: slideIdx,
@@ -485,15 +450,19 @@
       if (!parsed) continue;
       const info = U.extractInstagramPostInfo(parsed.href);
       if (info && info.shortcode && info.routeKind !== 'story') {
-        out.shortcode = info.shortcode;
-        out.postUrl = info.canonicalUrl;
+        if (!out.shortcode) {
+          out.shortcode = info.shortcode;
+          out.postUrl = info.canonicalUrl;
+        }
         if (info.author && !out.author) out.author = info.author;
-        break;
+        if (out.shortcode && out.author) break;
+        continue;
       }
       if (!out.author) {
         const segs = parsed.pathname.split('/').filter(Boolean);
-        if (segs.length === 1 && !['explore', 'accounts', 'direct', 'reels', 'stories'].includes(segs[0].toLowerCase())) {
+        if (segs.length === 1 && !RESERVED_ROUTE_SEGMENTS.has(segs[0].toLowerCase())) {
           out.author = segs[0];
+          if (out.shortcode) break;
         }
       }
     }
@@ -616,9 +585,14 @@
 
     // 1. Videos in active scope (Feed articles, Modal dialog, Reels viewport, Post page)
     const rawVideos = [...(scopeRoot.querySelectorAll?.('video') || [])];
+    const bestReelVideo = routeCtx.mode === 'reels' ? pickBestViewportVideo(rawVideos) : null;
+    const bestPostVideo = routeCtx.mode === 'post' ? pickBestViewportVideo(rawVideos) : null;
     const videos = routeCtx.mode === 'reels'
-      ? (pickBestViewportVideo(rawVideos) ? [pickBestViewportVideo(rawVideos)] : [])
-      : rawVideos;
+      ? (bestReelVideo ? [bestReelVideo] : [])
+      : (routeCtx.mode === 'post' && bestPostVideo
+          ? [bestPostVideo, ...rawVideos.filter((v) => v !== bestPostVideo)]
+          : rawVideos);
+    const seenDomVideoShortcodes = new Set();
     for (const video of videos) {
       const article = video.closest?.('article, [role="dialog"]');
       const wrapper = findVideoWrapper(video);
@@ -648,14 +622,18 @@
         // Never emit a broken root-URL item on the feed
         continue;
       }
+      if (shortcode && seenDomVideoShortcodes.has(shortcode)) {
+        continue;
+      }
 
       if (shortcode && knownVideoShortcodes.has(shortcode)) {
-        // GraphQL already emitted full metadata for this video; skip DOM overwrite unless adding poster
-        if (validPoster) {
+        // GraphQL already emitted full metadata for this video; skip DOM overwrite unless patching existing single-video poster
+        if (validPoster && existingMediaMap?.has?.(`ig:video:${shortcode}`)) {
+          seenDomVideoShortcodes.add(shortcode);
           items.push({
             id: `ig:video:${shortcode}`,
             kind: 'video',
-            engine: 'yt-dlp',
+            engine: 'mse',
             url: postInfo.postUrl || buildIgCanonicalPostUrl(shortcode, routeCtx.mode === 'reels' ? 'clips' : '', postInfo.author),
             previewUrl: validPoster,
             posterUrl: validPoster,
@@ -683,6 +661,8 @@
         continue;
       }
 
+      if (shortcode) seenDomVideoShortcodes.add(shortcode);
+
       const canonicalUrl = shortcode
         ? (postInfo.postUrl || buildIgCanonicalPostUrl(shortcode, routeCtx.mode === 'reels' ? 'clips' : '', postInfo.author))
         : validDirect;
@@ -692,7 +672,7 @@
           id: shortcode ? `ig:video:${shortcode}` : U.normalizeUrlKey(validDirect),
           kind: 'video',
           engine: '',
-          isPrimaryVideo: routeCtx.mode === 'post' || (routeCtx.mode === 'reels' && shortcode === routeCtx.activeShortcode),
+          isPrimaryVideo: (routeCtx.mode === 'post' && video === bestPostVideo) || (routeCtx.mode === 'reels' && shortcode === routeCtx.activeShortcode),
           url: validDirect,
           previewUrl: validPoster,
           posterUrl: validPoster,
@@ -720,8 +700,8 @@
         items.push({
           id: `ig:video:${shortcode}`,
           kind: 'video',
-          engine: 'yt-dlp',
-          isPrimaryVideo: routeCtx.mode === 'post' || (routeCtx.mode === 'reels' && shortcode === routeCtx.activeShortcode),
+          engine: 'mse',
+          isPrimaryVideo: (routeCtx.mode === 'post' && video === bestPostVideo) || (routeCtx.mode === 'reels' && shortcode === routeCtx.activeShortcode),
           url: canonicalUrl,
           previewUrl: validPoster,
           posterUrl: validPoster,
@@ -731,7 +711,7 @@
           width: w,
           height: h,
           durationMs: durMs,
-          variants: buildIgYtDlpPresets(canonicalUrl, w, h),
+          variants: buildIgMsePresets(),
           source: 'ig-dom',
           site: 'instagram.com',
           author: postInfo.author || '',
@@ -781,7 +761,7 @@
           items.push({
             id: `ig:video:${info.shortcode}`,
             kind: 'video',
-            engine: 'yt-dlp',
+            engine: 'mse',
             isPrimaryVideo: false,
             url: info.canonicalUrl,
             previewUrl: cover.url,
@@ -792,7 +772,7 @@
             width: cover.width,
             height: cover.height,
             durationMs: 0,
-            variants: buildIgYtDlpPresets(info.canonicalUrl, cover.width, cover.height),
+            variants: buildIgMsePresets(),
             source: 'ig-grid',
             site: 'instagram.com',
             author: cardAuthor,
@@ -907,7 +887,8 @@
   root.IBaixadorInstagramAdapter = {
     isInstagramHost,
     getActiveRouteContext,
-    buildIgYtDlpPresets,
+    extractPostInfoFromDomContainer,
+    buildIgMsePresets,
     normalizePostRecord,
     scanDom,
   };

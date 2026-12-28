@@ -1,7 +1,9 @@
 dist/
-helper/__pycache__/
+videos-demo/
+**/__pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
 store-assets/cws-*.png
 .env
+.env.*

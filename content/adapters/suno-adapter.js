@@ -7,6 +7,14 @@
     return U.isSunoHostname(hostname || (typeof location !== 'undefined' ? location.hostname : ''));
   }
 
+  const PROTECTED_HOSTS = [
+    'd2lwuy8qc234o3.cloudfront.net',
+    'cdn1.suno.ai',
+    'cdn2.suno.ai',
+    'cdn-o.suno.ai',
+    'cdn-o.suno.com',
+  ];
+
   function isUnencryptedSunoAudioUrl(urlString) {
     if (!urlString || typeof urlString !== 'string') return false;
     const u = U.safeParseUrl(urlString);
@@ -14,9 +22,12 @@
     if (U.isIgnoredMediaUrl(u.href)) return false;
     const host = u.hostname.toLowerCase();
     const path = u.pathname.toLowerCase();
-    if (host.includes('suno.com') && path.includes('/api/forbidden')) return false;
+    if (U.matchesDomain(host, 'suno.com') && path.includes('/api/forbidden')) return false;
     if (host === 'd2lwuy8qc234o3.cloudfront.net' && path.startsWith('/1/clip/')) return false;
-    return true;
+    if (U.matchesDomain(host, 'cdn-o.suno.ai') || U.matchesDomain(host, 'cdn-o.suno.com')) return false;
+    if (/\.(?:mp3|m4a|wav|ogg|opus|flac|aac|mp4|webm)$/i.test(path)) return true;
+    const classified = U.classifyMediaUrl(u.href);
+    return classified === 'audio' || classified === 'video';
   }
 
   function isProtectedSunoAudioUrl(urlString) {
@@ -24,8 +35,9 @@
     if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return false;
     const host = u.hostname.toLowerCase();
     const path = u.pathname.toLowerCase();
-    if (host.endsWith('suno.com') && path.includes('/api/forbidden')) return true;
-    return host === 'd2lwuy8qc234o3.cloudfront.net' && path.startsWith('/1/clip/');
+    if (U.matchesDomain(host, 'suno.com') && path.includes('/api/forbidden')) return true;
+    if (host === 'd2lwuy8qc234o3.cloudfront.net' && path.startsWith('/1/clip/')) return true;
+    return PROTECTED_HOSTS.some((h) => U.matchesDomain(host, h)) && /\.(?:m4a|mp3)(?:[?#]|$)/i.test(path);
   }
 
   // Suno ships AES-CTR encrypted m4a/mp3 for most clips; the player unwraps the
@@ -86,7 +98,7 @@
       return { items: [], protectedDetected: false };
     }
 
-    const id = String(clip.id);
+    const id = String(clip.id).toLowerCase();
     const title = String(clip.title || '').trim() || `Suno_${id.slice(0, 8)}`;
     const author = String(clip.author || '').trim();
     const authorName = String(clip.authorName || '').trim();
@@ -121,38 +133,8 @@
     }
 
     const items = [];
-    if (audioUrl) {
-      const ext = U.getExtensionFromUrlOrMime(audioUrl, audioMime) || 'mp3';
-      items.push({
-        id: `suno:audio:${id}`,
-        kind: 'audio',
-        url: audioUrl,
-        previewUrl: posterUrl,
-        posterUrl,
-        hlsUrl: '',
-        mimeType: audioMime || (ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg'),
-        ext,
-        width: 0,
-        height: 0,
-        durationMs,
-        variants: [{ url: audioUrl, label: ext.toUpperCase(), mimeType: audioMime || 'audio/mpeg' }],
-        source: clip.source || 'suno-api',
-        site: 'suno.com',
-        author,
-        authorName,
-        tags,
-        postId: id,
-        postUrl,
-        caption: title,
-        filename: buildSunoFilename(title, id, ext),
-        needsResolve: false,
-        isAuxiliary: false,
-        orderIndex: getOrder(),
-        discoveredAt: Date.now(),
-      });
-    } else if (protectedDetected) {
-      // Only DRM/encrypted audio available: expose the track anyway and let the
-      // service worker decrypt it through /api/mango/rights on demand.
+    if (protectedDetected) {
+      // Protected audio source detected: collect available sources for the audio pipeline.
       const sources = collectProtectedAudioSources(clip, id);
       if (sources.length > 0) {
         const primary = sources[0];
@@ -194,6 +176,35 @@
           discoveredAt: Date.now(),
         });
       }
+    } else if (audioUrl) {
+      const ext = U.getExtensionFromUrlOrMime(audioUrl, audioMime) || 'mp3';
+      items.push({
+        id: `suno:audio:${id}`,
+        kind: 'audio',
+        url: audioUrl,
+        previewUrl: posterUrl,
+        posterUrl,
+        hlsUrl: '',
+        mimeType: audioMime || (ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg'),
+        ext,
+        width: 0,
+        height: 0,
+        durationMs,
+        variants: [{ url: audioUrl, label: ext.toUpperCase(), mimeType: audioMime || 'audio/mpeg' }],
+        source: clip.source || 'suno-api',
+        site: 'suno.com',
+        author,
+        authorName,
+        tags,
+        postId: id,
+        postUrl,
+        caption: title,
+        filename: buildSunoFilename(title, id, ext),
+        needsResolve: false,
+        isAuxiliary: false,
+        orderIndex: getOrder(),
+        discoveredAt: Date.now(),
+      });
     }
 
     if (clip.videoUrl && isUnencryptedSunoAudioUrl(clip.videoUrl)) {
@@ -266,14 +277,43 @@
 
   function cleanTitle(raw, fallback) {
     let value = String(raw || '').replace(/\s+/g, ' ').trim();
-    const playMatch = value.match(/^Play\s+"?(.+?)"?(?:\s+by\s+.+)?$/i);
-    if (playMatch) value = playMatch[1].trim();
+    const quotedMatch = value.match(/^Play\s+"([^"]+)"(?:\s+by\s+.+)?$/i);
+    if (quotedMatch) {
+      value = quotedMatch[1].trim();
+    } else {
+      const playMatch = value.match(/^Play\s+(.+)$/i);
+      if (playMatch) {
+        value = playMatch[1].trim();
+        const byIdx = value.lastIndexOf(' by ');
+        if (byIdx > 0) value = value.slice(0, byIdx).trim();
+      }
+    }
     return value || fallback;
+  }
+
+  const STOP_CONTAINER_TAGS = new Set(['BODY', 'HTML', 'MAIN', 'SECTION', 'UL', 'OL', 'NAV']);
+
+  function countDistinctSongsInNode(node) {
+    const links = node?.querySelectorAll?.(SONG_LINK_SELECTOR);
+    if (!links || links.length < 2) return links ? links.length : 0;
+    const ids = new Set();
+    for (const a of links) {
+      const m = String(a.getAttribute?.('href') || a.href || '').match(SONG_ID_IN_URL_RE);
+      if (m) {
+        ids.add(m[1].toLowerCase());
+        if (ids.size > 1) return ids.size;
+      }
+    }
+    return ids.size;
   }
 
   function closestMatching(node, selector, maxDepth = 6) {
     let current = node;
     for (let depth = 0; depth < maxDepth && current; depth++) {
+      const tag = String(current.tagName || '').toUpperCase();
+      if (depth > 0 && (STOP_CONTAINER_TAGS.has(tag) || countDistinctSongsInNode(current) > 1)) {
+        return null;
+      }
       if (current.querySelector?.(selector)) return current;
       current = current.parentElement;
     }
@@ -283,7 +323,7 @@
   // Grids, feeds, playlists and "related" rails only expose links + cover art:
   // the clip ids are right there in the anchors, so every listed track can be
   // served by the same download/decrypt pipeline.
-  function scanSongLinks(existingIds, getOrder) {
+  function scanSongLinks(existingIds, getOrder, onlySongId = '') {
     const found = [];
     const seen = new Set();
     const anchors = document.querySelectorAll?.(SONG_LINK_SELECTOR) || [];
@@ -294,6 +334,7 @@
       const match = String(href).match(SONG_ID_IN_URL_RE);
       if (!match) continue;
       const id = match[1].toLowerCase();
+      if (onlySongId && id !== onlySongId) continue;
       if (seen.has(id) || existingIds?.has?.(`suno:audio:${id}`)) continue;
       seen.add(id);
 
@@ -361,14 +402,19 @@
     if (!u) return '';
     const host = u.hostname.toLowerCase();
     const path = u.pathname;
-    const isSunoCdn = host === 'cdn1.suno.ai' || host === 'cdn2.suno.ai' || host === 'cdn-o.suno.com' || host.endsWith('.suno.com');
+    const isSunoCdn =
+      host === 'cdn1.suno.ai' ||
+      host === 'cdn2.suno.ai' ||
+      host === 'cdn-o.suno.ai' ||
+      host === 'cdn-o.suno.com' ||
+      U.matchesDomain(host, 'suno.com');
     const isClipCdn = host === 'd2lwuy8qc234o3.cloudfront.net' && path.startsWith('/1/clip/');
     if (!isSunoCdn && !isClipCdn) return '';
     const match = path.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
     return match ? match[1].toLowerCase() : '';
   }
 
-  function scanMediaTags(existingIds, getOrder) {
+  function scanMediaTags(existingIds, getOrder, onlySongId = '') {
     const found = [];
     const videos = document.querySelectorAll?.('video') || [];
     for (const video of videos) {
@@ -378,8 +424,10 @@
       for (const src of sources.filter(Boolean)) {
         const id = clipIdFromMediaUrl(src);
         if (!id) continue;
+        if (onlySongId && id !== onlySongId) continue;
         if (existingIds?.has?.(`suno:video:${id}`)) break;
         const poster = video.getAttribute?.('poster') || '';
+        const isEncrypted = isProtectedSunoAudioUrl(src);
         found.push({
           id: `suno:video:${id}`,
           kind: 'video',
@@ -404,8 +452,8 @@
           filename: buildSunoFilename(`Suno ${id.slice(0, 8)}`, id, 'mp4'),
           needsResolve: false,
           isAuxiliary: false,
-          sunoClipId: id,
-          sunoEncrypted: true,
+          sunoClipId: isEncrypted ? id : '',
+          sunoEncrypted: isEncrypted,
           orderIndex: getOrder(),
           discoveredAt: Date.now(),
         });
@@ -419,23 +467,38 @@
     const items = [];
     const getOrder = typeof nextOrderFn === 'function' ? nextOrderFn : (() => items.length);
     const pageUrl = typeof location !== 'undefined' ? location.href : 'https://suno.com/';
-    const songMatch = (typeof location !== 'undefined' ? location.pathname : '').match(/^\/song\/([A-Za-z0-9-]{8,})/);
-    const pageSongId = songMatch ? songMatch[1] : '';
+    const songMatch = (typeof location !== 'undefined' ? location.pathname : '').match(
+      /^\/song\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i
+    );
+    const pageSongId = songMatch ? songMatch[1].toLowerCase() : '';
 
-    const coverImg = document.querySelector?.('img[src*="cdn2.suno.ai/image_"], img[src*="cdn1.suno.ai/image_"]');
     let pagePoster = '';
-    if (coverImg) {
-      const rawPoster = coverImg.currentSrc || coverImg.getAttribute?.('src') || '';
-      if (rawPoster && !U.isIgnoredMediaUrl(rawPoster)) {
-        pagePoster = rawPoster.replace(/\?width=\d+$/, '');
+    if (pageSongId) {
+      const coverImgs = document.querySelectorAll?.('img[src*="cdn2.suno.ai/image_"], img[src*="cdn1.suno.ai/image_"]') || [];
+      for (const img of coverImgs) {
+        const rawPoster = img.currentSrc || img.getAttribute?.('src') || '';
+        if (!rawPoster || U.isIgnoredMediaUrl(rawPoster)) continue;
+        if (rawPoster.toLowerCase().includes(pageSongId)) {
+          pagePoster = rawPoster.replace(/\?width=\d+$/, '');
+          break;
+        }
+        if (!pagePoster) pagePoster = rawPoster.replace(/\?width=\d+$/, '');
+      }
+    } else {
+      const coverImg = document.querySelector?.('img[src*="cdn2.suno.ai/image_"], img[src*="cdn1.suno.ai/image_"]');
+      if (coverImg) {
+        const rawPoster = coverImg.currentSrc || coverImg.getAttribute?.('src') || '';
+        if (rawPoster && !U.isIgnoredMediaUrl(rawPoster)) {
+          pagePoster = rawPoster.replace(/\?width=\d+$/, '');
+        }
       }
     }
 
-    // 1. Song cards anywhere on the page (explore, feeds, profiles, playlists)
-    items.push(...scanSongLinks(existingIds, getOrder));
+    // 1. Song cards anywhere on the page (on single /song/<uuid> pages, restrict strictly to that song ID)
+    items.push(...scanSongLinks(existingIds, getOrder, pageSongId));
 
     // 2. <video> tags already loaded by the page (public or protected MP4)
-    items.push(...scanMediaTags(existingIds, getOrder));
+    items.push(...scanMediaTags(existingIds, getOrder, pageSongId));
 
     // 3. Direct non-blob <audio> tags
     const audios = document.querySelectorAll?.('audio') || [];

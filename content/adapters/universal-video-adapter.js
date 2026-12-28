@@ -39,68 +39,17 @@
     'data-vid',
   ];
 
-  function buildPresets(canonicalUrl, maxHeight) {
-    const hMax = Number(maxHeight) || 0;
-    const variants = [];
-
-    if (hMax > 0) {
-      const heights = STANDARD_HEIGHTS.filter((h) => h <= hMax);
-      const list = heights.length ? heights : [hMax];
-      list.forEach((h, idx) => {
-        const w = Math.round((h * 16) / 9);
-        const prefix = h >= 2160 ? `${h}p 4K MP4` : h >= 1440 ? `${h}p 2K MP4` : `${h}p MP4`;
-        variants.push({
-          key: `h${h}`,
-          preset: `h${h}`,
-          url: canonicalUrl,
-          engine: 'yt-dlp',
-          height: h,
-          width: w,
-          audioOnly: false,
-          ext: 'mp4',
-          label: idx === 0 ? `${prefix} (Melhor)` : prefix,
-        });
-      });
-    } else {
-      variants.push(
-        {
-          key: 'best',
-          preset: 'best',
-          url: canonicalUrl,
-          engine: 'yt-dlp',
-          height: 0,
-          width: 0,
-          audioOnly: false,
-          ext: 'mp4',
-          label: 'Melhor qualidade (MP4)',
-        },
-        { key: 'h1080', preset: 'h1080', url: canonicalUrl, engine: 'yt-dlp', height: 1080, width: 1920, audioOnly: false, ext: 'mp4', label: '1080p MP4' },
-        { key: 'h720', preset: 'h720', url: canonicalUrl, engine: 'yt-dlp', height: 720, width: 1280, audioOnly: false, ext: 'mp4', label: '720p MP4' },
-        { key: 'h480', preset: 'h480', url: canonicalUrl, engine: 'yt-dlp', height: 480, width: 854, audioOnly: false, ext: 'mp4', label: '480p MP4' },
-        { key: 'h360', preset: 'h360', url: canonicalUrl, engine: 'yt-dlp', height: 360, width: 640, audioOnly: false, ext: 'mp4', label: '360p MP4' }
-      );
-    }
-
-    variants.push({
-      key: 'audio-mp3',
-      preset: 'audio-mp3',
-      url: canonicalUrl,
-      engine: 'yt-dlp',
-      height: 0,
-      width: 0,
-      audioOnly: true,
-      ext: 'mp3',
-      label: 'Áudio MP3',
-    });
-
-    return variants;
+  function buildPresets() {
+    return [];
   }
 
   function cleanTitle(rawTitle, siteName) {
     if (!rawTitle || typeof rawTitle !== 'string') return '';
-    let cleaned = rawTitle.replace(/\s+/g, ' ').trim();
+    const bounded = rawTitle.length > 300 ? rawTitle.slice(0, 300) : rawTitle;
+    let cleaned = bounded.replace(/\s+/g, ' ').trim();
     if (siteName) {
-      const escaped = siteName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const safeSite = String(siteName).slice(0, 80);
+      const escaped = safeSite.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       cleaned = cleaned.replace(new RegExp(`\\s*[-|•:]\\s*${escaped}(?:\\.[a-z0-9.]+)?\\s*$`, 'i'), '');
     }
     return cleaned.trim();
@@ -155,7 +104,11 @@
     const author = String(raw.author || '').trim();
     const durationMs = Number(raw.durationMs) || 0;
     const maxHeight = Number(raw.maxHeight) || 0;
-    const videoWidth = maxHeight > 0 ? Math.round((maxHeight * 16) / 9) : Number(raw.videoWidth) || 0;
+    const rawVideoWidth = Number(raw.videoWidth) || 0;
+    const widthEstimated = rawVideoWidth <= 0 && maxHeight > 0 && !raw.isPrimaryVideo;
+    const videoWidth = rawVideoWidth > 0
+      ? rawVideoWidth
+      : (widthEstimated ? Math.round((maxHeight * 16) / 9) : 0);
     const thumbUrl = String(raw.thumbUrl || '');
     const thumbWidth = Number(raw.thumbWidth) || 0;
     const thumbHeight = Number(raw.thumbHeight) || 0;
@@ -165,21 +118,31 @@
     const thumbExt = U.getExtensionFromUrlOrMime(thumbUrl) || 'jpg';
     const thumbFilename = U.sanitizeFilename(`${safeTitle}_${videoId}_thumb.${thumbExt}`, thumbExt);
 
+    const directVariants = Array.isArray(raw.variants) && raw.variants.length > 0 && !raw.isLiveStream
+      ? raw.variants
+      : buildPresets(canonicalUrl, maxHeight);
+    const firstDirectUrl = !raw.isLiveStream && directVariants.length > 0 && directVariants[0]?.url && !directVariants[0].url.includes('.m3u8')
+      ? directVariants[0].url
+      : '';
+    const videoExt = firstDirectUrl ? (U.getExtensionFromUrlOrMime(firstDirectUrl, directVariants[0]?.mimeType) || 'mp4') : 'mp4';
+
     const videoItem = {
       id: `${siteKey}:video:${videoId}`,
       kind: 'video',
-      engine: 'yt-dlp',
+      engine: 'mse',
       isPrimaryVideo: Boolean(raw.isPrimaryVideo),
+      isLiveStream: Boolean(raw.isLiveStream),
       url: canonicalUrl,
       previewUrl: thumbUrl,
       posterUrl: thumbUrl,
       hlsUrl: String(raw.hlsUrl || ''),
-      mimeType: 'video/mp4',
-      ext: 'mp4',
+      mimeType: directVariants[0]?.mimeType || 'video/mp4',
+      ext: videoExt,
       width: videoWidth,
       height: maxHeight,
+      widthEstimated: Boolean(widthEstimated),
       durationMs,
-      variants: buildPresets(canonicalUrl, maxHeight),
+      variants: directVariants,
       source: raw.source || 'universal-card',
       site: siteDomain,
       author,
@@ -243,8 +206,12 @@
     return '';
   }
 
-  function findJsonLdVideoObject() {
+  function findJsonLdVideoObjects() {
     const scripts = document.querySelectorAll?.('script[type="application/ld+json"]') || [];
+    const found = [];
+    const seenNodes = new WeakSet();
+    const NESTED_KEYS = ['video', 'subjectOf', 'associatedMedia', 'mainEntity', 'mainEntityOfPage', 'itemListElement', 'hasPart'];
+
     for (const sc of scripts) {
       const raw = (sc.textContent || '').trim();
       if (!raw || raw.length > 300000) continue;
@@ -252,26 +219,303 @@
         const parsed = JSON.parse(raw);
         const queue = Array.isArray(parsed) ? [...parsed] : [parsed];
         let guard = 0;
-        while (queue.length > 0 && guard++ < 40) {
+        while (queue.length > 0 && guard++ < 60) {
           const node = queue.shift();
           if (!node || typeof node !== 'object') continue;
-          const t = String(node['@type'] || '');
-          if (t === 'VideoObject' || t.toLowerCase().includes('videoobject')) {
-            return node;
+          if (seenNodes.has(node)) continue;
+          seenNodes.add(node);
+
+          const rawType = node['@type'];
+          const types = Array.isArray(rawType) ? rawType.map(String) : [String(rawType || '')];
+          if (types.some((t) => t === 'VideoObject' || t.toLowerCase().includes('videoobject'))) {
+            found.push(node);
+            if (found.length >= 12) return found;
+            continue;
           }
           if (Array.isArray(node['@graph'])) {
             queue.push(...node['@graph']);
+          }
+          for (const key of NESTED_KEYS) {
+            const val = node[key];
+            if (!val) continue;
+            if (Array.isArray(val)) queue.push(...val);
+            else if (typeof val === 'object') queue.push(val);
           }
         }
       } catch {
         // Ignore invalid JSON-LD blocks
       }
     }
-    return null;
+    return found;
   }
 
-  function countDistinctImgLinks(el, baseUrl) {
+  function parseJsonLdVideoMeta(node, baseUrl) {
+    if (!node || typeof node !== 'object') return null;
+    const rawContentCandidates = [node.contentUrl, node.embedUrl].filter((u) => typeof u === 'string' && u.trim());
+    let contentUrl = '';
+    let isHlsContent = false;
+    for (const cand of rawContentCandidates) {
+      const parsed = U.safeParseUrl(cand.trim(), baseUrl);
+      if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) continue;
+      if (U.isIgnoredMediaUrl(parsed.href)) continue;
+      const isHls = /\.m3u8(?:[?#]|$)/i.test(parsed.href);
+      const isDirectVid = isHls || U.classifyMediaUrl(parsed.href) === 'video';
+      if (!isDirectVid) continue;
+      contentUrl = parsed.href;
+      isHlsContent = isHls;
+      break;
+    }
+
+    let isLive = node.isLiveBroadcast === true;
+    const pubs = Array.isArray(node.publication) ? node.publication : (node.publication ? [node.publication] : []);
+    for (const pub of pubs) {
+      if (!pub || typeof pub !== 'object') continue;
+      if (pub.isLiveBroadcast === true) {
+        const endTs = pub.endDate ? Date.parse(String(pub.endDate)) : NaN;
+        if (!Number.isFinite(endTs) || endTs > Date.now()) {
+          isLive = true;
+          break;
+        }
+      }
+    }
+
+    const thumbRaw = Array.isArray(node.thumbnailUrl)
+      ? node.thumbnailUrl[0]
+      : (typeof node.thumbnailUrl === 'object' ? node.thumbnailUrl?.url : node.thumbnailUrl) || '';
+    const thumbParsed = thumbRaw ? U.safeParseUrl(String(thumbRaw), baseUrl) : null;
+    const thumbUrl = thumbParsed && !U.isIgnoredMediaUrl(thumbParsed.href) ? thumbParsed.href : '';
+
+    const author = typeof node.author === 'string'
+      ? node.author.trim()
+      : String(node.author?.name || node.publisher?.name || '').trim();
+
+    return {
+      node,
+      name: String(node.name || '').trim(),
+      author,
+      durationMs: node.duration ? U.parseHumanDurationMs(String(node.duration)) : 0,
+      thumbUrl,
+      contentUrl,
+      isHlsContent,
+      isLive,
+      width: Number(node.width?.value ?? node.width) || 0,
+      height: Number(node.height?.value ?? node.height) || 0,
+    };
+  }
+
+  function fnv1aHex(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function makeStableFallbackId(rawKey) {
+    const raw = String(rawKey || '');
+    const slug = U.sanitizeSegment(raw, 36);
+    if (raw.length <= 36) return slug || fnv1aHex(raw);
+    return `${slug}_${fnv1aHex(raw)}`;
+  }
+
+  const INLINE_PLAYER_HINT_RE = /(?:jwplayer|videojs|Playerjs|Clappr|flowplayer|Plyr|Hls\b|sources\s*:|hlsUrl\s*:|videoUrl\s*:|streamUrl\s*:|contentUrl\s*:|html5player|setVideo(?:Url|HLS|Title)|setThumbUrl|["']?file["']?\s*:)/i;
+  const INLINE_PREVIEW_SKIP_RE = /(?:preview|mediabook|trailer|preroll|vast|sprite|thumb_preview|ad_break)/i;
+
+  function extractInlineAndAttrPlayerStreams(baseUrl) {
+    const variantsMap = new Map();
+    let hlsUrl = '';
+    let posterUrl = '';
+    let inlineTitle = '';
+
+    const unescapeRawUrl = (raw) =>
+      String(raw || '')
+        .trim()
+        .replace(/\\\//g, '/')
+        .replace(/\\u0026/gi, '&')
+        .replace(/&amp;/g, '&');
+
+    const considerMediaUrl = (rawUrl, labelHint = '', mimeHint = '') => {
+      if (!rawUrl || typeof rawUrl !== 'string') return;
+      const cleaned = unescapeRawUrl(rawUrl);
+      if (!cleaned || cleaned.startsWith('blob:') || cleaned.startsWith('data:')) return;
+      if (INLINE_PREVIEW_SKIP_RE.test(cleaned)) return;
+      const parsed = U.safeParseUrl(cleaned, baseUrl);
+      if (!parsed || !U.isSafeHttpUrl(parsed.href)) return;
+      if (/\.(?:m4s|ts)(?:[?#]|$)|\/seg-|chunk_|doppio(?:cdn|streams)\./i.test(parsed.href)) return;
+
+      const lowMime = String(mimeHint || '').toLowerCase();
+      const isHls = /\.m3u8(?:[?#]|$)/i.test(parsed.pathname) || lowMime.includes('mpegurl');
+      if (isHls) {
+        if (U.isAudioOnlyHlsUrl && U.isAudioOnlyHlsUrl(parsed.href)) return;
+        const cleanHls = U.cleanHlsPlaylistUrl ? U.cleanHlsPlaylistUrl(parsed.href) : parsed.href;
+        if (!hlsUrl || (U.isMasterHlsUrl && U.isMasterHlsUrl(cleanHls) && !U.isMasterHlsUrl(hlsUrl))) {
+          hlsUrl = cleanHls;
+        }
+        return;
+      }
+
+      if (!/\.(?:mp4|webm|mov|m4v)(?:[?#]|$)/i.test(parsed.pathname) && !lowMime.startsWith('video/')) {
+        return;
+      }
+      const key = U.normalizeUrlKey(parsed.href);
+      if (variantsMap.has(key)) return;
+      const ext = U.getExtensionFromUrlOrMime(parsed.href, lowMime) || 'mp4';
+      const dims = U.parseDimensionsFromUrl ? U.parseDimensionsFromUrl(parsed.href) : { width: 0, height: 0 };
+      const labelHeight = labelHint ? U.parseQualityBadgeHeight(labelHint) : 0;
+      const height = labelHeight || dims.height || 0;
+      const width = dims.width || (height > 0 ? Math.round((height * 16) / 9) : 0);
+      variantsMap.set(key, {
+        url: parsed.href,
+        label: labelHint || (height ? `${height}p ${ext.toUpperCase()}` : ext.toUpperCase()),
+        width,
+        height,
+        ext,
+        mimeType: lowMime || (ext === 'webm' ? 'video/webm' : 'video/mp4'),
+      });
+    };
+
+    const considerPosterUrl = (rawPoster) => {
+      if (posterUrl || !rawPoster || typeof rawPoster !== 'string') return;
+      const parsed = U.safeParseUrl(unescapeRawUrl(rawPoster), baseUrl);
+      if (parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !U.isIgnoredMediaUrl(parsed.href)) {
+        posterUrl = parsed.href;
+      }
+    };
+
+    const parseJsonConfig = (rawJson) => {
+      if (!rawJson || typeof rawJson !== 'string' || rawJson.length > 50000) return;
+      try {
+        const obj = JSON.parse(rawJson);
+        if (!obj || typeof obj !== 'object') return;
+        if (typeof obj.poster === 'string') considerPosterUrl(obj.poster);
+        if (typeof obj.image === 'string') considerPosterUrl(obj.image);
+        if (typeof obj.src === 'string') considerMediaUrl(obj.src, obj.label || '', obj.type || '');
+        if (typeof obj.file === 'string') considerMediaUrl(obj.file, obj.label || '', obj.type || '');
+        const list = Array.isArray(obj.sources) ? obj.sources : [];
+        for (const s of list) {
+          if (s && typeof s === 'object') {
+            considerMediaUrl(s.src || s.file || s.url, String(s.label || s.size || ''), s.type || '');
+          }
+        }
+      } catch {
+        // Ignore malformed JSON data attributes
+      }
+    };
+
+    // 1. HTML5 player data-* attributes
+    const playerAttrEls = document.querySelectorAll?.(
+      '[data-setup], [data-item], [data-plyr-config], [data-video-src], [data-video-url], [data-hls-url], [data-hls], [data-mp4], [data-stream-url]'
+    ) || [];
+    let elCount = 0;
+    for (const el of playerAttrEls) {
+      if (++elCount > 40) break;
+      if (typeof el.closest === 'function' && el.closest('li.pcVideoListItem, .videoblock, .videoBox, .thumb-block, [data-mediabook], [data-pvv]')) {
+        continue;
+      }
+      parseJsonConfig(el.getAttribute?.('data-setup'));
+      parseJsonConfig(el.getAttribute?.('data-item'));
+      parseJsonConfig(el.getAttribute?.('data-plyr-config'));
+      for (const attr of ['data-video-src', 'data-video-url', 'data-hls-url', 'data-hls', 'data-mp4', 'data-stream-url']) {
+        const val = el.getAttribute?.(attr);
+        if (val) considerMediaUrl(val);
+      }
+      considerPosterUrl(el.getAttribute?.('poster') || el.getAttribute?.('data-poster'));
+    }
+
+    // 2. Inline <script> player configs (bounded length & fast pre-filter)
+    const scripts = document.querySelectorAll?.('script:not([src])') || [];
+    let scriptCount = 0;
+    for (const sc of scripts) {
+      if (++scriptCount > 60) break;
+      const typeAttr = (sc.getAttribute?.('type') || '').toLowerCase();
+      if (typeAttr && typeAttr !== 'text/javascript' && typeAttr !== 'application/javascript' && typeAttr !== 'module') {
+        continue;
+      }
+      const txt = sc.textContent || '';
+      const cached = scannedInlineScripts.get(sc);
+      if (cached && cached.len === txt.length) {
+        if (cached.hlsUrl) considerMediaUrl(cached.hlsUrl, 'HLS', 'application/vnd.apple.mpegurl');
+        for (const v of cached.variants) considerMediaUrl(v.url, v.label, v.mimeType);
+        if (cached.posterUrl) considerPosterUrl(cached.posterUrl);
+        if (!inlineTitle && cached.title) inlineTitle = cached.title;
+        continue;
+      }
+      if (!txt || txt.length > 180000 || !/(?:\.m3u8|\.mp4|\.webm)\b/i.test(txt) || !INLINE_PLAYER_HINT_RE.test(txt)) {
+        scannedInlineScripts.set(sc, { len: txt.length, hlsUrl: '', variants: [], posterUrl: '', title: '' });
+        continue;
+      }
+
+      let scHls = '';
+      const scVariants = [];
+      let scPoster = '';
+      let scTitle = '';
+      const recordMedia = (rawUrl, label = '', mimeHint = '') => {
+        const cleaned = String(rawUrl || '').replace(/\\\//g, '/').trim();
+        if (!cleaned) return;
+        const lowMime = String(mimeHint || '').toLowerCase();
+        if (/\.m3u8(?:[?#]|$)/i.test(cleaned) || lowMime.includes('mpegurl')) {
+          if (!scHls) scHls = cleaned;
+        } else {
+          scVariants.push({ url: cleaned, label, mimeType: mimeHint });
+        }
+        considerMediaUrl(rawUrl, label, mimeHint);
+      };
+      const recordPoster = (rawUrl) => {
+        const cleaned = String(rawUrl || '').replace(/\\\//g, '/').trim();
+        if (cleaned && !scPoster) scPoster = cleaned;
+        considerPosterUrl(rawUrl);
+      };
+
+      // Capture html5player.setVideoHLS / setVideoUrlHigh / setVideoUrlLow / setThumbUrl* / setVideoTitle calls
+      const html5HlsM = txt.match(/setVideoHLS\s*\(\s*['"]([^'"]+)['"]\s*\)/i);
+      if (html5HlsM?.[1]) recordMedia(html5HlsM[1], 'HLS', 'application/vnd.apple.mpegurl');
+      const html5HighM = txt.match(/setVideoUrlHigh\s*\(\s*['"]([^'"]+)['"]\s*\)/i);
+      if (html5HighM?.[1]) recordMedia(html5HighM[1], 'High MP4', 'video/mp4');
+      const html5LowM = txt.match(/setVideoUrlLow\s*\(\s*['"]([^'"]+)['"]\s*\)/i);
+      if (html5LowM?.[1]) recordMedia(html5LowM[1], 'Low MP4', 'video/mp4');
+      const html5ThumbM = txt.match(/setThumbUrl(?:169)?\s*\(\s*['"]([^'"]+)['"]\s*\)/i);
+      if (html5ThumbM?.[1]) recordPoster(html5ThumbM[1]);
+      const html5TitleM = txt.match(/setVideoTitle\s*\(\s*['"]([^'"]{2,200})['"]\s*\)/i);
+      if (html5TitleM?.[1]) {
+        scTitle = html5TitleM[1].trim();
+        if (!inlineTitle) inlineTitle = scTitle;
+      }
+
+      // Capture explicit object pairs like { file: "https://...", label: "1080p" }
+      const objRe = /["']?(?:file|src|url)["']?\s*:\s*["'](https?:\\?\/\\?\/[^"'\s<>?]+\.(?:m3u8|mp4|webm|m4v|mov)(?:\?[^"'\s<>]*)?)["'](?:[^}]{0,120}?["']?(?:label|res|size|quality)["']?\s*:\s*["']?([^"',}\s]+)["']?)?/gi;
+      let m;
+      let matches = 0;
+      while ((m = objRe.exec(txt)) !== null && matches++ < 25) {
+        recordMedia(m[1], m[2] || '');
+      }
+
+      // Fallback general quoted media URLs in player config scripts
+      const urlRe = /["'](https?:\\?\/\\?\/[^"'\s<>?]+\.(?:m3u8|mp4|webm|m4v|mov)(?:\?[^"'\s<>]*)?)["']/gi;
+      let um;
+      let uMatches = 0;
+      while ((um = urlRe.exec(txt)) !== null && uMatches++ < 25) {
+        recordMedia(um[1]);
+      }
+
+      scannedInlineScripts.set(sc, {
+        len: txt.length,
+        hlsUrl: scHls,
+        variants: scVariants,
+        posterUrl: scPoster,
+        title: scTitle,
+      });
+    }
+
+    const variants = [...variantsMap.values()].sort((a, b) => (b.height || 0) - (a.height || 0));
+    return { hlsUrl, variants, posterUrl, title: inlineTitle };
+  }
+
+  const scannedInlineScripts = new WeakMap();
+
+  function countDistinctImgLinks(el, baseUrl, cache) {
     if (!el || typeof el.querySelectorAll !== 'function') return 0;
+    if (cache && cache.has(el)) return cache.get(el);
     const links = el.querySelectorAll('a[href]');
     const keys = new Set();
     for (const a of links) {
@@ -280,9 +524,11 @@
       const parsed = U.safeParseUrl(href, baseUrl);
       if (!parsed) continue;
       keys.add(U.normalizeUrlKey(parsed.href));
-      if (keys.size > 1) return keys.size;
+      if (keys.size > 1) break;
     }
-    return keys.size;
+    const result = keys.size;
+    if (cache) cache.set(el, result);
+    return result;
   }
 
   function hasVideoDataAttribute(el) {
@@ -294,12 +540,12 @@
     return false;
   }
 
-  function findCardContainer(anchor, baseUrl) {
+  function findCardContainer(anchor, baseUrl, countCache) {
     if (!anchor) return null;
     if (typeof anchor.closest === 'function') {
       const explicit = anchor.closest(CARD_SELECTOR);
       if (explicit && !SKIP_CONTAINER_RE.test(String(explicit.className || ''))) {
-        if (countDistinctImgLinks(explicit, baseUrl) <= 1) {
+        if (countDistinctImgLinks(explicit, baseUrl, countCache) <= 1) {
           return explicit;
         }
       }
@@ -311,7 +557,7 @@
       const tag = String(cur.tagName || '').toLowerCase();
       if (tag === 'body' || tag === 'html' || tag === 'main' || tag === 'ul') break;
       if (SKIP_CONTAINER_RE.test(String(cur.className || ''))) break;
-      if (countDistinctImgLinks(cur, baseUrl) > 1) break;
+      if (countDistinctImgLinks(cur, baseUrl, countCache) > 1) break;
       if (tag === 'li' || tag === 'article' || tag === 'figure' || tag === 'div') {
         best = cur;
         if (tag === 'li' || tag === 'article' || hasVideoDataAttribute(cur)) break;
@@ -319,6 +565,8 @@
     }
     return best;
   }
+
+  const NON_DURATION_META_RE = /\b(?:ago|atr[aá]s|views?|visualiza[cç][oõ]es|likes?|curtidas?|comments?|coment[aá]rios?|subscribers?|inscritos?|followers?|seguidores?)\b/i;
 
   function extractCardDurationMs(scope) {
     if (!scope || typeof scope.querySelector !== 'function') return 0;
@@ -333,7 +581,9 @@
     for (const sel of directSelectors) {
       const el = scope.querySelector(sel);
       if (!el) continue;
-      const ms = U.parseHumanDurationMs(el.textContent || el.getAttribute?.('datetime') || '');
+      const rawTxt = el.textContent || el.getAttribute?.('datetime') || '';
+      if (NON_DURATION_META_RE.test(rawTxt)) continue;
+      const ms = U.parseHumanDurationMs(rawTxt);
       if (ms > 0) return ms;
     }
 
@@ -344,6 +594,10 @@
       if (el.children && el.children.length > 0) continue;
       const txt = (el.textContent || '').trim();
       if (!txt || txt.length > 28) continue;
+      if (NON_DURATION_META_RE.test(txt)) continue;
+      if (!/^\d{1,2}(?::\d{2}){1,2}$/.test(txt) && !/^\d{1,3}\s*(?:h|hr|hrs|hora|horas|m|min|mins|minuto|minutos|s|sec|secs|seg|segs|segundo|segundos)(?:\s+\d{1,2}\s*(?:m|min|mins|s|sec|secs|seg|segs))?$/i.test(txt)) {
+        continue;
+      }
       const ms = U.parseHumanDurationMs(txt);
       if (ms > 0) return ms;
     }
@@ -384,6 +638,22 @@
     const getOrder = typeof nextOrderFn === 'function' ? nextOrderFn : (() => items.length);
     const currentUrl = typeof location !== 'undefined' ? location.href : '';
     const currentHost = typeof location !== 'undefined' ? location.hostname : '';
+    if (
+      currentHost &&
+      (U.isXHostname?.(currentHost) ||
+        U.isYouTubeHostname?.(currentHost) ||
+        U.isInstagramHostname?.(currentHost) ||
+        U.isSunoHostname?.(currentHost) ||
+        U.isXVideosHostname?.(currentHost))
+    ) {
+      return {
+        items: [],
+        seenThumbUrlKeys: new Set(),
+        seenVideoKeys: new Set(),
+        hasPrimaryVideo: false,
+        cardElements: [],
+      };
+    }
     const pageSiteInfo = Sites && typeof Sites.resolveSiteInfo === 'function'
       ? Sites.resolveSiteInfo(currentUrl || currentHost)
       : { siteKey: 'site', siteName: 'Site', engineSupport: '' };
@@ -396,7 +666,27 @@
     const urlMatch = U.matchVideoPageUrl(currentUrl);
     const ogType = (document.querySelector('meta[property="og:type"]')?.getAttribute('content') || '').trim();
     const ogVideo = (document.querySelector('meta[property="og:video"], meta[property="og:video:secure_url"], meta[property="og:video:url"]')?.getAttribute('content') || '').trim();
-    const jsonLd = findJsonLdVideoObject();
+    const ogVideoType = (document.querySelector('meta[property="og:video:type"]')?.getAttribute('content') || '').trim().toLowerCase();
+    const ogVideoParsed = ogVideo ? U.safeParseUrl(ogVideo, currentUrl) : null;
+    const isHtmlEmbedOgVideo = Boolean(
+      ogVideoType === 'text/html' ||
+      (ogVideoParsed && /\/(?:embed|player|watch|iframe)\b/i.test(ogVideoParsed.pathname) && !/\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:$)/i.test(ogVideoParsed.pathname))
+    );
+    const hasDirectOgVideo = Boolean(
+      ogVideoParsed &&
+      !U.isIgnoredMediaUrl(ogVideoParsed.href) &&
+      !isHtmlEmbedOgVideo &&
+      (ogVideoType.startsWith('video/') ||
+        ogVideoType.includes('mpegurl') ||
+        ogVideoType.includes('dash') ||
+        U.classifyMediaUrl(ogVideoParsed.href) === 'video' ||
+        /\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:[?#]|$)/i.test(ogVideoParsed.href))
+    );
+    const jsonLdRawList = findJsonLdVideoObjects();
+    const jsonLdMetas = jsonLdRawList.map((n) => parseJsonLdVideoMeta(n, currentUrl)).filter(Boolean);
+    const primaryJsonLd = jsonLdMetas[0] || null;
+    const jsonLd = primaryJsonLd?.node || null;
+    const inlineStreams = extractInlineAndAttrPlayerStreams(currentUrl);
 
     let primaryVideoEl = null;
     const allVideos = U.querySelectorAllDeep ? U.querySelectorAllDeep(document, 'video') : (document.querySelectorAll?.('video') || []);
@@ -417,16 +707,37 @@
       break;
     }
 
-    const videoSrc = primaryVideoEl ? (primaryVideoEl.currentSrc || primaryVideoEl.getAttribute?.('src') || '') : '';
-    const isStreamOrBlob = Boolean(primaryVideoEl && (!videoSrc || videoSrc.startsWith('blob:') || videoSrc.includes('.m3u8') || videoSrc.includes('.mpd')));
+    const videoSrc = primaryVideoEl
+      ? (primaryVideoEl.currentSrc ||
+          primaryVideoEl.getAttribute?.('src') ||
+          primaryVideoEl.querySelector?.('source[src]')?.getAttribute?.('src') ||
+          '')
+      : '';
+    const isStreamOrBlob = Boolean(
+      primaryVideoEl &&
+      ((!videoSrc && (Boolean(primaryVideoEl.srcObject) || primaryVideoEl.readyState >= 1)) ||
+        videoSrc.startsWith('blob:') ||
+        Boolean(primaryVideoEl.srcObject) ||
+        videoSrc.includes('.m3u8') ||
+        videoSrc.includes('.mpd'))
+    );
 
     const isWatchPage =
-      urlMatch?.confidence === 'known' ||
+      Boolean(urlMatch) ||
       /^video\b/i.test(ogType) ||
       Boolean(jsonLd) ||
-      Boolean(ogVideo) ||
+      hasDirectOgVideo ||
       Boolean(shredditPlayer) ||
-      Boolean(primaryVideoEl && (isStreamOrBlob || pageSiteInfo.engineSupport === 'yt-dlp'));
+      Boolean(inlineStreams.hlsUrl) ||
+      inlineStreams.variants.length > 0 ||
+      Boolean(
+        primaryVideoEl &&
+        (isStreamOrBlob ||
+          primaryVideoEl.controls ||
+          (primaryVideoEl.videoWidth || 0) >= 320 ||
+          (primaryVideoEl.clientWidth || 0) >= 300 ||
+          pageSiteInfo.isVideoPlatform)
+      );
 
     if (isWatchPage && currentUrl) {
       const watchSiteKey = urlMatch?.siteKey || pageSiteInfo.siteKey || 'site';
@@ -436,20 +747,17 @@
         if (rdMatch) watchVideoId = rdMatch[1];
       }
       if (!watchVideoId) {
-        watchVideoId = U.sanitizeSegment(U.normalizeUrlKey(currentUrl), 40);
+        watchVideoId = makeStableFallbackId(U.normalizeUrlKey(currentUrl));
       }
       const canonicalWatchUrl = urlMatch?.canonicalUrl || currentUrl.split('#')[0];
       const videoKey = `${watchSiteKey}:${watchVideoId}`;
 
       const ogTitle = (document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '').trim();
       const h1Title = extractDomText(['h1.title', 'h1', 'h2.page-title']);
-      const rawTitle = h1Title || String(jsonLd?.name || '') || ogTitle || cleanTitle(document.title || '', pageSiteInfo.siteName);
+      const rawTitle = inlineStreams.title || h1Title || primaryJsonLd?.name || ogTitle || cleanTitle(document.title || '', pageSiteInfo.siteName);
 
-      const authorFromJsonLd = typeof jsonLd?.author === 'string'
-        ? jsonLd.author
-        : String(jsonLd?.author?.name || '');
       const author =
-        authorFromJsonLd.trim() ||
+        primaryJsonLd?.author ||
         extractDomText([
           '.usernameWrap a',
           '.videoUploaderBlock a',
@@ -459,7 +767,7 @@
           'meta[name="author"]',
         ]);
 
-      const jsonLdDur = jsonLd?.duration ? U.parseHumanDurationMs(String(jsonLd.duration)) : 0;
+      const jsonLdDur = primaryJsonLd?.durationMs || 0;
       const ogDurSec = Number(
         document.querySelector('meta[property="og:duration"], meta[property="video:duration"]')?.getAttribute('content') || 0
       );
@@ -468,20 +776,24 @@
           ? Math.round(primaryVideoEl.duration * 1000)
           : 0;
       const durationMs = jsonLdDur || (ogDurSec > 0 ? Math.round(ogDurSec * 1000) : 0) || vidDurMs;
+      const isLiveWatch = Boolean(
+        primaryJsonLd?.isLive ||
+        (primaryVideoEl && primaryVideoEl.duration === Infinity)
+      );
 
       const spPosterRaw = shredditPlayer?.getAttribute?.('poster') || '';
       const spPosterParsed = spPosterRaw ? U.safeParseUrl(spPosterRaw, currentUrl) : null;
       const ogImgRaw = (document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '').trim();
       const ogImgParsed = ogImgRaw ? U.safeParseUrl(ogImgRaw, currentUrl) : null;
-      const jsonThumbRaw = Array.isArray(jsonLd?.thumbnailUrl) ? jsonLd.thumbnailUrl[0] : (jsonLd?.thumbnailUrl || '');
-      const jsonThumbParsed = jsonThumbRaw ? U.safeParseUrl(String(jsonThumbRaw), currentUrl) : null;
+      const jsonThumbParsed = primaryJsonLd?.thumbUrl ? U.safeParseUrl(primaryJsonLd.thumbUrl, currentUrl) : null;
       const vidPosterRaw = primaryVideoEl?.getAttribute?.('poster') || '';
       const vidPosterParsed = vidPosterRaw ? U.safeParseUrl(vidPosterRaw, currentUrl) : null;
+      const inlinePosterParsed = inlineStreams.posterUrl ? U.safeParseUrl(inlineStreams.posterUrl, currentUrl) : null;
 
       let thumbUrl = '';
-      for (const cand of [spPosterParsed, ogImgParsed, jsonThumbParsed, vidPosterParsed]) {
+      for (const cand of [spPosterParsed, ogImgParsed, jsonThumbParsed, vidPosterParsed, inlinePosterParsed]) {
         if (!cand || U.isIgnoredMediaUrl(cand.href)) continue;
-        if (cand === ogImgParsed && U.isAuxiliaryAssetUrl && U.isAuxiliaryAssetUrl(cand.href) && (spPosterParsed || jsonThumbParsed || vidPosterParsed)) {
+        if (cand === ogImgParsed && U.isAuxiliaryAssetUrl && U.isAuxiliaryAssetUrl(cand.href) && (spPosterParsed || jsonThumbParsed || vidPosterParsed || inlinePosterParsed)) {
           continue;
         }
         thumbUrl = cand.href;
@@ -515,9 +827,84 @@
           }
         }
       }
+      if (!hlsUrl && primaryJsonLd?.contentUrl && primaryJsonLd.isHlsContent) {
+        hlsUrl = primaryJsonLd.contentUrl;
+      }
+      if (!hlsUrl && inlineStreams.hlsUrl) {
+        hlsUrl = inlineStreams.hlsUrl;
+      }
+      if (!hlsUrl && hasDirectOgVideo && (ogVideoParsed.href.includes('.m3u8') || ogVideoType.includes('mpegurl'))) {
+        hlsUrl = ogVideoParsed.href;
+      }
+
+      const directVariants = [];
+      const seenDirectKeys = new Set();
+      const pushDirectVariant = (vObj) => {
+        if (!vObj || !vObj.url || vObj.url.startsWith('blob:') || vObj.url.includes('.m3u8')) return;
+        const k = U.normalizeUrlKey(vObj.url);
+        if (seenDirectKeys.has(k)) return;
+        seenDirectKeys.add(k);
+        directVariants.push(vObj);
+      };
+      if (primaryJsonLd?.contentUrl && !primaryJsonLd.isHlsContent) {
+        const extJ = U.getExtensionFromUrlOrMime(primaryJsonLd.contentUrl) || 'mp4';
+        pushDirectVariant({
+          url: primaryJsonLd.contentUrl,
+          label: primaryJsonLd.height ? `${primaryJsonLd.height}p ${extJ.toUpperCase()}` : extJ.toUpperCase(),
+          width: primaryJsonLd.width || 0,
+          height: primaryJsonLd.height || 0,
+          ext: extJ,
+          mimeType: extJ === 'webm' ? 'video/webm' : 'video/mp4',
+        });
+      }
+      if (hasDirectOgVideo && !ogVideoParsed.href.includes('.m3u8') && !ogVideoParsed.href.includes('.mpd')) {
+        const extOg = U.getExtensionFromUrlOrMime(ogVideoParsed.href, ogVideoType) || 'mp4';
+        pushDirectVariant({
+          url: ogVideoParsed.href,
+          label: extOg.toUpperCase(),
+          width: 0,
+          height: 0,
+          ext: extOg,
+          mimeType: ogVideoType.startsWith('video/') ? ogVideoType : (extOg === 'webm' ? 'video/webm' : 'video/mp4'),
+        });
+      }
+      for (const iv of inlineStreams.variants) {
+        pushDirectVariant(iv);
+      }
+      if (primaryVideoEl) {
+        const domVidUrls = [];
+        if (videoSrc && !videoSrc.startsWith('blob:') && !videoSrc.includes('.m3u8')) {
+          const p = U.safeParseUrl(videoSrc, currentUrl);
+          if (p && !U.isIgnoredMediaUrl(p.href) && U.classifyMediaUrl(p.href) === 'video') {
+            domVidUrls.push({ url: p.href, mimeType: '' });
+          }
+        }
+        for (const s of primaryVideoEl.querySelectorAll?.('source') || []) {
+          const sHref = s.getAttribute?.('src') || s.src || '';
+          if (!sHref || sHref.startsWith('blob:') || sHref.includes('.m3u8')) continue;
+          const p = U.safeParseUrl(sHref, currentUrl);
+          if (p && !U.isIgnoredMediaUrl(p.href) && U.classifyMediaUrl(p.href) === 'video') {
+            domVidUrls.push({ url: p.href, mimeType: s.getAttribute?.('type') || '' });
+          }
+        }
+        for (const d of domVidUrls) {
+          const extD = U.getExtensionFromUrlOrMime(d.url, d.mimeType) || 'mp4';
+          pushDirectVariant({
+            url: d.url,
+            label: primaryVideoEl.videoHeight ? `${primaryVideoEl.videoHeight}p ${extD.toUpperCase()}` : extD.toUpperCase(),
+            width: primaryVideoEl.videoWidth || 0,
+            height: primaryVideoEl.videoHeight || 0,
+            ext: extD,
+            mimeType: d.mimeType || (extD === 'webm' ? 'video/webm' : 'video/mp4'),
+          });
+        }
+      }
+      directVariants.sort((a, b) => (b.height || 0) - (a.height || 0));
 
       const maxHeight =
         primaryVideoEl?.videoHeight ||
+        directVariants[0]?.height ||
+        primaryJsonLd?.height ||
         U.parseQualityBadgeHeight(extractDomText(['.video-hd-mark', '.hd-thumbnail', '[class*="hd-mark"]']));
 
       seenVideoKeys.add(videoKey);
@@ -531,23 +918,70 @@
             videoId: watchVideoId,
             siteKey: watchSiteKey,
             isPrimaryVideo: true,
+            isLiveStream: isLiveWatch,
             title: rawTitle,
             author,
             durationMs,
             maxHeight,
-            videoWidth: primaryVideoEl?.videoWidth || 0,
+            videoWidth: primaryVideoEl?.videoWidth || directVariants[0]?.width || primaryJsonLd?.width || 0,
             thumbUrl,
             hlsUrl,
+            variants: directVariants,
             source: 'universal-watch',
           },
           getOrder
         )
       );
+
+      // Emit additional distinct JSON-LD VideoObjects on multi-video pages (e.g. articles with multiple embedded videos)
+      const primaryContentKey = primaryJsonLd?.contentUrl ? U.normalizeUrlKey(primaryJsonLd.contentUrl) : '';
+      const primaryHlsKey = hlsUrl ? U.normalizeUrlKey(hlsUrl) : '';
+      for (let ji = 1; ji < jsonLdMetas.length; ji++) {
+        const extra = jsonLdMetas[ji];
+        if (!extra || !extra.contentUrl) continue;
+        const cKey = U.normalizeUrlKey(extra.contentUrl);
+        if (cKey === primaryContentKey || cKey === primaryHlsKey || seenDirectKeys.has(cKey)) continue;
+        seenDirectKeys.add(cKey);
+        if (extra.thumbUrl) seenThumbUrlKeys.add(U.normalizeUrlKey(extra.thumbUrl));
+        const extraExt = extra.isHlsContent ? 'm3u8' : (U.getExtensionFromUrlOrMime(extra.contentUrl) || 'mp4');
+        const extraStem = U.sanitizeSegment(extra.name || `video_${ji + 1}`, 56) || `video_${ji + 1}`;
+        items.push({
+          id: cKey,
+          kind: 'video',
+          isPrimaryVideo: false,
+          isLiveStream: Boolean(extra.isLive),
+          url: extra.contentUrl,
+          previewUrl: extra.thumbUrl || '',
+          posterUrl: extra.thumbUrl || '',
+          hlsUrl: extra.isHlsContent ? extra.contentUrl : '',
+          mimeType: extra.isHlsContent ? 'application/vnd.apple.mpegurl' : (extraExt === 'webm' ? 'video/webm' : 'video/mp4'),
+          ext: extraExt,
+          width: extra.width || 0,
+          height: extra.height || 0,
+          durationMs: extra.durationMs || 0,
+          variants: extra.isHlsContent
+            ? []
+            : [{ url: extra.contentUrl, label: extra.height ? `${extra.height}p ${extraExt.toUpperCase()}` : extraExt.toUpperCase(), width: extra.width || 0, height: extra.height || 0, ext: extraExt }],
+          source: 'jsonld-video',
+          site: currentHost || 'site',
+          author: extra.author || '',
+          authorName: extra.author || '',
+          postId: '',
+          postUrl: canonicalWatchUrl,
+          caption: extra.name || '',
+          filename: U.sanitizeFilename(`${extraStem}.${extraExt === 'm3u8' ? 'mp4' : extraExt}`, extraExt === 'm3u8' ? 'mp4' : extraExt),
+          needsResolve: false,
+          isAuxiliary: false,
+          orderIndex: getOrder(),
+          discoveredAt: Date.now(),
+        });
+      }
     }
 
     // Pass 2: Universal card scan (Search, Home, Channels, Categories, Related)
     const allAnchors = document.querySelectorAll?.('a[href]') || [];
     const groups = new Map();
+    const imgLinkCountCache = new WeakMap();
     let scannedAnchors = 0;
 
     for (const a of allAnchors) {
@@ -568,8 +1002,12 @@
       if (!match && U.EXCLUDED_VIDEO_PATH_RE && U.EXCLUDED_VIDEO_PATH_RE.test(parsed.pathname || '/')) continue;
       if (!match && typeof a.closest === 'function' && a.closest(AUTHOR_WRAPPER_SELECTOR)) continue;
       if (!sameSite && !match) continue;
+      const hasImgInside = Boolean(a.querySelector?.('img'));
+      if (!match && !hasImgInside && !hasVideoDataAttribute(a) && !groups.has(`url:${U.normalizeUrlKey(`${parsed.origin}${parsed.pathname}${parsed.search}`)}`)) {
+        continue;
+      }
 
-      const cardEl = findCardContainer(a, currentUrl);
+      const cardEl = findCardContainer(a, currentUrl, imgLinkCountCache);
       if (!cardEl) continue;
       if (SKIP_CONTAINER_RE.test(String(cardEl.className || ''))) continue;
 
@@ -582,10 +1020,10 @@
         grp = {
           key,
           canonicalUrl: match ? match.canonicalUrl : parsed.href.split('#')[0],
-          videoId: match ? match.videoId : U.sanitizeSegment(`${parsed.pathname}_${parsed.search}`, 40),
+          videoId: match ? match.videoId : makeStableFallbackId(`${parsed.pathname}_${parsed.search}`),
           siteKey: match ? match.siteKey : linkSiteInfo.siteKey,
           urlConfidence: match ? match.confidence : 'none',
-          isYtDlpHost: linkSiteInfo.engineSupport === 'yt-dlp',
+          isVideoPlatformHost: Boolean(linkSiteInfo.isVideoPlatform),
           anchors: [],
           cardEl,
         };
@@ -654,7 +1092,7 @@
       if (hasDataAttr) score += 3;
       if (maxHeight > 0) score += 1;
 
-      const accepted = grp.isYtDlpHost
+      const accepted = grp.isVideoPlatformHost
         ? (grp.urlConfidence === 'known' || score >= 3)
         : (score >= 5);
       if (!accepted) continue;
@@ -711,6 +1149,7 @@
   root.IBaixadorUniversalVideoAdapter = {
     buildPresets,
     buildItemsForVideo,
+    extractInlineAndAttrPlayerStreams,
     scanDom,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : self);

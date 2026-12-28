@@ -1,11 +1,262 @@
 (function installIBaixadorPageHook() {
   'use strict';
 
-  if (window.__IBX_PAGE_HOOK_INSTALLED__) return;
-  window.__IBX_PAGE_HOOK_INSTALLED__ = true;
+  const HOOK_GUARD_SYM = Symbol.for('__ibx_page_hook_installed__');
+  if (typeof window !== 'undefined' && window[HOOK_GUARD_SYM] === true) return;
+  try {
+    if (typeof window !== 'undefined') {
+      Object.defineProperty(window, HOOK_GUARD_SYM, {
+        value: true,
+        configurable: false,
+        enumerable: false,
+        writable: false,
+      });
+    }
+  } catch {
+    // ignore in locked environments
+  }
 
-  const EVT_TO_EXT = '__ibx_page_to_ext__';
-  const EVT_FROM_EXT = '__ibx_ext_to_page__';
+  // Capture pristine intrinsics before host page scripts can monkey-patch them
+  const useEvProto = typeof EventTarget === 'function' && window instanceof EventTarget;
+  const rawAddEv = useEvProto ? EventTarget.prototype.addEventListener : window.addEventListener;
+  const rawRemoveEv = useEvProto ? EventTarget.prototype.removeEventListener : window.removeEventListener;
+  const rawDispatchEv = useEvProto ? EventTarget.prototype.dispatchEvent : window.dispatchEvent;
+  const origWinAddEventListener = typeof rawAddEv === 'function' ? rawAddEv.bind(window) : () => {};
+  const origWinRemoveEventListener = typeof rawRemoveEv === 'function' ? rawRemoveEv.bind(window) : () => {};
+  const origWinDispatchEvent = typeof rawDispatchEv === 'function' ? rawDispatchEv.bind(window) : () => false;
+  const OrigCustomEvent = CustomEvent;
+  const origObjectCreate = Object.create;
+  const rawStopImmediate =
+    typeof Event === 'function' && Event.prototype && typeof Event.prototype.stopImmediatePropagation === 'function'
+      ? Event.prototype.stopImmediatePropagation
+      : typeof OrigCustomEvent === 'function' &&
+          OrigCustomEvent.prototype &&
+          typeof OrigCustomEvent.prototype.stopImmediatePropagation === 'function'
+        ? OrigCustomEvent.prototype.stopImmediatePropagation
+        : null;
+  const getCustomEventDetail =
+    typeof CustomEvent === 'function' && CustomEvent.prototype
+      ? Object.getOwnPropertyDescriptor(CustomEvent.prototype, 'detail')?.get
+      : null;
+  const jsonParse = JSON.parse;
+  const jsonStringify = JSON.stringify;
+  const origObjectKeys = Object.keys;
+  const origIsArray = Array.isArray;
+  const origHasOwn = Object.prototype.hasOwnProperty;
+
+  // Prototype-safe JSON serializer: never invokes Object.prototype.toJSON or Array.prototype.toJSON
+  function safeJsonStringify(val) {
+    if (val === null || val === undefined) return 'null';
+    const t = typeof val;
+    if (t === 'string') return jsonStringify(val);
+    if (t === 'number') return Number.isFinite(val) ? String(val) : 'null';
+    if (t === 'boolean') return val ? 'true' : 'false';
+    if (origIsArray(val)) {
+      let out = '[';
+      for (let i = 0; i < val.length; i++) {
+        if (i > 0) out += ',';
+        const elem = val[i];
+        out += elem === undefined || typeof elem === 'function' || typeof elem === 'symbol'
+          ? 'null'
+          : safeJsonStringify(elem);
+      }
+      return out + ']';
+    }
+    if (t === 'object') {
+      const keys = origObjectKeys(val);
+      let out = '{';
+      let first = true;
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (!origHasOwn.call(val, k)) continue;
+        const v = val[k];
+        if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+        if (!first) out += ',';
+        first = false;
+        out += jsonStringify(k) + ':' + safeJsonStringify(v);
+      }
+      return out + '}';
+    }
+    return 'null';
+  }
+
+  function safeStopImmediate(ev) {
+    try {
+      if (typeof rawStopImmediate === 'function') {
+        rawStopImmediate.call(ev);
+      } else if (ev && typeof ev.stopImmediatePropagation === 'function') {
+        ev.stopImmediatePropagation();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function readEventDetail(ev) {
+    try {
+      return typeof getCustomEventDetail === 'function' ? getCustomEventDetail.call(ev) : ev?.detail;
+    } catch {
+      return ev?.detail;
+    }
+  }
+
+  const hookedFns = new WeakSet();
+  function maskWrappedFunction(wrapped, original) {
+    hookedFns.add(wrapped);
+    try {
+      if (typeof original === 'function' && typeof original.toString === 'function') {
+        Object.defineProperty(wrapped, 'toString', {
+          value: () => original.toString(),
+          configurable: true,
+          enumerable: false,
+          writable: true,
+        });
+      }
+    } catch {
+      // ignore non-configurable function properties
+    }
+    return wrapped;
+  }
+
+  function randomHex(bytesLen = 16) {
+    try {
+      const arr = new Uint8Array(bytesLen);
+      crypto.getRandomValues(arr);
+      let out = '';
+      for (let i = 0; i < arr.length; i++) out += arr[i].toString(16).padStart(2, '0');
+      return out;
+    } catch {
+      return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+    }
+  }
+
+  const BOOT_INIT_EVT = '__ibx_boot_init__';
+  const BOOT_REQ_EVT = '__ibx_boot_req__';
+  let bridgeReady = false;
+  let bridgeOutEvent = '';
+  let bridgeInEvent = '';
+  let bridgeToken = '';
+  const earlyQueue = [];
+  const MAX_EARLY_QUEUE = 64;
+  let onBridgeCommand = null;
+
+  function createNullProtoEventInit(detailStr) {
+    const o = origObjectCreate(null);
+    o.detail = detailStr;
+    o.bubbles = false;
+    o.cancelable = false;
+    o.composed = false;
+    return o;
+  }
+
+  function dispatchAuthenticated(type, payload) {
+    if (!bridgeReady || !bridgeOutEvent) return;
+    try {
+      const env = origObjectCreate(null);
+      env.token = bridgeToken;
+      env.type = type;
+      env.payload = payload;
+      origWinDispatchEvent(
+        new OrigCustomEvent(
+          bridgeOutEvent,
+          createNullProtoEventInit(safeJsonStringify(env))
+        )
+      );
+    } catch {
+      // Never break host page
+    }
+  }
+
+  function completeBootstrap(cfg) {
+    if (bridgeReady || !cfg || typeof cfg !== 'object') return;
+    const outEvt = origHasOwn.call(cfg, 'p2cEvent') && typeof cfg.p2cEvent === 'string' ? cfg.p2cEvent : '';
+    const inEvt = origHasOwn.call(cfg, 'c2pEvent') && typeof cfg.c2pEvent === 'string' ? cfg.c2pEvent : '';
+    const tok = origHasOwn.call(cfg, 'token') && typeof cfg.token === 'string' ? cfg.token : '';
+    if (!outEvt || !inEvt || !tok) return;
+    bridgeReady = true;
+    bridgeOutEvent = outEvt;
+    bridgeInEvent = inEvt;
+    bridgeToken = tok;
+    origWinRemoveEventListener(BOOT_INIT_EVT, onBootInit, true);
+    origWinRemoveEventListener(bootReplyEvt, onBootReply, true);
+
+    origWinAddEventListener(
+      bridgeInEvent,
+      (ev) => {
+        try {
+          const rawDetail = readEventDetail(ev);
+          if (typeof rawDetail !== 'string') return;
+          const msg = jsonParse(rawDetail);
+          if (!msg || typeof msg !== 'object' || !origHasOwn.call(msg, 'token') || msg.token !== bridgeToken) return;
+          safeStopImmediate(ev);
+          if (typeof onBridgeCommand === 'function') onBridgeCommand(msg);
+        } catch {
+          // ignore
+        }
+      },
+      true
+    );
+
+    // Acknowledge handshake synchronously on dedicated ack channel when provided so ISOLATED world disarms BOOT_REQ_EVT immediately
+    if (origHasOwn.call(cfg, 'ackEvent') && typeof cfg.ackEvent === 'string' && cfg.ackEvent) {
+      try {
+        const ackObj = origObjectCreate(null);
+        ackObj.token = bridgeToken;
+        origWinDispatchEvent(
+          new OrigCustomEvent(cfg.ackEvent, createNullProtoEventInit(safeJsonStringify(ackObj)))
+        );
+      } catch {
+        // ignore
+      }
+    }
+
+    while (earlyQueue.length > 0) {
+      const next = earlyQueue.shift();
+      dispatchAuthenticated(next.type, next.payload);
+    }
+  }
+
+  const bootReplyEvt = `__ibx_r_${randomHex(16)}`;
+  function onBootInit(ev) {
+    if (bridgeReady) return;
+    try {
+      const rawDetail = readEventDetail(ev);
+      if (typeof rawDetail !== 'string') return;
+      const cfg = jsonParse(rawDetail);
+      if (cfg && typeof cfg === 'object' && origHasOwn.call(cfg, 'p2cEvent') && origHasOwn.call(cfg, 'token')) {
+        safeStopImmediate(ev);
+      }
+      completeBootstrap(cfg);
+    } catch {
+      // ignore
+    }
+  }
+  function onBootReply(ev) {
+    if (bridgeReady) return;
+    try {
+      const rawDetail = readEventDetail(ev);
+      if (typeof rawDetail !== 'string') return;
+      const cfg = jsonParse(rawDetail);
+      if (cfg && typeof cfg === 'object' && origHasOwn.call(cfg, 'p2cEvent') && origHasOwn.call(cfg, 'token')) {
+        safeStopImmediate(ev);
+      }
+      completeBootstrap(cfg);
+    } catch {
+      // ignore
+    }
+  }
+
+  origWinAddEventListener(BOOT_INIT_EVT, onBootInit, { capture: true });
+  origWinAddEventListener(bootReplyEvt, onBootReply, { capture: true });
+  try {
+    const reqObj = origObjectCreate(null);
+    reqObj.replyEvent = bootReplyEvt;
+    origWinDispatchEvent(
+      new OrigCustomEvent(BOOT_REQ_EVT, createNullProtoEventInit(safeJsonStringify(reqObj)))
+    );
+  } catch {
+    // ignore
+  }
 
   function isXHost() {
     const h = (location.hostname || '').toLowerCase();
@@ -27,10 +278,15 @@
     return h === 'suno.com' || h.endsWith('.suno.com') || h === 'suno.ai' || h.endsWith('.suno.ai');
   }
 
+  const ytPlayerCache = new Map();
+  const YT_PLAYER_CACHE_MAX = 40;
+  const YT_INVALID_IDS = new Set(['videoseries', 'live_stream']);
+
   function getCurrentYouTubeVideoId() {
     try {
       const u = new URL(location.href);
-      const isValidId = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{11}$/.test(s);
+      const isValidId = (s) =>
+        typeof s === 'string' && /^[A-Za-z0-9_-]{11}$/.test(s) && !YT_INVALID_IDS.has(s.toLowerCase());
       if (u.hostname.toLowerCase() === 'youtu.be') {
         const seg = u.pathname.split('/').filter(Boolean)[0] || '';
         return isValidId(seg) ? seg : '';
@@ -47,15 +303,71 @@
     return '';
   }
 
-  function extractYouTubePlayerPayload(resp, source) {
+  function extractYouTubePlayerPayload(resp, source, { cacheOnly = false } = {}) {
     if (!resp || typeof resp !== 'object') return null;
     const vd = resp.videoDetails;
     if (!vd || !vd.videoId) return null;
 
     const videoId = String(vd.videoId);
+    if (YT_INVALID_IDS.has(videoId.toLowerCase())) return null;
+
+    // Cache lightweight copy of pre-fetched player responses before SPA pushState updates location.href
+    const rawSd = resp.streamingData || {};
+    const slimThumbs = Array.isArray(vd.thumbnail?.thumbnails)
+      ? vd.thumbnail.thumbnails
+          .filter((t) => t && t.url)
+          .map((t) => ({ url: String(t.url), width: Number(t.width) || 0, height: Number(t.height) || 0 }))
+      : [];
+    const slimFormats = Array.isArray(rawSd.formats)
+      ? rawSd.formats
+          .filter((f) => f && f.url && typeof f.url === 'string')
+          .map((f) => ({
+            url: f.url,
+            mimeType: String(f.mimeType || ''),
+            qualityLabel: String(f.qualityLabel || ''),
+            width: Number(f.width) || 0,
+            height: Number(f.height) || 0,
+            bitrate: Number(f.bitrate) || 0,
+          }))
+      : [];
+    const slimAdaptive = Array.isArray(rawSd.adaptiveFormats)
+      ? rawSd.adaptiveFormats
+          .filter((f) => f && typeof f === 'object' && (Number(f.height) || 0) > 0)
+          .map((f) => ({
+            mimeType: String(f.mimeType || ''),
+            width: Number(f.width) || 0,
+            height: Number(f.height) || 0,
+          }))
+      : [];
+    const slimResp = {
+      videoDetails: {
+        videoId,
+        title: String(vd.title || ''),
+        author: String(vd.author || ''),
+        channelId: String(vd.channelId || ''),
+        lengthSeconds: Number(vd.lengthSeconds) || 0,
+        isLive: Boolean(vd.isLive),
+        isLiveContent: Boolean(vd.isLiveContent),
+        thumbnail: { thumbnails: slimThumbs },
+      },
+      streamingData: {
+        hlsManifestUrl: typeof rawSd.hlsManifestUrl === 'string' ? rawSd.hlsManifestUrl : '',
+        formats: slimFormats,
+        adaptiveFormats: slimAdaptive,
+      },
+    };
+    if (ytPlayerCache.has(videoId)) {
+      ytPlayerCache.delete(videoId);
+    } else if (ytPlayerCache.size >= YT_PLAYER_CACHE_MAX) {
+      const oldest = ytPlayerCache.keys().next().value;
+      if (oldest !== undefined) ytPlayerCache.delete(oldest);
+    }
+    ytPlayerCache.set(videoId, { resp: slimResp, source: source || 'player' });
+
+    if (cacheOnly) return null;
     const currentId = getCurrentYouTubeVideoId();
-    // On watch/shorts/live routes, ignore stale SSR payload from an earlier video
-    if (currentId && currentId !== videoId) return null;
+    // Only emit player payloads that match the currently active watch/shorts/live route
+    if (!currentId || currentId !== videoId) return null;
 
     const rawThumbs = Array.isArray(vd.thumbnail?.thumbnails) ? vd.thumbnail.thumbnails : [];
     const thumbnails = rawThumbs
@@ -121,6 +433,12 @@
       maxWidth,
       maxHeight,
       directFormats,
+      hlsManifestUrl: typeof sd.hlsManifestUrl === 'string' ? sd.hlsManifestUrl : '',
+      isLive: Boolean(
+        vd.isLive ||
+        (vd.isLiveContent && lengthSec === 0) ||
+        (typeof sd.hlsManifestUrl === 'string' && sd.hlsManifestUrl.length > 0 && lengthSec === 0)
+      ),
       source: source || 'player',
     };
   }
@@ -140,6 +458,24 @@
 
   function scanYouTubePageInternals() {
     if (!isYouTubeHost()) return;
+    try {
+      const curId = getCurrentYouTubeVideoId();
+      if (curId && ytPlayerCache.has(curId)) {
+        const cached = ytPlayerCache.get(curId);
+        if (cached?.resp && processYouTubePlayerObject(cached.resp, cached.source || 'yt-cache')) return;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const shortsPlayer = document.getElementById('shorts-player');
+      if (shortsPlayer && typeof shortsPlayer.getPlayerResponse === 'function') {
+        const pr = shortsPlayer.getPlayerResponse();
+        if (processYouTubePlayerObject(pr, 'shorts_player')) return;
+      }
+    } catch {
+      // ignore
+    }
     try {
       const moviePlayer = document.getElementById('movie_player');
       if (moviePlayer && typeof moviePlayer.getPlayerResponse === 'function') {
@@ -171,15 +507,13 @@
   }
 
   function emit(type, payload) {
-    try {
-      document.dispatchEvent(
-        new CustomEvent(EVT_TO_EXT, {
-          detail: JSON.stringify({ type, payload }),
-        })
-      );
-    } catch {
-      // Never break host page
+    if (!bridgeReady) {
+      if (earlyQueue.length < MAX_EARLY_QUEUE) {
+        earlyQueue.push({ type, payload });
+      }
+      return;
     }
+    dispatchAuthenticated(type, payload);
   }
 
   function isIgnoredStreamOrSegment(url) {
@@ -225,6 +559,15 @@
       return true;
     }
     if (low.includes('d2lwuy8qc234o3.cloudfront.net/1/clip/')) {
+      return true;
+    }
+    if (/(?:^|\/)ping\.m3u8(?:[?#]|$)/i.test(low)) {
+      return true;
+    }
+    if (
+      /(?:^|\/\/)(?:[a-z0-9-]+\.)?doppio(?:cdn|streams)\.[a-z0-9-]+\//i.test(low) &&
+      /\.(?:m3u8|mp4|m4s|m4a|m4v|aac|ts|webm)(?:[?#]|$)/i.test(low)
+    ) {
       return true;
     }
     if (low.endsWith('.m4s') || low.endsWith('.ts') || low.includes('/seg-') || low.includes('chunk_')) {
@@ -318,7 +661,7 @@
     let author = ctx.author || '';
     const expandedUrl = entity.expanded_url || entity.expandedUrl || '';
     if ((!postId || !author) && expandedUrl) {
-      const m = expandedUrl.match(/https?:\/\/(?:x|twitter)\.com\/([^/]+)\/status\/(\d+)/i);
+      const m = expandedUrl.match(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([^/]+)\/status\/(\d+)/i);
       if (m) {
         if (!author && m[1] !== 'i') author = m[1];
         if (!postId) postId = m[2];
@@ -348,7 +691,7 @@
       if (!Array.isArray(bv)) return;
       for (const item of bv) {
         if (item?.key === 'unified_card' && typeof item?.value?.string_value === 'string') {
-          const parsed = JSON.parse(item.value.string_value);
+          const parsed = jsonParse(item.value.string_value);
           if (parsed && parsed.media_entities && typeof parsed.media_entities === 'object') {
             for (const entity of Object.values(parsed.media_entities)) {
               const norm = normalizeMediaEntity(entity, ctx, source);
@@ -457,7 +800,7 @@
   }
 
   function isXApiUrl(url) {
-    return /^https:\/\/(?:api\.)?(?:x|twitter)\.com\/(?:i\/api\/)?(?:graphql|1\.1|2)\//i.test(url || '');
+    return /^https:\/\/(?:(?:api|mobile|pro|www)\.)?(?:x|twitter)\.com\/(?:i\/api\/)?(?:graphql|1\.1|2)\//i.test(url || '');
   }
 
   function processXJsonText(text, source) {
@@ -466,7 +809,7 @@
       return;
     }
     try {
-      const data = JSON.parse(text);
+      const data = jsonParse(text);
       const records = extractXMediaFromPayload(data, source);
       if (records.length > 0) {
         emit('X_MEDIA_BATCH', records);
@@ -482,7 +825,7 @@
 
   function isInstagramApiUrl(url) {
     if (!url || typeof url !== 'string') return false;
-    return /^(?:https:\/\/(?:www\.|i\.|graph\.)?instagram\.com)?\/(?:api\/graphql|graphql\/query|api\/v1\/(?:media|feed|clips|reels|users|tags|locations)\/)/i.test(url);
+    return /^(?:https:\/\/(?:www\.|i\.|graph\.)?instagram\.com)?\/(?:api\/graphql|graphql\/query|api\/v1\/(?:media|feed|clips|reels|stories|users|tags|locations)\/)/i.test(url);
   }
 
   function parseIsoDurationMs(isoStr) {
@@ -719,7 +1062,7 @@
     if (!cleaned) return;
     const collected = [];
     try {
-      const parsed = JSON.parse(cleaned);
+      const parsed = jsonParse(cleaned);
       collected.push(...extractIgMediaFromPayload(parsed, source));
     } catch {
       if (cleaned.includes('\n')) {
@@ -727,7 +1070,7 @@
           const trimmed = line.trim();
           if (!trimmed || !trimmed.startsWith('{')) continue;
           try {
-            const parsed = JSON.parse(trimmed);
+            const parsed = jsonParse(trimmed);
             collected.push(...extractIgMediaFromPayload(parsed, source));
           } catch {
             // Ignore partial NDJSON line
@@ -747,7 +1090,7 @@
   function isSunoCatalogApiUrl(url) {
     if (!url || typeof url !== 'string') return false;
     if (/\/mango\/rights\b/i.test(url)) return false;
-    return /^(?:https:\/\/(?:studio-api(?:\.prod)?\.|(?:www\.)?)?suno\.(?:com|ai))?\/(?:a\/)?api\/(?:feed|project|unified\/feed|clip|clips|gen\/)\b/i.test(url);
+    return /^(?:https:\/\/(?:studio-api(?:[.-]prod)?\.|(?:www\.)?)?suno\.(?:com|ai))?\/(?:a\/)?api\/(?:feed|project|unified\/feed|clip|clips|gen)\b/i.test(url);
   }
 
   function extractSunoClipsFromPayload(root, source) {
@@ -828,7 +1171,7 @@
     if (!text || typeof text !== 'string') return;
     if (!text.includes('audio_url') && !text.includes('media_urls') && !text.includes('song_schema')) return;
     try {
-      const parsed = JSON.parse(text);
+      const parsed = jsonParse(text);
       const clips = extractSunoClipsFromPayload(parsed, source);
       if (clips.length > 0) rememberAndEmitSunoClips(clips);
     } catch {
@@ -839,43 +1182,138 @@
   function scanSunoPageInternals() {
     if (!isSunoHost()) return;
     if (sunoClipCache.size > 0) {
-      emit('SUNO_MEDIA_BATCH', [...sunoClipCache.values()]);
+      const songMatch = (location.pathname || '').match(/^\/song\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+      if (songMatch) {
+        const targetId = songMatch[1].toLowerCase();
+        const exact =
+          sunoClipCache.get(targetId) ||
+          [...sunoClipCache.values()].find((c) => String(c?.id || '').toLowerCase() === targetId);
+        if (exact) {
+          emit('SUNO_MEDIA_BATCH', [exact]);
+        }
+        return;
+      }
+      const visibleIds = new Set();
+      try {
+        const nodes = document.querySelectorAll('a[href*="/song/"], [data-clip-id]');
+        for (const el of nodes) {
+          const cid = el.getAttribute?.('data-clip-id') || '';
+          if (cid && /^[0-9a-f-]{16,}$/i.test(cid)) visibleIds.add(cid.toLowerCase());
+          const href = el.getAttribute?.('href') || '';
+          const m = href.match(/\/song\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+          if (m) visibleIds.add(m[1].toLowerCase());
+        }
+      } catch {
+        // Ignore DOM query errors
+      }
+      if (visibleIds.size > 0) {
+        const scoped = [];
+        for (const clip of sunoClipCache.values()) {
+          if (clip?.id && visibleIds.has(String(clip.id).toLowerCase())) {
+            scoped.push(clip);
+          }
+        }
+        if (scoped.length > 0) {
+          emit('SUNO_MEDIA_BATCH', scoped);
+        }
+      }
     }
   }
 
   if (isXHost() || isYouTubeHost() || isInstagramHost() || isSunoHost()) {
+    const isSuppressedXTimelineOnStatus = (url) =>
+      /\/status\/\d+/i.test(location.pathname || '') &&
+      /\/(?:HomeTimeline|HomeLatestTimeline)\b/i.test(String(url || ''));
+
+    const MAX_CLONE_TEXT_BYTES = 8 * 1024 * 1024;
+    async function readClonedTextBounded(res) {
+      const cl = Number(res.headers?.get?.('content-length') || 0);
+      if (cl > MAX_CLONE_TEXT_BYTES) return '';
+      const cloned = res.clone();
+      if (cloned.body && typeof cloned.body.getReader === 'function') {
+        const reader = cloned.body.getReader();
+        const chunks = [];
+        let total = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            total += value.byteLength;
+            if (total > MAX_CLONE_TEXT_BYTES) {
+              await reader.cancel().catch(() => {});
+              return '';
+            }
+            chunks.push(value);
+          }
+        } finally {
+          try { reader.releaseLock(); } catch { /* ignore */ }
+        }
+        const buf = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
+        return new TextDecoder('utf-8').decode(buf);
+      }
+      const txt = await cloned.text();
+      return txt.length <= MAX_CLONE_TEXT_BYTES ? txt : '';
+    }
+
     // 1. Hook window.fetch (X.com, YouTube, Instagram & Suno only — prevents unrelated sites from blaming extension in console)
     try {
       const origFetch = window.fetch;
-      if (typeof origFetch === 'function') {
-        window.fetch = function hookedFetch(input, init) {
-          const reqUrl = typeof input === 'string' ? input : input?.url || '';
+      if (typeof origFetch === 'function' && !hookedFns.has(origFetch)) {
+        const hookedFetch = function hookedFetch(input, init) {
+          let reqUrl = '';
+          try {
+            reqUrl =
+              typeof input === 'string'
+                ? input
+                : input instanceof URL
+                  ? input.href
+                  : input?.url || '';
+          } catch {
+            reqUrl = '';
+          }
           const promise = origFetch.apply(this, arguments);
 
-          promise.then((res) => {
-            try {
-              if (!res || !res.ok) return;
-              const finalUrl = res.url || reqUrl;
-              const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
+          if (promise && typeof promise.then === 'function') {
+            promise.then((res) => {
+              try {
+                if (!res || !res.ok) return;
+                const finalUrl = res.url || reqUrl;
+                const ct = (res.headers?.get?.('content-type') || '').toLowerCase();
 
-              if (isXHost() && isXApiUrl(finalUrl) && ct.includes('json')) {
-                res.clone().text().then((txt) => processXJsonText(txt, 'fetch')).catch(() => {});
-              } else if (isYouTubeHost() && finalUrl.includes('/youtubei/v1/player') && ct.includes('json')) {
-                res.clone().json().then((data) => processYouTubePlayerObject(data, 'fetch-player')).catch(() => {});
-              } else if (isInstagramHost() && isInstagramApiUrl(finalUrl) && (!ct || ct.includes('json') || ct.includes('javascript') || ct.includes('text/plain'))) {
-                res.clone().text().then((txt) => processInstagramJsonText(txt, 'ig-fetch')).catch(() => {});
-              } else if (isSunoHost() && isSunoCatalogApiUrl(finalUrl) && ct.includes('json')) {
-                res.clone().text().then((txt) => processSunoJsonText(txt, 'suno-fetch')).catch(() => {});
-              } else if (!isInstagramHost() && !isSunoHost() && looksLikeInterestingMediaUrl(finalUrl, ct)) {
-                emit('PAGE_MEDIA_URL', { url: finalUrl, contentType: ct });
+                if (isXHost() && isXApiUrl(finalUrl) && ct.includes('json')) {
+                  if (!isSuppressedXTimelineOnStatus(finalUrl)) {
+                    readClonedTextBounded(res).then((txt) => { if (txt) processXJsonText(txt, 'fetch'); }).catch(() => {});
+                  }
+                } else if (
+                  isYouTubeHost() &&
+                  (finalUrl.includes('/youtubei/v1/player') || finalUrl.includes('/youtubei/v1/reel/reel_item_watch')) &&
+                  ct.includes('json')
+                ) {
+                  readClonedTextBounded(res).then((txt) => {
+                    if (!txt) return;
+                    const data = jsonParse(txt);
+                    const pr = data?.playerResponse || data;
+                    processYouTubePlayerObject(pr, 'fetch-player');
+                  }).catch(() => {});
+                } else if (isInstagramHost() && isInstagramApiUrl(finalUrl) && (!ct || ct.includes('json') || ct.includes('javascript') || ct.includes('text/plain'))) {
+                  readClonedTextBounded(res).then((txt) => { if (txt) processInstagramJsonText(txt, 'ig-fetch'); }).catch(() => {});
+                } else if (isSunoHost() && isSunoCatalogApiUrl(finalUrl) && ct.includes('json')) {
+                  readClonedTextBounded(res).then((txt) => { if (txt) processSunoJsonText(txt, 'suno-fetch'); }).catch(() => {});
+                } else if (!isInstagramHost() && !isSunoHost() && looksLikeInterestingMediaUrl(finalUrl, ct)) {
+                  emit('PAGE_MEDIA_URL', { url: finalUrl, contentType: ct });
+                }
+              } catch {
+                // Ignore hook errors
               }
-            } catch {
-              // Ignore hook errors
-            }
-          }).catch(() => {});
+            }).catch(() => {});
+          }
 
           return promise;
         };
+        window.fetch = maskWrappedFunction(hookedFetch, origFetch);
       }
     } catch {
       // Ignore if window.fetch is non-configurable
@@ -885,61 +1323,93 @@
     try {
       const origOpen = XMLHttpRequest.prototype.open;
       const origSend = XMLHttpRequest.prototype.send;
+      const xhrUrlMap = new WeakMap();
+      const xhrLoadBound = new WeakSet();
 
-      XMLHttpRequest.prototype.open = function hookedOpen(method, url) {
-        this.__mvUrl = typeof url === 'string' ? url : String(url || '');
-        return origOpen.apply(this, arguments);
+      const readSafeXhrText = (xhr) => {
+        const t = xhr.responseText;
+        return typeof t === 'string' && t.length > 0 && t.length <= MAX_CLONE_TEXT_BYTES ? t : '';
       };
 
-      XMLHttpRequest.prototype.send = function hookedSend() {
+      const onXhrLoad = function onXhrLoad() {
         try {
-          this.addEventListener('load', () => {
-            try {
-              const finalUrl = this.responseURL || this.__mvUrl || '';
-              const ct = (this.getResponseHeader('content-type') || '').toLowerCase();
-              if (isXHost() && isXApiUrl(finalUrl) && ct.includes('json')) {
-                if (this.responseType === '' || this.responseType === 'text') {
-                  processXJsonText(this.responseText, 'xhr');
-                } else if (this.responseType === 'json' && this.response) {
-                  const records = extractXMediaFromPayload(this.response, 'xhr');
-                  if (records.length > 0) emit('X_MEDIA_BATCH', records);
-                }
-              } else if (isYouTubeHost() && finalUrl.includes('/youtubei/v1/player') && ct.includes('json')) {
-                if ((this.responseType === '' || this.responseType === 'text') && this.responseText) {
-                  try {
-                    processYouTubePlayerObject(JSON.parse(this.responseText), 'xhr-player');
-                  } catch {
-                    // ignore
-                  }
-                } else if (this.responseType === 'json' && this.response) {
-                  processYouTubePlayerObject(this.response, 'xhr-player');
-                }
-              } else if (isInstagramHost() && isInstagramApiUrl(finalUrl) && (!ct || ct.includes('json') || ct.includes('javascript') || ct.includes('text/plain'))) {
-                if ((this.responseType === '' || this.responseType === 'text') && this.responseText) {
-                  processInstagramJsonText(this.responseText, 'ig-xhr');
-                } else if (this.responseType === 'json' && this.response) {
-                  const records = extractIgMediaFromPayload(this.response, 'ig-xhr');
-                  if (records.length > 0) rememberAndEmitIgPosts(records);
-                }
-              } else if (isSunoHost() && isSunoCatalogApiUrl(finalUrl) && ct.includes('json')) {
-                if ((this.responseType === '' || this.responseType === 'text') && this.responseText) {
-                  processSunoJsonText(this.responseText, 'suno-xhr');
-                } else if (this.responseType === 'json' && this.response) {
-                  const clips = extractSunoClipsFromPayload(this.response, 'suno-xhr');
-                  if (clips.length > 0) rememberAndEmitSunoClips(clips);
-                }
-              } else if (!isInstagramHost() && !isSunoHost() && looksLikeInterestingMediaUrl(finalUrl, ct)) {
-                emit('PAGE_MEDIA_URL', { url: finalUrl, contentType: ct });
+          const finalUrl = this.responseURL || xhrUrlMap.get(this) || '';
+          const ct = (this.getResponseHeader('content-type') || '').toLowerCase();
+          if (isXHost() && isXApiUrl(finalUrl) && ct.includes('json')) {
+            if (!isSuppressedXTimelineOnStatus(finalUrl)) {
+              if (this.responseType === '' || this.responseType === 'text') {
+                const txt = readSafeXhrText(this);
+                if (txt) processXJsonText(txt, 'xhr');
+              } else if (this.responseType === 'json' && this.response) {
+                const records = extractXMediaFromPayload(this.response, 'xhr');
+                if (records.length > 0) emit('X_MEDIA_BATCH', records);
               }
-            } catch {
-              // Ignore XHR inspect errors
             }
-          });
+          } else if (
+            isYouTubeHost() &&
+            (finalUrl.includes('/youtubei/v1/player') || finalUrl.includes('/youtubei/v1/reel/reel_item_watch')) &&
+            ct.includes('json')
+          ) {
+            if (this.responseType === '' || this.responseType === 'text') {
+              const txt = readSafeXhrText(this);
+              if (txt) {
+                try {
+                  const parsed = jsonParse(txt);
+                  processYouTubePlayerObject(parsed?.playerResponse || parsed, 'xhr-player');
+                } catch {
+                  // ignore
+                }
+              }
+            } else if (this.responseType === 'json' && this.response) {
+              processYouTubePlayerObject(this.response?.playerResponse || this.response, 'xhr-player');
+            }
+          } else if (isInstagramHost() && isInstagramApiUrl(finalUrl) && (!ct || ct.includes('json') || ct.includes('javascript') || ct.includes('text/plain'))) {
+            if (this.responseType === '' || this.responseType === 'text') {
+              const txt = readSafeXhrText(this);
+              if (txt) processInstagramJsonText(txt, 'ig-xhr');
+            } else if (this.responseType === 'json' && this.response) {
+              const records = extractIgMediaFromPayload(this.response, 'ig-xhr');
+              if (records.length > 0) rememberAndEmitIgPosts(records);
+            }
+          } else if (isSunoHost() && isSunoCatalogApiUrl(finalUrl) && ct.includes('json')) {
+            if (this.responseType === '' || this.responseType === 'text') {
+              const txt = readSafeXhrText(this);
+              if (txt) processSunoJsonText(txt, 'suno-xhr');
+            } else if (this.responseType === 'json' && this.response) {
+              const clips = extractSunoClipsFromPayload(this.response, 'suno-xhr');
+              if (clips.length > 0) rememberAndEmitSunoClips(clips);
+            }
+          } else if (!isInstagramHost() && !isSunoHost() && looksLikeInterestingMediaUrl(finalUrl, ct)) {
+            emit('PAGE_MEDIA_URL', { url: finalUrl, contentType: ct });
+          }
+        } catch {
+          // Ignore XHR inspect errors
+        }
+      };
+
+      const hookedOpen = function hookedOpen(method, url) {
+        try {
+          xhrUrlMap.set(this, typeof url === 'string' ? url : url instanceof URL ? url.href : String(url || ''));
+        } catch {
+          // Never break host XMLHttpRequest.open
+        }
+        return origOpen.apply(this, arguments);
+      };
+      XMLHttpRequest.prototype.open = maskWrappedFunction(hookedOpen, origOpen);
+
+      const hookedSend = function hookedSend() {
+        try {
+          if (!xhrLoadBound.has(this)) {
+            xhrLoadBound.add(this);
+            if (typeof rawAddEv === 'function') rawAddEv.call(this, 'load', onXhrLoad);
+            else this.addEventListener('load', onXhrLoad);
+          }
         } catch {
           // Ignore listener errors
         }
         return origSend.apply(this, arguments);
       };
+      XMLHttpRequest.prototype.send = maskWrappedFunction(hookedSend, origSend);
     } catch {
       // Ignore if XHR prototype locked
     }
@@ -951,9 +1421,24 @@
     function notifyRouteChange() {
       const current = location.href;
       if (current !== lastHref) {
+        let routeChangedPath = true;
+        try {
+          const prevU = new URL(lastHref);
+          const curU = new URL(current);
+          routeChangedPath = prevU.pathname !== curU.pathname || prevU.search !== curU.search;
+        } catch {
+          // keep true
+        }
         lastHref = current;
+        if (routeChangedPath) {
+          if (typeof stopActiveMsePreview === 'function') stopActiveMsePreview();
+          if (typeof stopActiveMseCapture === 'function') stopActiveMseCapture();
+        }
         emit('ROUTE_CHANGE', { url: current });
-        if (isInstagramHost()) {
+        if (isYouTubeHost()) {
+          setTimeout(scanYouTubePageInternals, 80);
+          setTimeout(scanYouTubePageInternals, 500);
+        } else if (isInstagramHost()) {
           setTimeout(scanInstagramPageInternals, 140);
           setTimeout(scanInstagramPageInternals, 850);
         }
@@ -961,19 +1446,19 @@
     }
     const origPush = history.pushState;
     const origReplace = history.replaceState;
-    history.pushState = function hookedPushState() {
+    history.pushState = maskWrappedFunction(function hookedPushState() {
       const ret = origPush.apply(this, arguments);
-      notifyRouteChange();
+      try { notifyRouteChange(); } catch { /* Never break host SPA router */ }
       return ret;
-    };
-    history.replaceState = function hookedReplaceState() {
+    }, origPush);
+    history.replaceState = maskWrappedFunction(function hookedReplaceState() {
       const ret = origReplace.apply(this, arguments);
-      notifyRouteChange();
+      try { notifyRouteChange(); } catch { /* Never break host SPA router */ }
       return ret;
-    };
-    window.addEventListener('popstate', notifyRouteChange);
-    window.addEventListener('yt-navigate-finish', () => {
-      notifyRouteChange();
+    }, origReplace);
+    origWinAddEventListener('popstate', notifyRouteChange);
+    origWinAddEventListener('yt-navigate-finish', () => {
+      try { notifyRouteChange(); } catch { /* ignore */ }
       setTimeout(scanYouTubePageInternals, 150);
       setTimeout(scanYouTubePageInternals, 900);
     });
@@ -988,11 +1473,18 @@
     let inString = false;
     let escape = false;
 
-    // Walk backwards to find enclosing '{'
-    for (let i = anchorIdx; i >= 0 && anchorIdx - i < 120000; i--) {
+    // Walk backwards from before anchor quote to find enclosing '{'
+    for (let i = anchorIdx - 1; i >= 0 && anchorIdx - i < 120000; i--) {
       const ch = str[i];
-      if (ch === '}' && !inString) depth++;
-      else if (ch === '{' && !inString) {
+      if (ch === '"') {
+        let bs = 0;
+        for (let k = i - 1; k >= 0 && str[k] === '\\'; k--) bs++;
+        if (bs % 2 === 0) inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+      if (ch === '}') depth++;
+      else if (ch === '{') {
         if (depth === 0) {
           start = i;
           break;
@@ -1045,7 +1537,7 @@
       // Handle escaped JSON strings inside Next/RSC/SSR script pushes
       if (raw.includes('\\"media_entities2\\"') || raw.includes('\\"video_info\\"')) {
         try {
-          candidates.push(raw.replace(/\\\\"/g, '\\"').replace(/\\"/g, '"').replace(/\\\\\//g, '/'));
+          candidates.push(raw.replace(/\\(\\|"|\/)/g, '$1'));
         } catch {
           // ignore
         }
@@ -1063,7 +1555,7 @@
           const block = extractBalancedObjectAround(text, idx);
           if (block) {
             try {
-              const parsed = JSON.parse(block.jsonText);
+              const parsed = jsonParse(block.jsonText);
               const extracted = extractXMediaFromPayload(parsed, 'ssr-script');
               for (const r of extracted) out.push(r);
             } catch {
@@ -1086,10 +1578,11 @@
       return record.map((item) => resolveRelayRecord(recordMap, item, depth + 1, seenIds));
     }
 
-    const out = {};
+    const out = Object.create(null);
     const keys = Object.keys(record);
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
       const v = record[k];
       if (k === '__ref' && typeof v === 'string') {
         if (seenIds.has(v)) return null;
@@ -1118,6 +1611,7 @@
       }
       // Relay stores field args in keys like media_entities2(...) or variants
       const cleanKey = k.includes('(') ? k.slice(0, k.indexOf('(')) : k;
+      if (cleanKey === '__proto__' || cleanKey === 'constructor' || cleanKey === 'prototype') continue;
       if (v && typeof v === 'object') {
         out[cleanKey] = resolveRelayRecord(recordMap, v, depth + 1, seenIds);
       } else {
@@ -1154,22 +1648,65 @@
           if (v) recordMap.set(k, v);
         }
       } else if (recordSource._records && typeof recordSource._records === 'object') {
+        let count = 0;
         for (const [k, v] of Object.entries(recordSource._records)) {
+          if (count++ >= 12000) break;
           if (v) recordMap.set(k, v);
         }
       } else if (typeof recordSource.toJSON === 'function') {
         const json = recordSource.toJSON();
         if (json && typeof json === 'object') {
+          let count = 0;
           for (const [k, v] of Object.entries(json)) {
+            if (count++ >= 12000) break;
             if (v) recordMap.set(k, v);
           }
         }
       }
       if (recordMap.size === 0) return;
 
+      // On X status routes (including /i/web/status/ and /photo/|/video/ modals), scope Relay store dump to allowed root tweets
+      let allowedTweetIds = null;
+      const pathname = location.pathname || '';
+      const statusRouteMatch = pathname.match(/\/status\/(\d+)/i);
+      if (statusRouteMatch) {
+        allowedTweetIds = new Set([statusRouteMatch[1]]);
+        try {
+          const isModal = /\/(?:photo|video)\/\d+/i.test(pathname);
+          const modalRoot = isModal ? document.querySelector('[role="dialog"]') : null;
+          const scopeNode = modalRoot || document;
+          const domLinks = scopeNode.querySelectorAll('article[data-testid="tweet"] a[href*="/status/"], [role="article"] a[href*="/status/"]');
+          for (const a of domLinks) {
+            const m = (a.getAttribute?.('href') || '').match(/\/status\/(\d+)/i);
+            if (m) allowedTweetIds.add(m[1]);
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       for (const rec of recordMap.values()) {
         if (!rec || typeof rec !== 'object') continue;
         const type = rec.__typename;
+        if (allowedTweetIds) {
+          // Scope top-level Relay records to allowed Tweet/TweetWithVisibilityResults roots so nested Quote-Tweets
+          // are preserved while unrelated tweets and standalone empty-postId ApiMediaEntity records are excluded.
+          if (type !== 'Tweet' && type !== 'TweetWithVisibilityResults') continue;
+          let rootId = rec.rest_id ? String(rec.rest_id) : '';
+          if (!rootId && type === 'TweetWithVisibilityResults' && rec.tweet) {
+            const inner = rec.tweet.__ref ? recordMap.get(rec.tweet.__ref) : rec.tweet;
+            if (inner?.rest_id) rootId = String(inner.rest_id);
+          }
+          if (!rootId || !allowedTweetIds.has(rootId)) continue;
+          const resolved = resolveRelayRecord(recordMap, rec, 0, new Set());
+          if (resolved) {
+            const extracted = extractXMediaFromPayload(resolved, 'relay-store');
+            for (const item of extracted) {
+              out.push(item);
+            }
+          }
+          continue;
+        }
         const keys = Object.keys(rec);
         const hasTweetMedia =
           type === 'Tweet' ||
@@ -1181,7 +1718,9 @@
         const resolved = resolveRelayRecord(recordMap, rec, 0, new Set());
         if (resolved) {
           const extracted = extractXMediaFromPayload(resolved, 'relay-store');
-          for (const item of extracted) out.push(item);
+          for (const item of extracted) {
+            out.push(item);
+          }
         }
       }
     } catch {
@@ -1205,6 +1744,7 @@
     }
 
     if (depth >= 5) return;
+    visitedRelay.add(obj);
     for (let i = 0; i < RELAY_ENV_KEYS.length; i++) {
       const k = RELAY_ENV_KEYS[i];
       let child;
@@ -1286,8 +1826,9 @@
 
     // Second pass: bounded BFS for component memoizedProps / pendingProps
     let steps = 0;
-    while (queue.length > 0 && steps < 4500) {
-      const node = queue.shift();
+    let qi = 0;
+    while (qi < queue.length && steps < 4500) {
+      const node = queue[qi++];
       if (!node || typeof node !== 'object' || visitedFibers.has(node)) continue;
       visitedFibers.add(node);
       steps++;
@@ -1338,7 +1879,7 @@
         continue;
       }
       try {
-        const parsed = JSON.parse(raw);
+        const parsed = jsonParse(raw);
         const extracted = extractIgMediaFromPayload(parsed, 'ig-ssr');
         for (const r of extracted) out.push(r);
       } catch {
@@ -1357,7 +1898,34 @@
       // ignore
     }
     if (igPostCache.size > 0) {
+      const p = location.pathname || '/';
+      const postMatch = p.match(/^\/(?:[^/]+\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]+)/);
+      const storyMatch = p.match(/^\/stories\/([^/]+)(?:\/(\d+))?/);
+      let visibleDomShortcodes = null;
+      if (!postMatch && !storyMatch) {
+        visibleDomShortcodes = new Set();
+        try {
+          const anchors = document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"], a[href*="/reels/"], a[href*="/tv/"]');
+          for (const a of anchors) {
+            const href = a.getAttribute?.('href') || '';
+            const m = href.match(/\/(?:p|reels?|tv)\/([A-Za-z0-9_-]{5,})/);
+            if (m) visibleDomShortcodes.add(m[1]);
+          }
+        } catch {
+          // ignore
+        }
+      }
       for (const cached of igPostCache.values()) {
+        if (postMatch) {
+          if (!cached.shortcode || cached.shortcode !== postMatch[1]) continue;
+        } else if (storyMatch) {
+          const storyUser = storyMatch[1].toLowerCase();
+          const storyPk = storyMatch[2] || '';
+          if (storyPk && cached.pk && String(cached.pk) !== storyPk && String(cached.shortcode || '') !== storyPk) continue;
+          if (!storyPk && cached.author && cached.author.toLowerCase() !== storyUser) continue;
+        } else if (visibleDomShortcodes) {
+          if (!cached.shortcode || !visibleDomShortcodes.has(cached.shortcode)) continue;
+        }
         all.push(cached);
       }
     }
@@ -1367,23 +1935,835 @@
     }
   }
 
+  function bytesToBase64(bytes) {
+    let binary = '';
+    const chunk = 0x4000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function concatUint8(chunks) {
+    let total = 0;
+    for (const c of chunks) total += c.byteLength;
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      out.set(c, off);
+      off += c.byteLength;
+    }
+    return out;
+  }
+
+  function isMp4InitStart(bytes) {
+    if (bytes.byteLength < 8) return false;
+    const b4 = bytes[4];
+    const b5 = bytes[5];
+    const b6 = bytes[6];
+    const b7 = bytes[7];
+    // 'ftyp' or 'moov'
+    return (
+      (b4 === 0x66 && b5 === 0x74 && b6 === 0x79 && b7 === 0x70) ||
+      (b4 === 0x6d && b5 === 0x6f && b6 === 0x6f && b7 === 0x76)
+    );
+  }
+
+  function isWebmInitStart(bytes) {
+    return (
+      bytes.byteLength >= 4 &&
+      bytes[0] === 0x1a &&
+      bytes[1] === 0x45 &&
+      bytes[2] === 0xdf &&
+      bytes[3] === 0xa3
+    );
+  }
+
+  function extractMp4InitEnd(bytes) {
+    let pos = 0;
+    const len = bytes.byteLength;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, len);
+    while (pos + 8 <= len) {
+      let size = dv.getUint32(pos, false);
+      const t0 = bytes[pos + 4];
+      const t1 = bytes[pos + 5];
+      const t2 = bytes[pos + 6];
+      const t3 = bytes[pos + 7];
+      let hdr = 8;
+      if (size === 1) {
+        if (pos + 16 > len) return 0;
+        size = Number(dv.getBigUint64(pos + 8, false));
+        hdr = 16;
+      } else if (size === 0) {
+        return 0;
+      }
+      if (!Number.isFinite(size) || size < hdr || pos + size > len) return 0;
+      if (t0 === 0x6d && t1 === 0x6f && t2 === 0x6f && t3 === 0x76) {
+        return pos + size;
+      }
+      if (t0 === 0x6d && t1 === 0x6f && t2 === 0x6f && t3 === 0x66) {
+        return 0;
+      }
+      pos += size;
+    }
+    return 0;
+  }
+
+  function findWebmClusterOffset(bytes) {
+    const limit = bytes.byteLength - 4;
+    for (let i = 0; i <= limit; i++) {
+      if (
+        bytes[i] === 0x1f &&
+        bytes[i + 1] === 0x43 &&
+        bytes[i + 2] === 0xb6 &&
+        bytes[i + 3] === 0x75
+      ) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  const msByBlobUrl = new Map(); // blobUrl -> WeakRef<MediaSource> | MediaSource (bounded FIFO, survives revokeObjectURL)
+  const msTrackMap = new WeakMap(); // MediaSource -> { sourceBuffers: Set<sbInfo>, lastAppendAt }
+  const sbInfoMap = new WeakMap(); // SourceBuffer -> sbInfo
+  const allMediaSources = []; // recent WeakRef<MediaSource> (or direct refs fallback), bounded to 20
+  const MAX_MS_TRACKED = 20;
+  const MAX_INIT_BYTES = 2 * 1024 * 1024;
+  let mseCapture = null;
+  let msePreview = null;
+
+  function unwrapMsRef(ref) {
+    if (!ref) return null;
+    if (typeof ref.deref === 'function') return ref.deref() || null;
+    return ref;
+  }
+
+  function pruneMediaSources() {
+    let write = 0;
+    for (let i = 0; i < allMediaSources.length; i++) {
+      const ms = unwrapMsRef(allMediaSources[i]);
+      if (!ms || ms.readyState === 'closed') continue;
+      allMediaSources[write++] = allMediaSources[i];
+    }
+    allMediaSources.length = write;
+    for (const [blobUrl, ref] of msByBlobUrl.entries()) {
+      const ms = unwrapMsRef(ref);
+      if (!ms || ms.readyState === 'closed') {
+        msByBlobUrl.delete(blobUrl);
+      }
+    }
+  }
+
+  function registerMediaSource(ms) {
+    if (!ms || typeof ms !== 'object') return;
+    if (!msTrackMap.has(ms)) {
+      pruneMediaSources();
+      msTrackMap.set(ms, {
+        sourceBuffers: new Set(),
+        lastAppendAt: 0,
+        lastActiveCheckAt: 0,
+        lastActiveEmitAt: 0,
+        lastEmittedDimKey: '',
+      });
+      allMediaSources.push(typeof WeakRef === 'function' ? new WeakRef(ms) : ms);
+      if (allMediaSources.length > MAX_MS_TRACKED) {
+        allMediaSources.shift();
+      }
+    }
+  }
+
+  function collectRecentMseResourceHints() {
+    const hosts = new Set();
+    const prefixes = new Set();
+    try {
+      const entries = typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function'
+        ? performance.getEntriesByType('resource')
+        : [];
+      const start = Math.max(0, entries.length - 80);
+      for (let i = entries.length - 1; i >= start; i--) {
+        const entry = entries[i];
+        if (!entry || (entry.initiatorType !== 'fetch' && entry.initiatorType !== 'xmlhttprequest')) continue;
+        const name = entry.name || '';
+        if (!/^https?:\/\//i.test(name)) continue;
+        let parsed;
+        try {
+          parsed = new URL(name);
+        } catch {
+          continue;
+        }
+        const pathLow = parsed.pathname.toLowerCase();
+        const isChunkLike =
+          /\.(?:mp4|m4a|m4v|webm|m4s|ts|aac|cmfv|cmfa)(?:$)/i.test(pathLow) ||
+          parsed.searchParams.has('bytestart') ||
+          parsed.searchParams.has('part') ||
+          parsed.searchParams.has('segment');
+        if (!isChunkLike) continue;
+        const host = parsed.hostname.toLowerCase();
+        if (host && hosts.size < 8) hosts.add(host);
+        const slashIdx = parsed.pathname.lastIndexOf('/');
+        const dirPath = slashIdx >= 0 ? parsed.pathname.slice(0, slashIdx + 1) : '/';
+        if (prefixes.size < 12) prefixes.add(`${parsed.origin}${dirPath}`);
+        if (hosts.size >= 8 && prefixes.size >= 12) break;
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      segmentHosts: [...hosts],
+      segmentPrefixes: [...prefixes],
+    };
+  }
+
+  function emitMseStreamActiveForMs(ms, force = false) {
+    if (!ms) return;
+    const msMeta = msTrackMap.get(ms);
+    if (!msMeta) return;
+    const now = Date.now();
+    if (!force && msMeta.lastActiveCheckAt > 0 && (now - msMeta.lastActiveCheckAt) < 4000) return;
+    const buffers = [...msMeta.sourceBuffers];
+    const videoSb = buffers
+      .filter((b) => b.kind === 'video' && (b.container === 'mp4' || b.container === 'webm') && b.initComplete && b.initBytes?.byteLength > 0)
+      .sort((a, b) => b.lastAppendAt - a.lastAppendAt)[0] || null;
+    if (!videoSb) return;
+
+    msMeta.lastActiveCheckAt = now;
+
+    const audioSb = buffers
+      .filter((b) => b.kind === 'audio' && (b.container === 'mp4' || b.container === 'webm') && b.initBytes?.byteLength > 0)
+      .sort((a, b) => b.lastAppendAt - a.lastAppendAt)[0] || null;
+
+    const videoEl = findBestVideoElementForMse();
+    const width = Number(videoEl?.videoWidth) || 0;
+    const height = Number(videoEl?.videoHeight) || 0;
+    const rawVidDur = videoEl ? Number(videoEl.duration) : NaN;
+    const rawMsDur = Number(ms.duration);
+    const MAX_FINITE_VOD_SEC = 86400 * 3;
+    const isLive = Boolean(
+      rawVidDur === Infinity ||
+      (!Number.isFinite(rawVidDur) && rawMsDur === Infinity) ||
+      (Number.isFinite(rawMsDur) && rawMsDur > MAX_FINITE_VOD_SEC && !Number.isFinite(rawVidDur))
+    );
+    const finiteSec =
+      Number.isFinite(rawVidDur) && rawVidDur > 0 && rawVidDur < MAX_FINITE_VOD_SEC
+        ? rawVidDur
+        : Number.isFinite(rawMsDur) && rawMsDur > 0 && rawMsDur < MAX_FINITE_VOD_SEC
+          ? rawMsDur
+          : 0;
+    const durationMs = finiteSec > 0 ? Math.round(finiteSec * 1000) : 0;
+    const dimKey = `${width}x${height}|${isLive ? 'L' : Math.round(durationMs / 1000)}`;
+
+    if (!force && msMeta.lastActiveEmitAt > 0) {
+      if (dimKey === msMeta.lastEmittedDimKey && (now - msMeta.lastActiveEmitAt) < 12000) return;
+    }
+
+    msMeta.lastActiveEmitAt = now;
+    msMeta.lastEmittedDimKey = dimKey;
+    const { segmentHosts, segmentPrefixes } = collectRecentMseResourceHints();
+    const videoHasEmbeddedAudio = /mp4a|opus|vorbis|ac-3|ec-3/i.test(videoSb.mimeType || '');
+
+    emit('MSE_STREAM_ACTIVE', {
+      pageUrl: location.href,
+      videoMimeType: videoSb.mimeType || '',
+      audioMimeType: audioSb ? (audioSb.mimeType || '') : '',
+      videoContainer: videoSb.container,
+      hasAudio: Boolean(audioSb || videoHasEmbeddedAudio),
+      isLive,
+      durationMs,
+      width,
+      height,
+      posterUrl: videoEl?.poster || '',
+      segmentHosts,
+      segmentPrefixes,
+    });
+  }
+
+  function installMseHooks() {
+    if (typeof URL === 'function' && typeof URL.createObjectURL === 'function' && !hookedFns.has(URL.createObjectURL)) {
+      const origCreateObjectURL = URL.createObjectURL;
+      const boundCreateObjectURL = origCreateObjectURL.bind(URL);
+      const wrappedCreateObjectURL = function createObjectURL(obj) {
+        const res = boundCreateObjectURL(obj);
+        try {
+          const isMs =
+            (typeof MediaSource === 'function' && obj instanceof MediaSource) ||
+            (typeof ManagedMediaSource === 'function' && obj instanceof ManagedMediaSource);
+          if (isMs && typeof res === 'string') {
+            registerMediaSource(obj);
+            msByBlobUrl.set(res, typeof WeakRef === 'function' ? new WeakRef(obj) : obj);
+            if (msByBlobUrl.size > MAX_MS_TRACKED) {
+              const oldestKey = msByBlobUrl.keys().next().value;
+              if (oldestKey !== undefined) msByBlobUrl.delete(oldestKey);
+            }
+          }
+        } catch {
+          // ignore
+        }
+        return res;
+      };
+      URL.createObjectURL = maskWrappedFunction(wrappedCreateObjectURL, origCreateObjectURL);
+    }
+
+    const hookAddSourceBuffer = (MsCtor) => {
+      if (typeof MsCtor !== 'function' || !MsCtor.prototype || typeof MsCtor.prototype.addSourceBuffer !== 'function') {
+        return;
+      }
+      if (hookedFns.has(MsCtor.prototype.addSourceBuffer)) return;
+      const origAdd = MsCtor.prototype.addSourceBuffer;
+      const wrapped = function addSourceBuffer(mimeType) {
+        const sb = origAdd.call(this, mimeType);
+        try {
+          registerMediaSource(this);
+          const mt = String(mimeType || '').toLowerCase();
+          const kind = mt.startsWith('video/') ? 'video' : mt.startsWith('audio/') ? 'audio' : 'other';
+          const container = mt.includes('webm') ? 'webm' : mt.includes('mp4') ? 'mp4' : 'unknown';
+          const info = {
+            sb,
+            ms: this,
+            mimeType: String(mimeType || ''),
+            kind,
+            container,
+            initBytes: null,
+            initChunks: [],
+            initByteLength: 0,
+            initComplete: false,
+            lastAppendAt: 0,
+          };
+          sbInfoMap.set(sb, info);
+          msTrackMap.get(this)?.sourceBuffers.add(info);
+        } catch {
+          // ignore
+        }
+        return sb;
+      };
+      MsCtor.prototype.addSourceBuffer = maskWrappedFunction(wrapped, origAdd);
+      if (typeof MsCtor.prototype.removeSourceBuffer === 'function' && !hookedFns.has(MsCtor.prototype.removeSourceBuffer)) {
+        const origRemove = MsCtor.prototype.removeSourceBuffer;
+        const wrappedRemove = function removeSourceBuffer(sb) {
+          try {
+            const info = sb && sbInfoMap.get(sb);
+            if (info) {
+              msTrackMap.get(this)?.sourceBuffers.delete(info);
+              sbInfoMap.delete(sb);
+            }
+          } catch {
+            // ignore
+          }
+          return origRemove.call(this, sb);
+        };
+        MsCtor.prototype.removeSourceBuffer = maskWrappedFunction(wrappedRemove, origRemove);
+      }
+    };
+
+    hookAddSourceBuffer(typeof MediaSource !== 'undefined' ? MediaSource : null);
+    hookAddSourceBuffer(typeof ManagedMediaSource !== 'undefined' ? ManagedMediaSource : null);
+
+    if (
+      typeof SourceBuffer === 'function' &&
+      SourceBuffer.prototype &&
+      typeof SourceBuffer.prototype.appendBuffer === 'function' &&
+      !hookedFns.has(SourceBuffer.prototype.appendBuffer)
+    ) {
+      const origAppend = SourceBuffer.prototype.appendBuffer;
+      const wrappedAppend = function appendBuffer(data) {
+        const ret = origAppend.call(this, data);
+        try {
+          const info = sbInfoMap.get(this);
+          if (info && info.container !== 'unknown' && info.kind !== 'other' && data) {
+            const view =
+              data instanceof Uint8Array
+                ? data
+                : ArrayBuffer.isView(data)
+                  ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                  : new Uint8Array(data);
+            const now = Date.now();
+            info.lastAppendAt = now;
+            const msMeta = msTrackMap.get(info.ms);
+            if (msMeta) msMeta.lastAppendAt = now;
+
+            const isNewInit =
+              info.container === 'mp4' ? isMp4InitStart(view) : isWebmInitStart(view);
+            if (isNewInit && (info.initComplete || info.initAttemptExhausted)) {
+              info.initChunks = [];
+              info.initByteLength = 0;
+              info.initComplete = false;
+              info.initAttemptExhausted = false;
+            }
+
+            if (!info.initComplete && !info.initAttemptExhausted) {
+              if (info.initByteLength < MAX_INIT_BYTES && view.byteLength > 0) {
+                const remain = MAX_INIT_BYTES - info.initByteLength;
+                const slice = view.byteLength > remain ? view.slice(0, remain) : view.slice();
+                info.initChunks.push(slice);
+                info.initByteLength += slice.byteLength;
+              }
+              const joined = concatUint8(info.initChunks);
+              if (info.container === 'mp4') {
+                const moovEnd = extractMp4InitEnd(joined);
+                if (moovEnd > 0) {
+                  info.initBytes = joined.slice(0, moovEnd);
+                  info.initChunks = [];
+                  info.initByteLength = 0;
+                  info.initComplete = true;
+                } else if (info.initByteLength >= MAX_INIT_BYTES) {
+                  // Stop churning 2 MiB buffers on mid-stream chunks until a fresh ftyp/moov arrives
+                  info.initChunks = [];
+                  info.initByteLength = 0;
+                  info.initAttemptExhausted = true;
+                }
+              } else if (info.container === 'webm') {
+                const clusterOff = findWebmClusterOffset(joined);
+                if (clusterOff >= 0) {
+                  if (clusterOff > 0) {
+                    info.initBytes = joined.slice(0, clusterOff);
+                    info.initComplete = true;
+                  } else {
+                    info.initAttemptExhausted = true;
+                  }
+                  info.initChunks = [];
+                  info.initByteLength = 0;
+                } else if (info.initByteLength >= MAX_INIT_BYTES) {
+                  if (isWebmInitStart(joined)) {
+                    info.initBytes = joined.slice(0);
+                    info.initComplete = true;
+                  } else {
+                    info.initAttemptExhausted = true;
+                  }
+                  info.initChunks = [];
+                  info.initByteLength = 0;
+                }
+              }
+            }
+
+            if (info.kind === 'video' && info.initComplete) {
+              emitMseStreamActiveForMs(info.ms, false);
+            }
+
+            if (mseCapture && mseCapture.active && info.ms === mseCapture.targetMs && view.byteLength > 0) {
+              const track = info.kind;
+              if (track === 'video' || (track === 'audio' && mseCapture.hasSeparateAudio)) {
+                const seq = mseCapture.seq++;
+                const durationSec = Math.max(0, (now - mseCapture.startedAt) / 1000);
+                emit('MSE_CAPTURE_CHUNK', {
+                  recordingId: mseCapture.recordingId,
+                  track,
+                  seq,
+                  base64: bytesToBase64(view),
+                  byteLength: view.byteLength,
+                  durationSec,
+                  hasAudio: mseCapture.hasAudio,
+                });
+              }
+            }
+
+            if (msePreview && msePreview.active && info.ms === msePreview.targetMs && view.byteLength > 0) {
+              const track = info.kind;
+              if (track === 'video' || (track === 'audio' && msePreview.hasSeparateAudio)) {
+                emit('MSE_PREVIEW_CHUNK', {
+                  previewId: msePreview.previewId,
+                  track,
+                  seq: msePreview.seq++,
+                  base64: bytesToBase64(view),
+                });
+              }
+            }
+          }
+        } catch {
+          // Never break host player appendBuffer
+        }
+        return ret;
+      };
+      SourceBuffer.prototype.appendBuffer = maskWrappedFunction(wrappedAppend, origAppend);
+    }
+  }
+
+  function queryAllVideosDeep(rootNode = document, maxDepth = 4) {
+    const out = [];
+    const seen = new Set();
+    const walk = (scope, depth) => {
+      if (!scope || typeof scope.querySelectorAll !== 'function') return;
+      try {
+        for (const v of scope.querySelectorAll('video')) {
+          if (v && !seen.has(v)) {
+            seen.add(v);
+            out.push(v);
+          }
+        }
+        if (depth >= maxDepth) return;
+        let visited = 0;
+        for (const el of scope.querySelectorAll('*')) {
+          if (++visited > 2000) break;
+          if (el && el.shadowRoot) walk(el.shadowRoot, depth + 1);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    walk(rootNode, 0);
+    return out;
+  }
+
+  function findBestVideoElementForMse() {
+    const ytMain = document.querySelector('video.html5-main-video');
+    if (ytMain && ytMain.readyState >= 1) return ytMain;
+    const videos = queryAllVideosDeep(document).filter((v) => v && v.readyState >= 1);
+    if (videos.length === 0) return null;
+    videos.sort((a, b) => {
+      const aPlaying = !a.paused && !a.ended ? 1 : 0;
+      const bPlaying = !b.paused && !b.ended ? 1 : 0;
+      if (aPlaying !== bPlaying) return bPlaying - aPlaying;
+      const ra = a.getBoundingClientRect?.() || { width: 0, height: 0 };
+      const rb = b.getBoundingClientRect?.() || { width: 0, height: 0 };
+      return (rb.width * rb.height || b.videoWidth * b.videoHeight || 0) - (ra.width * ra.height || a.videoWidth * a.videoHeight || 0);
+    });
+    return videos[0] || null;
+  }
+
+  function resolveActiveMseTarget({ autoPlayVideo = false } = {}) {
+    pruneMediaSources();
+    if (allMediaSources.length === 0 && msByBlobUrl.size === 0) {
+      return null;
+    }
+    const videoEl = findBestVideoElementForMse();
+    if (autoPlayVideo && videoEl && videoEl.paused && typeof videoEl.play === 'function') {
+      try {
+        videoEl.play().catch?.(() => {});
+      } catch {
+        // ignore
+      }
+    }
+
+    let targetMs = null;
+    if (videoEl) {
+      if (videoEl.srcObject && msTrackMap.has(videoEl.srcObject)) {
+        targetMs = videoEl.srcObject;
+      }
+      if (!targetMs) {
+        const srcKey = videoEl.currentSrc || videoEl.src || '';
+        if (srcKey && msByBlobUrl.has(srcKey)) {
+          const derefMs = unwrapMsRef(msByBlobUrl.get(srcKey));
+          if (derefMs && derefMs.readyState !== 'closed') {
+            targetMs = derefMs;
+          } else {
+            msByBlobUrl.delete(srcKey);
+          }
+        }
+      }
+    }
+    if (!targetMs) {
+      pruneMediaSources();
+      let bestTs = -1;
+      for (const ref of allMediaSources) {
+        const ms = unwrapMsRef(ref);
+        if (!ms) continue;
+        const meta = msTrackMap.get(ms);
+        if (!meta) continue;
+        const hasReadyVideo = [...meta.sourceBuffers].some(
+          (sb) => sb.kind === 'video' && (sb.container === 'mp4' || sb.container === 'webm') && sb.initBytes?.byteLength > 0
+        );
+        if (hasReadyVideo && meta.lastAppendAt >= bestTs) {
+          bestTs = meta.lastAppendAt;
+          targetMs = ms;
+        }
+      }
+    }
+
+    const meta = targetMs ? msTrackMap.get(targetMs) : null;
+    const buffers = meta ? [...meta.sourceBuffers] : [];
+    const videoSb = buffers
+      .filter((b) => b.kind === 'video' && (b.container === 'mp4' || b.container === 'webm') && b.initBytes?.byteLength > 0)
+      .sort((a, b) => b.lastAppendAt - a.lastAppendAt)[0] || null;
+
+    if (!targetMs || !videoSb) {
+      return null;
+    }
+
+    const audioSb = buffers
+      .filter((b) => b.kind === 'audio' && (b.container === 'mp4' || b.container === 'webm') && b.initBytes?.byteLength > 0)
+      .sort((a, b) => b.lastAppendAt - a.lastAppendAt)[0] || null;
+
+    const videoHasEmbeddedAudio = /mp4a|opus|vorbis|ac-3|ec-3/i.test(videoSb.mimeType || '');
+    return {
+      targetMs,
+      videoSb,
+      audioSb,
+      hasSeparateAudio: Boolean(audioSb),
+      hasAudio: Boolean(audioSb || videoHasEmbeddedAudio),
+    };
+  }
+
+  function stopActiveMseCapture() {
+    if (!mseCapture) return null;
+    const cap = mseCapture;
+    cap.active = false;
+    mseCapture = null;
+    if (cap.onPageHide) {
+      origWinRemoveEventListener('pagehide', cap.onPageHide);
+      cap.onPageHide = null;
+    }
+    const durationSec = Math.max(0, (Date.now() - cap.startedAt) / 1000);
+    emit('MSE_CAPTURE_DONE', {
+      recordingId: cap.recordingId,
+      durationSec,
+      hasAudio: cap.hasAudio,
+    });
+    return cap;
+  }
+
+  function stopActiveMsePreview() {
+    if (!msePreview) return null;
+    const prev = msePreview;
+    prev.active = false;
+    msePreview = null;
+    if (prev.onPageHide) {
+      origWinRemoveEventListener('pagehide', prev.onPageHide);
+      prev.onPageHide = null;
+    }
+    return prev;
+  }
+
+  function handleStartMseCapture(msg) {
+    const recordingId = String(msg?.recordingId || `mse_${Date.now()}`);
+    if (mseCapture && mseCapture.active) {
+      emit('MSE_CAPTURE_START_RES', {
+        recordingId,
+        ok: false,
+        fallbackToTabCapture: false,
+        error: 'Já existe uma captura MSE ativa nesta aba.',
+      });
+      return;
+    }
+
+    const resolved = resolveActiveMseTarget({ autoPlayVideo: true });
+    if (!resolved) {
+      emit('MSE_CAPTURE_START_RES', {
+        recordingId,
+        ok: false,
+        fallbackToTabCapture: true,
+        error: 'Buffer MSE ainda não disponível nesta aba.',
+      });
+      return;
+    }
+
+    const { targetMs, videoSb, audioSb, hasSeparateAudio, hasAudio } = resolved;
+    const onPageHide = () => {
+      stopActiveMseCapture();
+    };
+    origWinAddEventListener('pagehide', onPageHide);
+
+    mseCapture = {
+      active: true,
+      recordingId,
+      targetMs,
+      hasAudio,
+      hasSeparateAudio,
+      startedAt: Date.now(),
+      seq: 0,
+      onPageHide,
+    };
+
+    emit('MSE_CAPTURE_START_RES', {
+      recordingId,
+      ok: true,
+      videoContainer: videoSb.container,
+      audioContainer: audioSb ? audioSb.container : '',
+      hasAudio,
+      hasSeparateAudio,
+      videoInitBase64: bytesToBase64(videoSb.initBytes),
+      audioInitBase64: audioSb ? bytesToBase64(audioSb.initBytes) : '',
+    });
+  }
+
+  function handleStartMsePreview(msg) {
+    const previewId = String(msg?.previewId || `prev_${Date.now()}`);
+    stopActiveMsePreview();
+
+    const resolved = resolveActiveMseTarget({ autoPlayVideo: false });
+    if (!resolved) {
+      emit('MSE_PREVIEW_START_RES', {
+        previewId,
+        ok: false,
+        error: 'Buffer MSE ainda não disponível nesta aba.',
+      });
+      return;
+    }
+
+    const { targetMs, videoSb, audioSb, hasSeparateAudio, hasAudio } = resolved;
+    const onPageHide = () => {
+      const stopped = stopActiveMsePreview();
+      if (stopped) {
+        emit('MSE_PREVIEW_ENDED', { previewId: stopped.previewId });
+      }
+    };
+    origWinAddEventListener('pagehide', onPageHide);
+
+    msePreview = {
+      active: true,
+      previewId,
+      targetMs,
+      hasAudio,
+      hasSeparateAudio,
+      seq: 0,
+      onPageHide,
+    };
+
+    emit('MSE_PREVIEW_START_RES', {
+      previewId,
+      ok: true,
+      videoMimeType: videoSb.mimeType || 'video/mp4',
+      audioMimeType: audioSb ? (audioSb.mimeType || 'audio/mp4') : '',
+      videoContainer: videoSb.container,
+      audioContainer: audioSb ? audioSb.container : '',
+      hasAudio,
+      hasSeparateAudio,
+      videoInitBase64: bytesToBase64(videoSb.initBytes),
+      audioInitBase64: audioSb ? bytesToBase64(audioSb.initBytes) : '',
+    });
+  }
+
+  function scanGenericPlayerInternals() {
+    const resolved = resolveActiveMseTarget({ autoPlayVideo: false });
+    if (resolved?.targetMs) {
+      emitMseStreamActiveForMs(resolved.targetMs, true);
+    }
+
+    const sources = [];
+    const seenSrc = new Set();
+    let hlsUrl = '';
+    let posterUrl = '';
+    let title = '';
+    let durationMs = 0;
+    let isLive = false;
+
+    const addPlayerSrc = (rawUrl, label = '', type = '') => {
+      if (!rawUrl || typeof rawUrl !== 'string') return;
+      let absUrl = '';
+      try {
+        const u = new URL(rawUrl, location.href);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+        absUrl = u.href;
+      } catch {
+        return;
+      }
+      if (isIgnoredStreamOrSegment(absUrl)) return;
+      if (seenSrc.has(absUrl)) return;
+      seenSrc.add(absUrl);
+
+      const lowType = String(type || '').toLowerCase();
+      const isHls = /\.m3u8(?:[?#]|$)/i.test(absUrl) || lowType.includes('mpegurl');
+      if (isHls) {
+        if (!hlsUrl) hlsUrl = absUrl;
+        return;
+      }
+      if (/\.(?:mp4|webm|mov|m4v)(?:[?#]|$)/i.test(absUrl) || lowType.startsWith('video/')) {
+        sources.push({
+          url: absUrl,
+          label: String(label || '').trim(),
+          mimeType: lowType,
+        });
+      }
+    };
+
+    try {
+      if (typeof window.jwplayer === 'function') {
+        const inst = window.jwplayer();
+        const item = inst && typeof inst.getPlaylistItem === 'function' ? inst.getPlaylistItem() : null;
+        if (item && typeof item === 'object') {
+          if (typeof item.title === 'string' && !title) title = item.title.trim();
+          if (typeof item.image === 'string' && !posterUrl) posterUrl = item.image.trim();
+          const d = Number(item.duration || (typeof inst.getDuration === 'function' ? inst.getDuration() : 0));
+          if (d === Infinity || d < 0) isLive = true;
+          else if (Number.isFinite(d) && d > 0) durationMs = Math.round(d * 1000);
+          if (typeof item.file === 'string') addPlayerSrc(item.file, item.label || '', item.type || '');
+          if (Array.isArray(item.sources)) {
+            for (const s of item.sources) {
+              if (s && typeof s === 'object') addPlayerSrc(s.file || s.src, s.label || '', s.type || '');
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      if (window.videojs && typeof window.videojs.getAllPlayers === 'function') {
+        const players = window.videojs.getAllPlayers();
+        if (Array.isArray(players)) {
+          for (const pl of players) {
+            if (!pl) continue;
+            if (!posterUrl && typeof pl.poster === 'function') {
+              const p = pl.poster();
+              if (typeof p === 'string' && /^https?:\/\//i.test(p)) posterUrl = p;
+            }
+            if (pl.liveTracker && typeof pl.liveTracker.isLive === 'function' && pl.liveTracker.isLive()) {
+              isLive = true;
+            }
+            if (!durationMs && typeof pl.duration === 'function') {
+              const d = Number(pl.duration());
+              if (d === Infinity) isLive = true;
+              else if (Number.isFinite(d) && d > 0) durationMs = Math.round(d * 1000);
+            }
+            const curSources = typeof pl.currentSources === 'function' ? pl.currentSources() : [];
+            if (Array.isArray(curSources)) {
+              for (const s of curSources) {
+                if (s && typeof s === 'object') addPlayerSrc(s.src, s.label || '', s.type || '');
+              }
+            }
+            if (typeof pl.currentSrc === 'function') {
+              addPlayerSrc(pl.currentSrc(), '', '');
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    if (hlsUrl || sources.length > 0) {
+      emit('GENERIC_PLAYER_DATA', {
+        pageUrl: location.href,
+        hlsUrl,
+        sources,
+        posterUrl,
+        title,
+        durationMs,
+        isLive,
+      });
+    }
+  }
+
   function scanCurrentPageInternals() {
     if (isXHost()) scanXPageInternals();
     else if (isYouTubeHost()) scanYouTubePageInternals();
     else if (isInstagramHost()) scanInstagramPageInternals();
     else if (isSunoHost()) scanSunoPageInternals();
+    else scanGenericPlayerInternals();
   }
 
-  document.addEventListener(EVT_FROM_EXT, (ev) => {
-    try {
-      const msg = typeof ev.detail === 'string' ? JSON.parse(ev.detail) : ev.detail;
-      if (msg && msg.cmd === 'SCAN_PAGE_DATA') {
-        scanCurrentPageInternals();
+  installMseHooks();
+
+  onBridgeCommand = (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    const cmd = origHasOwn.call(msg, 'cmd') ? msg.cmd : '';
+    const recId = origHasOwn.call(msg, 'recordingId') ? msg.recordingId : '';
+    const prevId = origHasOwn.call(msg, 'previewId') ? msg.previewId : '';
+    if (cmd === 'SCAN_PAGE_DATA') {
+      scanCurrentPageInternals();
+    } else if (cmd === 'START_MSE_CAPTURE') {
+      handleStartMseCapture(msg);
+    } else if (cmd === 'STOP_MSE_CAPTURE') {
+      if (!mseCapture || !recId || mseCapture.recordingId === recId) {
+        stopActiveMseCapture();
       }
-    } catch {
-      // ignore
+    } else if (cmd === 'START_MSE_PREVIEW') {
+      handleStartMsePreview(msg);
+    } else if (cmd === 'STOP_MSE_PREVIEW') {
+      if (!msePreview || !prevId || msePreview.previewId === prevId) {
+        stopActiveMsePreview();
+      }
     }
-  });
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {

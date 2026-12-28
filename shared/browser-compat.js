@@ -38,10 +38,6 @@
     return isFirefox() ? 'Firefox' : 'Chrome';
   }
 
-  function getCookieBrowserId() {
-    return isFirefox() ? 'firefox' : 'chrome';
-  }
-
   function supportsDirectoryPicker() {
     return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
   }
@@ -58,7 +54,7 @@
       return root.browser.sidebarAction.open();
     }
     if (typeof root.chrome !== 'undefined' && root.chrome?.sidePanel?.open) {
-      const target = tabId ? { tabId } : windowId ? { windowId } : null;
+      const target = windowId ? { windowId } : tabId ? { tabId } : null;
       if (!target) {
         return Promise.reject(new Error('Nenhuma janela ou aba ativa detectada para abrir o painel lateral.'));
       }
@@ -68,15 +64,31 @@
   }
 
   function dataUrlToBlob(dataUrl) {
-    const match = /^data:([^;,]*)(;base64)?,(.*)$/s.exec(String(dataUrl || ''));
-    if (!match) {
+    const raw = String(dataUrl || '');
+    const commaIdx = raw.indexOf(',');
+    if (!/^data:/i.test(raw) || commaIdx < 5) {
       throw new Error('Dados inválidos.');
     }
-    const mimeType = match[1] || 'application/octet-stream';
-    const binary = match[2] ? atob(match[3]) : decodeURIComponent(match[3]);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
+    const headerParts = raw.slice(5, commaIdx).split(';');
+    const body = raw.slice(commaIdx + 1);
+    const mimeType = (headerParts[0] || 'application/octet-stream').trim() || 'application/octet-stream';
+    const isBase64 = headerParts.slice(1).some((p) => p.trim().toLowerCase() === 'base64');
+    if (isBase64) {
+      const binary = atob(body);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mimeType });
+    }
+    const decoded = decodeURIComponent(body);
+    if (typeof TextEncoder === 'function') {
+      return new Blob([new TextEncoder().encode(decoded)], { type: mimeType });
+    }
+    const utf8Binary = unescape(encodeURIComponent(decoded));
+    const bytes = new Uint8Array(utf8Binary.length);
+    for (let i = 0; i < utf8Binary.length; i++) {
+      bytes[i] = utf8Binary.charCodeAt(i);
     }
     return new Blob([bytes], { type: mimeType });
   }
@@ -86,7 +98,6 @@
     isFirefox,
     getExtensionHost,
     getBrowserLabel,
-    getCookieBrowserId,
     supportsDirectoryPicker,
     hasSidebarApi,
     openSidebar,

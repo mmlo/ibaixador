@@ -1,0 +1,469 @@
+import { recordDownload, getDownloadMap } from '../shared/favorites-db.js';
+import { ensureDirPermission, downloadUrlToCustomDir, writeBlobToCustomDir } from '../shared/folder-writer.js';
+import { readRecordingAsBlob, deleteRecordingChunks } from '../shared/recording-store.js';
+
+export function createDownloadsController(deps) {
+  const {
+    U, bindAndSyncDownloadButton, dataUrlToBlob, decryptSunoItem, exportBlobViaBackground, ext, getDownloadSelectionMeta, getFilteredItems, getRunningFullBgJobForItem, getSelectedAudioTrackIdForItem, getSelectedUrlForItem, getSelectedVariantForItem, isActiveSourceTabVideoItem, isBatchDownloadableItem, isEffectiveItemDownloaded, isMseOnlyItem, isYouTubeVodItem, lbDownload, loadFavoritesAndDownloads, mode, progressFill, progressText, progressWrap, renderFavorites, renderGallery, resolveYouTubeVodForItem, showToast, state, syncLightboxDownloadState, updateClearDlHistoryBtn,
+  } = deps;
+
+function toggleSelection(id, isShift) {
+  const visible = getFilteredItems(false);
+  if (isShift && state.lastClickedId) {
+    const idxA = visible.findIndex((x) => x.id === state.lastClickedId);
+    const idxB = visible.findIndex((x) => x.id === id);
+    if (idxA !== -1 && idxB !== -1) {
+      const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+      for (let i = start; i <= end; i++) state.selectedIds.add(visible[i].id);
+      state.lastClickedId = id;
+      renderGallery();
+      return;
+    }
+  }
+  if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+  else state.selectedIds.add(id);
+  state.lastClickedId = id;
+  renderGallery();
+}
+
+async function tryWriteToCustomFolder(segs, blobOrUrl, signal, refererUrl = '', { allowPageFallback = true } = {}) {
+  if (!state.customDirHandle || state.settings.saveAs) return null;
+  const perm = await ensureDirPermission(state.customDirHandle, mode !== 'popup');
+  if (perm !== 'granted') return null;
+
+  if (blobOrUrl instanceof Blob) {
+    return await writeBlobToCustomDir(state.customDirHandle, segs.folders, segs.filename, blobOrUrl);
+  }
+  if (typeof blobOrUrl === 'string' && /^https?:\/\//i.test(blobOrUrl)) {
+    // In popup mode with offscreen available, delegate direct HTTP downloads to DOWNLOAD_MEDIA so closing popup never aborts them
+    if (mode === 'popup' && Boolean(ext.offscreen?.createDocument)) {
+      return null;
+    }
+    const ref = refererUrl || (allowPageFallback ? (state.pageUrl || '') : '');
+    if (ref) {
+      await ext.runtime.sendMessage({ type: 'ENSURE_REFERER_RULE', url: blobOrUrl, referer: ref }).catch(() => {});
+    }
+  }
+  const res = await downloadUrlToCustomDir(state.customDirHandle, segs.folders, segs.filename, blobOrUrl, signal);
+  return res?.ok ? res : null;
+}
+
+async function downloadSingleItem(item, btnEl, signal) {
+  if (isMseOnlyItem(item)) {
+    showToast('Use o botão "● Gravar" para salvar este vídeo enquanto ele toca na aba.', 'info');
+    return false;
+  }
+  if (getRunningFullBgJobForItem(item.id)) {
+    syncLightboxDownloadState();
+    showToast('Este vídeo já está sendo baixado em segundo plano.', 'info');
+    return false;
+  }
+  const selMeta = getDownloadSelectionMeta(item);
+  const selectedVariant = selMeta.selectedVariant;
+  const chosenUrl = getSelectedUrlForItem(item);
+  if (!chosenUrl) {
+    showToast('URL da mídia indisponível.', 'error');
+    return false;
+  }
+
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = selectedVariant?.audioOnly ? 'Extraindo áudio...' : 'Baixando...';
+  }
+
+  // Request custom folder permission immediately while user activation is active (never prompt inside popup)
+  if (state.customDirHandle && !state.settings.saveAs) {
+    await ensureDirPermission(state.customDirHandle, mode !== 'popup').catch(() => {});
+  }
+
+  let handledByBgJob = false;
+
+  try {
+    const extOverride = selectedVariant?.ext || item.ext;
+    const adjustedFilename = selectedVariant?.ext && item.filename
+      ? item.filename.replace(/\.[a-z0-9]{2,5}$/i, `.${selectedVariant.ext}`)
+      : item.filename;
+
+    let segs = U.buildDownloadSegments(
+      { ...item, url: chosenUrl, ext: extOverride, filename: adjustedFilename },
+      {
+        baseSubfolder: state.settings.baseSubfolder,
+        organizeBySite: state.settings.organizeBySite,
+        organizeByAuthor: state.settings.organizeByAuthor,
+        useCustomRoot: Boolean(state.customDirHandle),
+      }
+    );
+
+    let recordedPath = segs.relativePath;
+    let downloadId = null;
+
+    if (item.sunoEncrypted) {
+      const decrypted = await decryptSunoItem(item);
+      const decryptedName = (segs.filename || 'audio').replace(/\.[a-z0-9]{2,5}$/i, `.${decrypted.ext}`);
+      segs = U.buildDownloadSegments(
+        { ...item, url: chosenUrl, ext: decrypted.ext, filename: decryptedName },
+        {
+          baseSubfolder: state.settings.baseSubfolder,
+          organizeBySite: state.settings.organizeBySite,
+          organizeByAuthor: state.settings.organizeByAuthor,
+          useCustomRoot: Boolean(state.customDirHandle),
+        }
+      );
+      recordedPath = segs.relativePath;
+      const blob = decrypted.blob || dataUrlToBlob(decrypted.dataUrl);
+      const customRes = await tryWriteToCustomFolder(segs, blob, signal);
+      if (customRes) {
+        recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+      } else {
+        const dlRes = await exportBlobViaBackground(blob, {
+          item,
+          ext: decrypted.ext,
+          mimeType: decrypted.mimeType || 'audio/mp4',
+          filename: segs.filename,
+          skipRecord: false,
+        });
+        downloadId = dlRes.downloadId;
+        recordedPath = dlRes.filename;
+      }
+    } else if (isYouTubeVodItem(item, selectedVariant)) {
+      const vodRes = await resolveYouTubeVodForItem(item);
+      if (vodRes?.isLive) {
+        showToast('Este vídeo é uma transmissão ao vivo — use o botão ● Gravar.', 'info');
+        return false;
+      }
+      if (!vodRes?.ok || !vodRes.info) {
+        const baseErr = vodRes?.error || 'Não foi possível obter os streams deste vídeo.';
+        if (isActiveSourceTabVideoItem(item)) {
+          throw new Error(`${baseErr} Use ● Trecho ou ✂ Recortar para gravar direto do player da aba.`);
+        }
+        throw new Error(baseErr);
+      }
+      const presetKey = selectedVariant?.preset || selectedVariant?.key || 'best';
+      const audioTrackId = getSelectedAudioTrackIdForItem(item);
+      const ytMeta = getDownloadSelectionMeta(item);
+      if (state.customDirHandle && !state.settings.saveAs) {
+        await ensureDirPermission(state.customDirHandle, mode !== 'popup').catch(() => {});
+      }
+      const bgRes = await ext.runtime.sendMessage({
+        type: 'START_BG_VOD_DOWNLOAD',
+        tabId: item.isFavorite ? null : state.tabId,
+        videoId: item.postId || vodRes.info.videoId || '',
+        presetKey,
+        variantKey: ytMeta.variantKey || presetKey,
+        isDefaultVariant: ytMeta.isDefaultVariant,
+        audioTrackId,
+        isDefaultAudio: ytMeta.isDefaultAudio,
+        audioOnly: Boolean(ytMeta.audioOnly),
+        vodInfo: vodRes.info,
+        item: {
+          id: item.id,
+          kind: item.kind,
+          url: chosenUrl,
+          postUrl: item.postUrl || item.pageUrl || (item.isFavorite ? chosenUrl : (state.pageUrl || chosenUrl)),
+          site: item.site || 'youtube.com',
+          author: item.author || '',
+          caption: item.caption || (item.isFavorite ? '' : state.pageTitle) || '',
+          ext: item.ext || 'mp4',
+          filename: item.filename || '',
+        },
+        settings: state.settings,
+        waitForCompletion: true,
+      });
+      if (!bgRes?.ok) {
+        throw new Error(bgRes?.error || 'Falha ao salvar o vídeo baixado.');
+      }
+      handledByBgJob = true;
+      downloadId = bgRes.downloadId ?? null;
+      recordedPath = bgRes.relativePath || bgRes.filename || segs.relativePath;
+    } else if (chosenUrl.startsWith('blob:')) {
+      const alloc = await ext.runtime.sendMessage({
+        type: 'ALLOCATE_TEMP_BLOB_ID',
+        tabId: state.tabId,
+      });
+      const allocatedTmpId = alloc?.ok && alloc.tmpId ? alloc.tmpId : '';
+      let handedOffToExport = false;
+      try {
+        const resp = await ext.tabs.sendMessage(state.tabId, {
+          type: 'FETCH_BLOB_DATA_URL',
+          url: chosenUrl,
+          filename: segs.filename,
+          tmpId: allocatedTmpId,
+        });
+        if (!resp?.ok) throw new Error(resp?.error || 'Não foi possível ler URL blob da página.');
+        if (resp.tmpRecordingId) {
+          if (!allocatedTmpId || resp.tmpRecordingId !== allocatedTmpId) {
+            throw new Error('Identificador de blob temporário inválido.');
+          }
+          if (state.customDirHandle && !state.settings.saveAs) {
+            const tmpBlob = await readRecordingAsBlob(resp.tmpRecordingId, resp.mimeType || item.mimeType || 'application/octet-stream');
+            await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
+            if (!tmpBlob || tmpBlob.size === 0) throw new Error('Arquivo blob temporário vazio.');
+            const customRes = await tryWriteToCustomFolder(segs, tmpBlob, signal);
+            if (customRes) {
+              recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+            } else {
+              const dlRes = await exportBlobViaBackground(tmpBlob, {
+                item,
+                ext: extOverride || item.ext || 'bin',
+                mimeType: resp.mimeType || item.mimeType || 'application/octet-stream',
+                filename: segs.filename,
+                skipRecord: false,
+              });
+              downloadId = dlRes.downloadId;
+              recordedPath = dlRes.filename;
+            }
+          } else {
+            handedOffToExport = true;
+            const dlRes = await ext.runtime.sendMessage({
+              type: 'EXPORT_RECORDING_DOWNLOAD',
+              recordingId: resp.tmpRecordingId,
+              mimeType: resp.mimeType || item.mimeType || 'application/octet-stream',
+              item: { ...item, ext: extOverride || item.ext || 'bin', filename: segs.filename },
+              settings: state.settings,
+              saveAs: state.settings.saveAs,
+              deleteTmpAfter: true,
+            });
+            if (!dlRes?.ok) {
+              handedOffToExport = false;
+              await deleteRecordingChunks(resp.tmpRecordingId).catch(() => {});
+              throw new Error(dlRes?.error || 'Falha no download.');
+            }
+            downloadId = dlRes.downloadId;
+            recordedPath = dlRes.filename;
+          }
+        } else if (!resp.directTriggered && resp.dataUrl) {
+          const customRes = await tryWriteToCustomFolder(segs, resp.dataUrl, signal);
+          if (customRes) {
+            recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+          } else {
+            const dlRes = await ext.runtime.sendMessage({
+              type: 'DOWNLOAD_MEDIA',
+              url: resp.dataUrl,
+              item,
+              settings: state.settings,
+              saveAs: state.settings.saveAs,
+            });
+            if (!dlRes?.ok) throw new Error(dlRes?.error || 'Falha no download.');
+            downloadId = dlRes.downloadId;
+            recordedPath = dlRes.filename;
+          }
+        }
+      } finally {
+        if (allocatedTmpId && !handedOffToExport) {
+          ext.runtime
+            .sendMessage({ type: 'RELEASE_TEMP_BLOB_ID', tmpId: allocatedTmpId, deleteChunks: true })
+            .catch(() => {});
+        }
+      }
+    } else if (chosenUrl.includes('.m3u8')) {
+      const masterUrl =
+        selectedVariant?.hlsMasterUrl ||
+        (item.hlsUrl && item.hlsUrl.includes('.m3u8') ? item.hlsUrl : chosenUrl);
+      const variantUrl = chosenUrl !== masterUrl ? chosenUrl : '';
+      const bgRes = await ext.runtime.sendMessage({
+        type: 'START_BG_HLS_DOWNLOAD',
+        tabId: item.isFavorite ? null : state.tabId,
+        hlsUrl: masterUrl,
+        variantUrl,
+        variantKey: selMeta.variantKey,
+        isDefaultVariant: selMeta.isDefaultVariant,
+        audioTrackId: selMeta.audioTrackId,
+        isDefaultAudio: selMeta.isDefaultAudio,
+        audioOnly: Boolean(selectedVariant?.audioOnly),
+        pageUrl: item.postUrl || (item.isFavorite ? '' : state.pageUrl) || '',
+        item: {
+          id: item.id,
+          kind: item.kind,
+          url: chosenUrl,
+          postUrl: item.postUrl || (item.isFavorite ? '' : state.pageUrl) || '',
+          site: item.site || '',
+          author: item.author || '',
+          caption: item.caption || (item.isFavorite ? '' : state.pageTitle) || '',
+          ext: selectedVariant?.audioOnly ? 'm4a' : (item.ext || 'mp4'),
+          filename: item.filename || '',
+        },
+        settings: state.settings,
+        waitForCompletion: true,
+      });
+      if (!bgRes?.ok) {
+        throw new Error(bgRes?.error || 'Falha no download HLS.');
+      }
+      handledByBgJob = true;
+      downloadId = bgRes.downloadId ?? null;
+      recordedPath = bgRes.relativePath || bgRes.filename || segs.relativePath;
+    } else if (selectedVariant?.audioOnly) {
+      const bgRes = await ext.runtime.sendMessage({
+        type: 'START_BG_MEDIA_CUT_JOB',
+        jobType: 'mp4-audio',
+        tabId: item.isFavorite ? null : state.tabId,
+        mediaUrl: chosenUrl,
+        audioOnly: true,
+        pageUrl: item.postUrl || (item.isFavorite ? '' : state.pageUrl) || '',
+        item: {
+          id: item.id,
+          kind: item.kind,
+          url: chosenUrl,
+          postUrl: item.postUrl || (item.isFavorite ? '' : state.pageUrl) || '',
+          site: item.site || '',
+          author: item.author || '',
+          caption: item.caption || (item.isFavorite ? '' : state.pageTitle) || '',
+          ext: 'm4a',
+          filename: item.filename || '',
+        },
+        settings: state.settings,
+        waitForCompletion: true,
+      });
+      if (!bgRes?.ok) {
+        throw new Error(bgRes?.error || 'Falha ao extrair áudio M4A deste vídeo.');
+      }
+      handledByBgJob = true;
+      downloadId = bgRes.downloadId ?? null;
+      recordedPath = bgRes.relativePath || bgRes.filename || segs.relativePath;
+    } else {
+      const customRes = await tryWriteToCustomFolder(
+        segs,
+        chosenUrl,
+        signal,
+        item.postUrl || item.pageUrl || (item.isFavorite ? '' : (state.pageUrl || '')),
+        { allowPageFallback: !item.isFavorite }
+      );
+      if (customRes) {
+        recordedPath = `${state.customDirHandle.name}/${customRes.writtenPath}`;
+      } else {
+        const dlRes = await ext.runtime.sendMessage({
+          type: 'DOWNLOAD_MEDIA',
+          url: chosenUrl,
+          item,
+          settings: state.settings,
+          saveAs: state.settings.saveAs,
+        });
+        if (!dlRes?.ok) throw new Error(dlRes?.error || 'Falha ao iniciar download.');
+        downloadId = dlRes.downloadId;
+        recordedPath = dlRes.filename;
+      }
+    }
+
+    const isAudioOnlyExtract = item.kind === 'video' && Boolean(selMeta.audioOnly);
+    if (handledByBgJob) {
+      state.downloadedMap = await getDownloadMap();
+    } else if (!isAudioOnlyExtract) {
+      const dlEntry = await recordDownload({
+        id: item.id,
+        url: chosenUrl,
+        siteKey: segs.siteKey,
+        filename: segs.filename,
+        localPath: recordedPath,
+        downloadId,
+        downloadedAt: Date.now(),
+        variantKey: selMeta.variantKey,
+        audioTrackId: selMeta.audioTrackId,
+        isDefaultVariant: selMeta.isDefaultVariant,
+        isDefaultAudio: selMeta.isDefaultAudio,
+      });
+      if (dlEntry) state.downloadedMap.set(item.id, dlEntry);
+    }
+
+    if (!isAudioOnlyExtract) {
+      state.reDownloadDirtyIds.delete(item.id);
+    } else {
+      showToast('Áudio extraído e salvo com sucesso!', 'success');
+    }
+    if (btnEl) {
+      bindAndSyncDownloadButton(btnEl, {
+        item,
+        isDone: isEffectiveItemDownloaded(item),
+        isLightbox: btnEl === lbDownload,
+      });
+    }
+    updateClearDlHistoryBtn();
+    syncLightboxDownloadState();
+    if (state.favoritesById.has(item.id)) {
+      await loadFavoritesAndDownloads();
+      if (state.view === 'favorites') renderFavorites();
+    }
+    return true;
+  } catch (err) {
+    if (btnEl) {
+      bindAndSyncDownloadButton(btnEl, {
+        item,
+        isDone: isEffectiveItemDownloaded(item),
+        isLightbox: btnEl === lbDownload,
+      });
+    }
+    syncLightboxDownloadState();
+    if (err?.name === 'AbortError') return false;
+    showToast(String(err?.message || err), 'error');
+    return false;
+  }
+}
+
+async function runBatchDownload(items) {
+  const downloadable = items.filter(isBatchDownloadableItem);
+  if (downloadable.length === 0) {
+    showToast('Nenhuma mídia pronta para download.', 'error');
+    return;
+  }
+
+  // If using custom PC directory in tab/sidepanel, ensure permission synchronously on user gesture (never prompt in popup)
+  if (state.customDirHandle && !state.settings.saveAs) {
+    await ensureDirPermission(state.customDirHandle, mode !== 'popup').catch(() => {});
+  }
+
+  const serialized = downloadable.map((it) => {
+    const selectedVariant = getSelectedVariantForItem(it);
+    const chosenUrl = getSelectedUrlForItem(it);
+    const masterHls =
+      selectedVariant?.hlsMasterUrl ||
+      (it.hlsUrl && it.hlsUrl.includes('.m3u8') ? it.hlsUrl : (chosenUrl && chosenUrl.includes('.m3u8') ? chosenUrl : ''));
+    const variantUrl = masterHls && chosenUrl && chosenUrl.includes('.m3u8') && chosenUrl !== masterHls ? chosenUrl : '';
+    return {
+      id: it.id,
+      kind: it.kind,
+      engine: it.engine || '',
+      isLiveStream: Boolean(it.isLiveStream),
+      url: chosenUrl || it.url || '',
+      hlsUrl: it.hlsUrl || '',
+      variantUrl,
+      postUrl: it.postUrl || state.pageUrl || '',
+      pageUrl: state.pageUrl || it.postUrl || '',
+      site: it.site || '',
+      author: it.author || '',
+      postId: it.postId || '',
+      caption: it.caption || '',
+      ext: selectedVariant?.ext || it.ext || '',
+      filename: it.filename || '',
+      sunoClipId: it.sunoClipId || '',
+      sunoEncrypted: Boolean(it.sunoEncrypted),
+      presetKey: selectedVariant?.preset || selectedVariant?.key || 'best',
+      audioTrackId: getSelectedAudioTrackIdForItem(it),
+      audioOnly: Boolean(selectedVariant?.audioOnly),
+    };
+  });
+
+  const res = await ext.runtime
+    .sendMessage({
+      type: 'START_BG_BATCH_DOWNLOAD',
+      tabId: state.tabId,
+      items: serialized,
+      settings: state.settings,
+    })
+    .catch((err) => ({ ok: false, error: String(err?.message || err) }));
+
+  if (!res?.ok) {
+    showToast(res?.error || 'Não foi possível iniciar o download em lote.', 'error');
+    return;
+  }
+
+  progressWrap.hidden = false;
+  progressText.textContent = `Baixando 0 de ${serialized.length}...`;
+  progressFill.style.width = '0%';
+}
+
+
+  return {
+    toggleSelection,
+    tryWriteToCustomFolder,
+    downloadSingleItem,
+    runBatchDownload,
+  };
+}

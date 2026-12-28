@@ -13,5 +13,326 @@
   },
   "cmdOpenGallery": {
     "message": "Open media gallery in a new tab"
+  },
+  "uiRescan": {
+    "message": "Rescan"
+  },
+  "uiRescanTitle": {
+    "message": "Rescan media on the page"
+  },
+  "uiSidePanel": {
+    "message": "Side panel"
+  },
+  "uiSidePanelTitle": {
+    "message": "Open in side panel"
+  },
+  "uiFullTab": {
+    "message": "Full tab"
+  },
+  "uiFullTabTitle": {
+    "message": "Open gallery in a full tab"
+  },
+  "uiSettings": {
+    "message": "Settings"
+  },
+  "uiSearchPlaceholder": {
+    "message": "Filter by author, text or filename..."
+  },
+  "uiSearchAria": {
+    "message": "Filter media"
+  },
+  "uiCloseEsc": {
+    "message": "Close (Esc)"
+  },
+  "uiCloseViewer": {
+    "message": "Close viewer"
+  },
+  "uiExportJson": {
+    "message": "Export JSON"
+  },
+  "uiImportJson": {
+    "message": "Import JSON"
+  },
+  "uiEmptyTitle": {
+    "message": "No media found"
+  },
+  "uiEmptyDesc": {
+    "message": "Scroll the page to load more content and click Rescan."
+  },
+  "uiRescanPage": {
+    "message": "Rescan page"
+  },
+  "uiPageTitle": {
+    "message": "iBaixador — Gallery, Recordings & Favorites"
+  },
+  "uiLoadingPage": {
+    "message": "Loading page..."
+  },
+  "uiTabCurrentPage": {
+    "message": "Current page"
+  },
+  "uiTabRecordings": {
+    "message": "Recordings"
+  },
+  "uiTabFavorites": {
+    "message": "Favorites"
+  },
+  "uiSettingsSaveTitle": {
+    "message": "Saving & Folders"
+  },
+  "uiPickFolder": {
+    "message": "Choose PC folder"
+  },
+  "uiUseDownloads": {
+    "message": "Use Downloads"
+  },
+  "uiBaseSubfolder": {
+    "message": "Base folder in Downloads"
+  },
+  "uiBaseSubfolderPlaceholder": {
+    "message": "Empty = root (e.g., x/file.mp4)"
+  },
+  "uiOrganizeBySite": {
+    "message": "Organize by site (x/, youtube/, reddit/)"
+  },
+  "uiOrganizeByAuthor": {
+    "message": "Author subfolder inside site folder"
+  },
+  "uiSaveAs": {
+    "message": "Ask where to save each file"
+  },
+  "uiClearDlMarks": {
+    "message": "Clear \"Downloaded ✓\" marks"
+  },
+  "uiClearDlMarksTitle": {
+    "message": "Removes only the green 'Downloaded ✓' badge from items (does not delete any files from disk)"
+  },
+  "uiSettingsFavsTitle": {
+    "message": "Favorites"
+  },
+  "uiFavAutoDl": {
+    "message": "Auto-download when bookmarking"
+  },
+  "uiFavAutoDlDemand": {
+    "message": "Link + offline thumbnail only (on demand)"
+  },
+  "uiFavAutoDlImages": {
+    "message": "Auto-download images, GIFs, and captures"
+  },
+  "uiFavAutoDlAlways": {
+    "message": "Always download all media"
+  },
+  "uiSettingsFiltersTitle": {
+    "message": "Filters, X.com & Interface"
+  },
+  "uiMinImgSize": {
+    "message": "Ignore images smaller than"
+  },
+  "uiMinImgNone": {
+    "message": "No limit (show all)"
+  },
+  "uiMinImg150Rec": {
+    "message": "150 px (Recommended)"
+  },
+  "uiMinImg300Large": {
+    "message": "300 px (large only)"
+  },
+  "uiXCaptureBtnOpt": {
+    "message": "\"Capture post\" button on X.com posts"
+  },
+  "uiXCaptureAutoDlOpt": {
+    "message": "Auto-download PNG after capturing post"
+  },
+  "uiSupportTitle": {
+    "message": "Developer & Support"
+  },
+  "uiSupportChannel": {
+    "message": "Official channel (Developer):"
+  },
+  "uiSupportGroup": {
+    "message": "Questions & support (Group):"
+  },
+  "uiCatAll": {
+    "message": "All"
+  },
+  "uiCatVideos": {
+    "message": "Videos"
+  },
+  "uiCatAudio": {
+    "message": "Audio"
+  },
+  "uiCatGifs": {
+    "message": "GIFs"
+  },
+  "uiCatImages": {
+    "message": "Images"
+  },
+  "uiCatCaptures": {
+    "message": "Captures"
+  },
+  "uiFavPage": {
+    "message": "★ Bookmark page"
+  },
+  "uiFavPageTitle": {
+    "message": "Save current page to Favorites"
+  },
+  "uiCapturePostX": {
+    "message": "Capture post (X)"
+  },
+  "uiCapturePostXTitle": {
+    "message": "Capture the visible X.com post as PNG"
+  },
+  "uiSortAria": {
+    "message": "Sort media"
+  },
+  "uiSortOrder": {
+    "message": "Page order"
+  },
+  "uiSortResolution": {
+    "message": "Highest resolution"
+  },
+  "uiSortDuration": {
+    "message": "Longest duration"
+  },
+  "uiHideDownloaded": {
+    "message": "Hide downloaded"
+  },
+  "uiAvatarsIcons": {
+    "message": "Avatars & icons"
+  },
+  "uiSelectMode": {
+    "message": "Select"
+  },
+  "uiClearDownloaded": {
+    "message": "Clear downloaded"
+  },
+  "uiClearDownloadedTitle": {
+    "message": "Remove already-downloaded items from the gallery"
+  },
+  "uiClearCaptures": {
+    "message": "Clear captures"
+  },
+  "uiClearCapturesTitle": {
+    "message": "Remove post captures from the gallery"
+  },
+  "uiSelectTab": {
+    "message": "Select tab"
+  },
+  "uiClear": {
+    "message": "Clear"
+  },
+  "uiFavSelected": {
+    "message": "★ Bookmark selected"
+  },
+  "uiCancel": {
+    "message": "Cancel"
+  },
+  "uiRecAll": {
+    "message": "All"
+  },
+  "uiRecLives": {
+    "message": "Lives"
+  },
+  "uiRecClips": {
+    "message": "Clips"
+  },
+  "uiClearLibrary": {
+    "message": "Clear library"
+  },
+  "uiRecSearchPlaceholder": {
+    "message": "Filter recordings by title, channel, site, or file..."
+  },
+  "uiRecSearchAria": {
+    "message": "Search recordings"
+  },
+  "uiRecEmptyTitle": {
+    "message": "No saved recordings yet"
+  },
+  "uiRecEmptyDesc": {
+    "message": "Use \"● Record live\" on live streams or \"● Record clip\" / \"✂ Trim\" on videos to watch your recordings here anytime."
+  },
+  "uiFavSearchPlaceholder": {
+    "message": "Search by title, @author, #tag, note, or site..."
+  },
+  "uiFavSearchAria": {
+    "message": "Search favorites"
+  },
+  "uiAllCollections": {
+    "message": "All collections"
+  },
+  "uiAllStatuses": {
+    "message": "All statuses"
+  },
+  "uiStatusDownloaded": {
+    "message": "Downloaded to disk"
+  },
+  "uiStatusLinkOnly": {
+    "message": "Link + thumbnail only"
+  },
+  "uiFavEmptyTitle": {
+    "message": "No saved favorites yet"
+  },
+  "uiFavEmptyDesc": {
+    "message": "Click ★ on any media item or \"★ Bookmark page\" to save its link, offline thumbnail, and tags."
+  },
+  "uiPrevMedia": {
+    "message": "Previous media"
+  },
+  "uiNextMedia": {
+    "message": "Next media"
+  },
+  "uiOpenOriginal": {
+    "message": "Open original page"
+  },
+  "uiCapturePost": {
+    "message": "Capture post"
+  },
+  "uiRemove": {
+    "message": "Remove"
+  },
+  "uiFavorite": {
+    "message": "★ Favorite"
+  },
+  "uiCopyUrl": {
+    "message": "Copy URL"
+  },
+  "uiRecord": {
+    "message": "● Record"
+  },
+  "uiDownloadShortcut": {
+    "message": "Download (D)"
+  },
+  "uiEditFavTitle": {
+    "message": "Edit favorite"
+  },
+  "uiClose": {
+    "message": "Close"
+  },
+  "uiLabelTitleDesc": {
+    "message": "Title / description"
+  },
+  "uiLabelCollection": {
+    "message": "Collection"
+  },
+  "uiLabelTags": {
+    "message": "Tags (comma-separated)"
+  },
+  "uiLabelNote": {
+    "message": "Personal note"
+  },
+  "uiNotePlaceholder": {
+    "message": "Why you saved this item..."
+  },
+  "uiSaveChanges": {
+    "message": "Save changes"
+  },
+  "uiConfirmRemoveTitle": {
+    "message": "Confirm removal"
+  },
+  "uiConfirmClearDl": {
+    "message": "Also unmark from download history"
+  },
+  "uiConfirmRemoveBtn": {
+    "message": "Confirm removal"
   }
 }

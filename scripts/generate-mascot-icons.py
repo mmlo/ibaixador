@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate extension icons (16/32/48/128), 512px Telegram/store avatar, and Inno Setup wizard BMP."""
+"""Generate extension icons (16/32/48/128) and 512px Telegram/store avatar."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ICONS_DIR = ROOT_DIR / "icons"
 STORE_AVATAR = ROOT_DIR / "store-assets" / "ibaixador-mascot-512.png"
-WIZARD_BMP = ROOT_DIR / "installer" / "windows-exe" / "wizard-small.bmp"
 
 
 def make_squircle_mask(size: int, radius_ratio: float = 0.22) -> Image.Image:
@@ -62,7 +61,6 @@ def main() -> None:
 
     ICONS_DIR.mkdir(parents=True, exist_ok=True)
     STORE_AVATAR.parent.mkdir(parents=True, exist_ok=True)
-    WIZARD_BMP.parent.mkdir(parents=True, exist_ok=True)
 
     avatar_512 = render_squircle_icon(base_sq, 512, sharpen_level="none")
     avatar_512.save(STORE_AVATAR, "PNG", optimize=True)
@@ -73,15 +71,6 @@ def main() -> None:
         out_path = ICONS_DIR / f"icon{size}.png"
         icon_im.save(out_path, "PNG", optimize=True)
         print(f"Saved {out_path} ({icon_im.size}, {icon_im.mode})")
-
-    # Inno Setup WizardSmallImageFile (110x116 24-bit RGB BMP on crisp white header background)
-    bmp_w, bmp_h = 110, 116
-    badge_size = 96
-    badge = render_squircle_icon(base_sq, badge_size, sharpen_level="none")
-    canvas = Image.new("RGB", (bmp_w, bmp_h), (255, 255, 255))
-    canvas.paste(badge, ((bmp_w - badge_size) // 2, (bmp_h - badge_size) // 2), badge)
-    canvas.save(WIZARD_BMP, "BMP")
-    print(f"Saved {WIZARD_BMP} ({canvas.size}, {canvas.mode})")
 
 
 if __name__ == "__main__":

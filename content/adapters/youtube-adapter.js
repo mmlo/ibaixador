@@ -36,8 +36,10 @@
     if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
     let totalSec = 0;
     if (parts.length === 2) {
+      if (parts[1] >= 60) return 0;
       totalSec = parts[0] * 60 + parts[1];
     } else if (parts.length === 3) {
+      if (parts[1] >= 60 || parts[2] >= 60) return 0;
       totalSec = parts[0] * 3600 + parts[1] * 60 + parts[2];
     }
     return totalSec > 0 ? totalSec * 1000 : 0;
@@ -45,8 +47,7 @@
 
   function buildCanonicalVideoUrl(videoId, isShorts = false) {
     if (!videoId) return typeof location !== 'undefined' ? location.href : '';
-    const onShortsRoute = typeof location !== 'undefined' && location.pathname.startsWith('/shorts/');
-    if (isShorts || onShortsRoute) {
+    if (isShorts) {
       return `https://www.youtube.com/shorts/${videoId}`;
     }
     return `https://www.youtube.com/watch?v=${videoId}`;
@@ -75,7 +76,7 @@
           key: `h${h}`,
           preset: `h${h}`,
           url: canonicalUrl,
-          engine: 'yt-dlp',
+          engine: 'youtube-vod',
           detected: true,
           height: h,
           width: w,
@@ -85,69 +86,70 @@
         });
       });
       variants.push({
-        key: 'audio-mp3',
-        preset: 'audio-mp3',
+        key: 'audio-m4a',
+        preset: 'audio-m4a',
         url: canonicalUrl,
-        engine: 'yt-dlp',
+        engine: 'youtube-vod',
         detected: true,
         height: 0,
         width: 0,
         audioOnly: true,
-        ext: 'mp3',
-        label: 'Áudio MP3',
+        ext: 'm4a',
+        label: 'Áudio M4A',
       });
     } else {
       variants.push(
-        {
-          key: 'best',
-          preset: 'best',
-          url: canonicalUrl,
-          engine: 'yt-dlp',
-          height: maxHeight || 0,
-          width: maxWidth || 0,
-          audioOnly: false,
-          ext: 'mp4',
-          label: 'Melhor qualidade (MP4)',
-        },
-        { key: 'h1080', preset: 'h1080', url: canonicalUrl, engine: 'yt-dlp', height: 1080, width: 1920, audioOnly: false, ext: 'mp4', label: '1080p MP4' },
-        { key: 'h720', preset: 'h720', url: canonicalUrl, engine: 'yt-dlp', height: 720, width: 1280, audioOnly: false, ext: 'mp4', label: '720p MP4' },
-        { key: 'h480', preset: 'h480', url: canonicalUrl, engine: 'yt-dlp', height: 480, width: 854, audioOnly: false, ext: 'mp4', label: '480p MP4' },
-        { key: 'h360', preset: 'h360', url: canonicalUrl, engine: 'yt-dlp', height: 360, width: 640, audioOnly: false, ext: 'mp4', label: '360p MP4' },
-        { key: 'audio-mp3', preset: 'audio-mp3', url: canonicalUrl, engine: 'yt-dlp', height: 0, width: 0, audioOnly: true, ext: 'mp3', label: 'Áudio MP3' }
+        { key: 'h1080', preset: 'h1080', url: canonicalUrl, engine: 'youtube-vod', height: 1080, width: 1920, audioOnly: false, ext: 'mp4', label: '1080p MP4 (Melhor)' },
+        { key: 'h720', preset: 'h720', url: canonicalUrl, engine: 'youtube-vod', height: 720, width: 1280, audioOnly: false, ext: 'mp4', label: '720p MP4' },
+        { key: 'h480', preset: 'h480', url: canonicalUrl, engine: 'youtube-vod', height: 480, width: 854, audioOnly: false, ext: 'mp4', label: '480p MP4' },
+        { key: 'h360', preset: 'h360', url: canonicalUrl, engine: 'youtube-vod', height: 360, width: 640, audioOnly: false, ext: 'mp4', label: '360p MP4' },
+        { key: 'audio-m4a', preset: 'audio-m4a', url: canonicalUrl, engine: 'youtube-vod', height: 0, width: 0, audioOnly: true, ext: 'm4a', label: 'Áudio M4A' }
       );
     }
 
     return variants;
   }
 
+  function isValidVideoThumbUrl(urlString, videoId) {
+    if (!urlString || typeof urlString !== 'string') return false;
+    const trimmed = urlString.trim();
+    if (!trimmed || trimmed.includes('/sb/')) return false;
+    if (/\/img\/desktop\/yt_|\/yts\/img\//i.test(trimmed)) return false;
+    const embeddedId = extractVideoIdFromThumbUrl(trimmed);
+    if (embeddedId && videoId && embeddedId !== videoId) return false;
+    return true;
+  }
+
   function pickBestThumbUrl(rawThumbs, videoId) {
     if (Array.isArray(rawThumbs) && rawThumbs.length > 0) {
       const sorted = [...rawThumbs]
-        .filter((t) => t && t.url && !String(t.url).includes('/sb/'))
+        .filter((t) => t && isValidVideoThumbUrl(String(t.url || ''), videoId))
         .sort((a, b) => ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)));
       if (sorted[0]?.url) return String(sorted[0].url);
     }
     return videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '';
   }
 
-  function buildThumbVariants(videoId, thumbSrc) {
+  function buildThumbVariants(videoId, thumbSrc, isShorts = false) {
     const rawList = [];
     if (thumbSrc) {
       rawList.push({
         url: thumbSrc,
         label: 'Original',
-        width: 1280,
-        height: 720,
+        width: isShorts ? 720 : 1280,
+        height: isShorts ? 1280 : 720,
       });
     }
     if (videoId) {
-      rawList.push(
-        {
+      if (!isShorts) {
+        rawList.push({
           url: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
           label: 'MaxRes JPG',
           width: 1280,
           height: 720,
-        },
+        });
+      }
+      rawList.push(
         {
           url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
           label: 'HQ JPG',
@@ -178,8 +180,9 @@
     const width = Number(raw.maxWidth) || 0;
     const height = Number(raw.maxHeight) || 0;
     const bestThumb = pickBestThumbUrl(raw.thumbnails, videoId);
-    const previewThumb = raw.thumbSrc || bestThumb;
-    const variants = buildYtPresets(canonicalUrl, raw.availableHeights, width, height);
+    const previewThumb = isValidVideoThumbUrl(raw.thumbSrc, videoId) ? raw.thumbSrc : bestThumb;
+    const isLiveStream = Boolean(raw.isLive || (raw.hlsManifestUrl && !durationMs));
+    const variants = isLiveStream ? [] : buildYtPresets(canonicalUrl, raw.availableHeights, width, height);
 
     const safeTitle = U.sanitizeSegment(title, 56) || 'youtube';
     const videoFilename = U.sanitizeFilename(`${safeTitle}_${videoId}.mp4`, 'mp4');
@@ -188,12 +191,13 @@
     const videoItem = {
       id: `yt:video:${videoId}`,
       kind: 'video',
-      engine: 'yt-dlp',
+      engine: isLiveStream ? 'mse' : 'youtube-vod',
       isPrimaryVideo: Boolean(raw.isPrimaryVideo),
       url: canonicalUrl,
       previewUrl: previewThumb,
       posterUrl: previewThumb,
       hlsUrl: '',
+      isLiveStream,
       mimeType: 'video/mp4',
       ext: 'mp4',
       width,
@@ -217,7 +221,7 @@
     const items = [videoItem];
     if (previewThumb || bestThumb) {
       const thumbUrl = bestThumb || previewThumb;
-      const thumbVariants = buildThumbVariants(videoId, previewThumb);
+      const thumbVariants = buildThumbVariants(videoId, previewThumb, isShorts);
       items.push({
         id: `yt:thumb:${videoId}`,
         kind: 'image',
@@ -332,56 +336,81 @@
 
     // Pass 1: Primary active video on /watch, /shorts, or /live
     if (activeVideoId) {
-      const rawTitle =
-        extractDomText([
-          'ytd-watch-metadata h1 yt-formatted-string',
-          '#title h1 yt-formatted-string',
-          'ytd-reel-video-renderer[is-active] h2.title',
-          'meta[property="og:title"]',
-        ]) || cleanYouTubeTitle(document.title || '');
+      const isShorts = typeof location !== 'undefined' && location.pathname.startsWith('/shorts/');
+      const flexyEl = !isShorts ? document.querySelector?.('ytd-watch-flexy') : null;
+      const flexyVideoId = flexyEl?.getAttribute?.('video-id') || '';
+      const watchDomMatchesActive = !flexyEl || !flexyVideoId || flexyVideoId === activeVideoId;
 
-      const author = extractDomText([
-        'ytd-watch-metadata ytd-channel-name a',
-        '#owner #channel-name a',
-        'ytd-reel-video-renderer[is-active] ytd-channel-name a',
-        'link[itemprop="name"]',
-      ]);
+      if (isShorts || watchDomMatchesActive) {
+        const rawTitle = isShorts
+          ? extractDomText([
+              'ytd-reel-video-renderer[is-active] h2.title',
+              'ytd-reel-video-renderer[is-active] yt-shorts-video-title-view-model h2',
+              '#shorts-container ytd-reel-video-renderer[is-active] h2',
+              'meta[property="og:title"]',
+            ]) || cleanYouTubeTitle(document.title || '')
+          : extractDomText([
+              'ytd-watch-metadata h1 yt-formatted-string',
+              '#title h1 yt-formatted-string',
+              'ytd-reel-video-renderer[is-active] h2.title',
+              'meta[property="og:title"]',
+            ]) || cleanYouTubeTitle(document.title || '');
 
-      const playerVid = document.querySelector('#movie_player video, ytd-player video');
-      const durationMs =
-        playerVid && Number.isFinite(playerVid.duration) && playerVid.duration > 0
-          ? Math.round(playerVid.duration * 1000)
-          : 0;
-      const w = playerVid?.videoWidth || 0;
-      const h = playerVid?.videoHeight || 0;
+        const author = isShorts
+          ? extractDomText([
+              'ytd-reel-video-renderer[is-active] ytd-channel-name a',
+              'ytd-reel-video-renderer[is-active] #channel-name a',
+              '#shorts-container ytd-reel-video-renderer[is-active] a[href^="/@"]',
+            ])
+          : extractDomText([
+              'ytd-watch-metadata ytd-channel-name a',
+              '#owner #channel-name a',
+              'ytd-reel-video-renderer[is-active] ytd-channel-name a',
+              'link[itemprop="name"]',
+            ]);
 
-      const ogThumb = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
-      const thumbs = [];
-      if (ogThumb && !ogThumb.includes('/sb/')) {
-        thumbs.push({ url: ogThumb, width: 1280, height: 720 });
+        const playerVid = isShorts
+          ? (document.querySelector('ytd-reel-video-renderer[is-active] video, #shorts-player video') ||
+              document.querySelector('#movie_player video, ytd-player video'))
+          : document.querySelector('#movie_player video, ytd-player video');
+        const durationMs =
+          playerVid && Number.isFinite(playerVid.duration) && playerVid.duration > 0
+            ? Math.round(playerVid.duration * 1000)
+            : 0;
+        const w = playerVid?.videoWidth || 0;
+        const h = playerVid?.videoHeight || 0;
+
+        const rawOgThumb = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
+        const validOgThumb = isValidVideoThumbUrl(rawOgThumb, activeVideoId) ? rawOgThumb : '';
+        const thumbs = [];
+        if (validOgThumb) {
+          thumbs.push({ url: validOgThumb, width: 1280, height: 720 });
+        } else if (!isShorts) {
+          thumbs.push({ url: `https://i.ytimg.com/vi/${activeVideoId}/maxresdefault.jpg`, width: 1280, height: 720 });
+        }
+        thumbs.push({ url: `https://i.ytimg.com/vi/${activeVideoId}/hqdefault.jpg`, width: 480, height: 360 });
+
+        seenVideoIds.add(activeVideoId);
+        items.push(
+          ...buildItemsFromPlayerData(
+            {
+              videoId: activeVideoId,
+              isPrimaryVideo: true,
+              isShorts,
+              title: rawTitle,
+              author,
+              durationMs,
+              maxWidth: w,
+              maxHeight: h,
+              thumbnails: thumbs,
+              thumbSrc: validOgThumb || `https://i.ytimg.com/vi/${activeVideoId}/hqdefault.jpg`,
+              availableHeights: h > 0 ? [h] : [],
+              source: 'youtube-dom',
+            },
+            getOrder
+          )
+        );
       }
-      thumbs.push({ url: `https://i.ytimg.com/vi/${activeVideoId}/hqdefault.jpg`, width: 480, height: 360 });
-
-      seenVideoIds.add(activeVideoId);
-      items.push(
-        ...buildItemsFromPlayerData(
-          {
-            videoId: activeVideoId,
-            isPrimaryVideo: true,
-            isShorts: typeof location !== 'undefined' && location.pathname.startsWith('/shorts/'),
-            title: rawTitle,
-            author,
-            durationMs,
-            maxWidth: w,
-            maxHeight: h,
-            thumbnails: thumbs,
-            thumbSrc: ogThumb && !ogThumb.includes('/sb/') ? ogThumb : `https://i.ytimg.com/vi/${activeVideoId}/hqdefault.jpg`,
-            availableHeights: h > 0 ? [h] : [],
-            source: 'youtube-dom',
-          },
-          getOrder
-        )
-      );
     }
 
     // Pass 2: Every visible video/Shorts card on Home, Feed, Search, Channel, Subscriptions, and Watch Related
@@ -458,8 +487,8 @@
       const thumbs = isShorts
         ? [{ url: thumbInfo.thumbSrc, width: thumbInfo.width || 720, height: thumbInfo.height || 1280 }]
         : [
-            { url: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`, width: 1280, height: 720 },
             { url: thumbInfo.thumbSrc, width: thumbInfo.width || 480, height: thumbInfo.height || 360 },
+            { url: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`, width: 1280, height: 720 },
           ];
 
       seenVideoIds.add(videoId);
@@ -513,8 +542,8 @@
               maxWidth: natW,
               maxHeight: natH,
               thumbnails: [
-                { url: `https://i.ytimg.com/vi/${thumbVidId}/maxresdefault.jpg`, width: 1280, height: 720 },
                 { url: src, width: natW || 480, height: natH || 360 },
+                { url: `https://i.ytimg.com/vi/${thumbVidId}/maxresdefault.jpg`, width: 1280, height: 720 },
               ],
               thumbSrc: src,
               availableHeights: [],

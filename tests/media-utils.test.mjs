@@ -15,6 +15,17 @@ import '../content/adapters/suno-adapter.js';
 import '../content/adapters/universal-video-adapter.js';
 import '../content/adapters/generic-adapter.js';
 import { parseMasterPlaylist, parseMediaPlaylist } from '../shared/hls-downloader.js';
+import { createBrowserLiveRecorder } from '../shared/live-recorder.js';
+import {
+  isLocalLoopbackUrl,
+  createTabFallbackFetch,
+  createTabProxyHlsLoaderClass,
+  classifyMediaPlaylistText,
+  buildSyntheticMasterPlaylist,
+  resolveLiveStreamFromSubPlaylists,
+  uint8ToBase64,
+  base64ToArrayBuffer,
+} from '../shared/tab-fetch.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -28,18 +39,84 @@ const SunoAdapter = globalThis.IBaixadorSunoAdapter;
 const UniAdapter = globalThis.IBaixadorUniversalVideoAdapter;
 const GenericAdapter = globalThis.IBaixadorGenericAdapter;
 
-function loadPageHookWithCapture(host = 'x.com', scripts = [], relayEnv = null, customQuery = null, pageUrl = null, extraGlobals = null) {
+class FakeCustomEvent {
+  constructor(type, init) {
+    this.type = type;
+    this.detail = init?.detail;
+    this._stopped = false;
+  }
+  stopImmediatePropagation() {
+    this._stopped = true;
+  }
+}
+
+function attachPageHookTestBridge(winTarget) {
+  const listeners = new Map(); // type -> Set<fn>
   const emitted = [];
+  const p2cEvent = '__ibx_p2c_test_00112233445566778899aabbccddeeff';
+  const c2pEvent = '__ibx_c2p_test_ffeeddccbbaa99887766554433221100';
+  const token = 'test_bridge_token_0123456789abcdef';
+  let handshakeDone = false;
+
+  const addEventListener = (type, fn) => {
+    if (!listeners.has(type)) listeners.set(type, new Set());
+    listeners.get(type).add(fn);
+  };
+  const removeEventListener = (type, fn) => {
+    listeners.get(type)?.delete(fn);
+  };
+  const dispatchEvent = (ev) => {
+    if (ev.type === '__ibx_boot_req__' && !handshakeDone) {
+      const req = typeof ev.detail === 'string' ? JSON.parse(ev.detail) : ev.detail;
+      if (req?.replyEvent) {
+        handshakeDone = true;
+        dispatchEvent(
+          new FakeCustomEvent(req.replyEvent, {
+            detail: JSON.stringify({ p2cEvent, c2pEvent, token }),
+          })
+        );
+      }
+      return true;
+    }
+    if (ev.type === p2cEvent) {
+      const parsed = typeof ev.detail === 'string' ? JSON.parse(ev.detail) : ev.detail;
+      if (parsed && parsed.token === token) {
+        emitted.push({ type: parsed.type, payload: parsed.payload });
+      }
+      return true;
+    }
+    const set = listeners.get(ev.type);
+    if (set) {
+      for (const fn of [...set]) {
+        fn(ev);
+        if (ev._stopped) break;
+      }
+    }
+    return true;
+  };
+
+  winTarget.addEventListener = addEventListener;
+  winTarget.removeEventListener = removeEventListener;
+  winTarget.dispatchEvent = dispatchEvent;
+
+  const sendCmd = (cmdPayload) => {
+    dispatchEvent(
+      new FakeCustomEvent(c2pEvent, {
+        detail: JSON.stringify({ ...cmdPayload, token }),
+      })
+    );
+  };
+
+  return { emitted, sendCmd, p2cEvent, c2pEvent, token };
+}
+
+function loadPageHookWithCapture(host = 'x.com', scripts = [], relayEnv = null, customQuery = null, pageUrl = null, extraGlobals = null) {
   const docListeners = {};
-  const winListeners = {};
   const fakeScriptEls = scripts.map((txt) => ({ textContent: txt }));
 
   const fakeDoc = {
     readyState: 'complete',
     dispatchEvent(ev) {
-      if (ev.type === '__ibx_page_to_ext__') {
-        emitted.push(JSON.parse(ev.detail));
-      }
       const handlers = docListeners[ev.type] || [];
       for (const h of handlers) h(ev);
     },
@@ -94,16 +171,8 @@ function loadPageHookWithCapture(host = 'x.com', scripts = [], relayEnv = null, 
     },
     history: { pushState() {}, replaceState() {} },
     URL,
-    CustomEvent: class CustomEvent {
-      constructor(type, init) {
-        this.type = type;
-        this.detail = init?.detail;
-      }
-    },
-    addEventListener(type, fn) {
-      winListeners[type] = winListeners[type] || [];
-      winListeners[type].push(fn);
-    },
+    CustomEvent: FakeCustomEvent,
+    crypto: globalThis.crypto,
     fetch: async () => ({ ok: false }),
     XMLHttpRequest: function XMLHttpRequest() {},
     setTimeout(fn) {
@@ -126,10 +195,11 @@ function loadPageHookWithCapture(host = 'x.com', scripts = [], relayEnv = null, 
   };
   sandbox.XMLHttpRequest.prototype = { open() {}, send() {} };
   sandbox.window = sandbox;
+  const { emitted, sendCmd } = attachPageHookTestBridge(sandbox);
 
   const code = fs.readFileSync(path.join(rootDir, 'content/page-hook.js'), 'utf8');
   vm.runInNewContext(code, sandbox);
-  return { emitted, fakeDoc };
+  return { emitted, fakeDoc, sendCmd };
 }
 
 test('X.com UserPhotoTimeline JSON (media_entities2 + TweetWithVisibilityResults) upgrades to orig', () => {
@@ -450,31 +520,42 @@ test('Demuxed X.com HLS sub-playlists are ignored and master .m3u8 merge never o
   assert.equal(dlPath, 'iBaixador/x/AmiiraAyman_2134439818520125589_720x1280.mp4');
 });
 
-test('Site registry resolves dashboardicons.com slugs and skips known 404s', () => {
+test('Site registry resolves dashboard-icons SVG with local bundled fallback', () => {
   const x = Sites.resolveSiteInfo('https://x.com/AmiiraAyman/media');
   assert.equal(x.siteKey, 'x');
   assert.equal(x.siteName, 'X');
-  assert.equal(x.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/x-light.svg');
+  assert.equal(x.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/x.svg');
+  assert.equal(x.bundledIconUrl, 'icons/sites/x.svg');
 
   const yt = Sites.resolveSiteInfo('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
   assert.equal(yt.siteKey, 'youtube');
   assert.equal(yt.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/youtube.svg');
+  assert.equal(yt.bundledIconUrl, 'icons/sites/youtube.svg');
 
   const rd = Sites.resolveSiteInfo('https://old.reddit.com/r/esp32');
   assert.equal(rd.siteKey, 'reddit');
   assert.equal(rd.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/reddit.svg');
+  assert.equal(rd.bundledIconUrl, 'icons/sites/reddit.svg');
 
   const ph = Sites.resolveSiteInfo('https://www.pornhub.com/view_video.php?viewkey=1');
   assert.equal(ph.siteKey, 'pornhub');
-  assert.equal(ph.iconUrl, '');
+  assert.equal(ph.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/pornhub.svg');
+  assert.equal(ph.bundledIconUrl, 'icons/sites/generic.svg');
 
   const xv = Sites.resolveSiteInfo('https://www.xvideos.com/video123/test');
   assert.equal(xv.siteKey, 'xvideos');
-  assert.equal(xv.iconUrl, '');
+  assert.equal(xv.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/xvideos.svg');
+  assert.equal(xv.bundledIconUrl, 'icons/sites/generic.svg');
 
   const custom = Sites.resolveSiteInfo('https://sub.example-site.org/gallery');
   assert.equal(custom.siteKey, 'example-site');
   assert.equal(custom.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/example-site.svg');
+  assert.equal(custom.bundledIconUrl, 'icons/sites/generic.svg');
+
+  const lan = Sites.resolveSiteInfo('http://192.168.1.10/video.mp4');
+  assert.equal(lan.iconUrl, 'icons/sites/generic.svg');
+  const loopback = Sites.resolveSiteInfo('http://127.0.0.1:8080/test.mp4');
+  assert.equal(loopback.iconUrl, 'icons/sites/generic.svg');
 });
 
 test('buildDownloadSegments separates folders cleanly by site, author, and custom root', () => {
@@ -631,11 +712,11 @@ test('YouTube URL extraction, context keys, storyboard/googlevideo filtering, an
   // Presets sharing the same watch URL must NOT collapse when merged
   const mergedVariants = U.mergeVariants(
     [
-      { key: 'h1080', preset: 'h1080', url: 'https://www.youtube.com/watch?v=szT16dmdmfI', height: 1080, engine: 'yt-dlp', label: '1080p MP4 (Melhor)' },
-      { key: 'h720', preset: 'h720', url: 'https://www.youtube.com/watch?v=szT16dmdmfI', height: 720, engine: 'yt-dlp', label: '720p MP4' },
+      { key: 'h1080', preset: 'h1080', url: 'https://www.youtube.com/watch?v=szT16dmdmfI', height: 1080, engine: 'mse', label: '1080p MP4 (Melhor)' },
+      { key: 'h720', preset: 'h720', url: 'https://www.youtube.com/watch?v=szT16dmdmfI', height: 720, engine: 'mse', label: '720p MP4' },
     ],
     [
-      { key: 'audio-mp3', preset: 'audio-mp3', url: 'https://www.youtube.com/watch?v=szT16dmdmfI', height: 0, audioOnly: true, engine: 'yt-dlp', label: 'Áudio MP3' },
+      { key: 'audio-mp3', preset: 'audio-mp3', url: 'https://www.youtube.com/watch?v=szT16dmdmfI', height: 0, audioOnly: true, engine: 'mse', label: 'Áudio MP3' },
     ]
   );
   assert.equal(mergedVariants.length, 3);
@@ -643,7 +724,7 @@ test('YouTube URL extraction, context keys, storyboard/googlevideo filtering, an
   assert.equal(mergedVariants[2].key, 'audio-mp3');
 });
 
-test('YouTubeAdapter builds yt-dlp video + cover image items and SiteRegistry marks yt-dlp hosts', () => {
+test('YouTubeAdapter builds youtube-vod video + cover image items (and mse for live) and SiteRegistry marks known video hosts', () => {
   let seq = 0;
   const items = YTAdapter.buildItemsFromPlayerData(
     {
@@ -668,26 +749,40 @@ test('YouTubeAdapter builds yt-dlp video + cover image items and SiteRegistry ma
   const thumb = items[1];
   assert.equal(video.id, 'yt:video:szT16dmdmfI');
   assert.equal(video.kind, 'video');
-  assert.equal(video.engine, 'yt-dlp');
+  assert.equal(video.engine, 'youtube-vod');
+  assert.equal(video.isLiveStream, false);
   assert.equal(video.needsResolve, false);
   assert.equal(video.caption, 'NUNCA MAIS VOLTO NO MAGIA DE BUTECO');
   assert.equal(video.durationMs, 512000);
   assert.equal(video.posterUrl, 'https://i.ytimg.com/vi/szT16dmdmfI/maxresdefault.jpg');
   assert.deepEqual(
     video.variants.map((v) => v.key),
-    ['h1080', 'h720', 'h480', 'h360', 'audio-mp3']
+    ['h1080', 'h720', 'h480', 'h360', 'audio-m4a']
   );
+  assert.equal(video.variants[0].engine, 'youtube-vod');
+
+  const [liveVideo] = YTAdapter.buildItemsFromPlayerData({
+    videoId: 'live1234567',
+    isLive: true,
+    title: 'Live Teste',
+    author: 'Canal Live',
+    durationMs: 0,
+    availableHeights: [1080, 720],
+  });
+  assert.equal(liveVideo.engine, 'mse');
+  assert.equal(liveVideo.isLiveStream, true);
+  assert.deepEqual(liveVideo.variants, []);
 
   assert.equal(thumb.id, 'yt:thumb:szT16dmdmfI');
   assert.equal(thumb.kind, 'image');
   assert.equal(thumb.isAuxiliary, false);
 
-  assert.equal(Sites.isYtDlpSupportedSite('https://www.youtube.com/watch?v=szT16dmdmfI'), true);
-  assert.equal(Sites.isYtDlpSupportedSite('https://www.reddit.com/r/videos/comments/123'), true);
-  assert.equal(Sites.isYtDlpSupportedSite('https://www.xvideos.com/video123/test'), true);
-  assert.equal(Sites.isYtDlpSupportedSite('https://www.pornhub.com/view_video.php?viewkey=1'), true);
-  assert.equal(Sites.isYtDlpSupportedSite('https://www.vimeo.com/123456'), true);
-  assert.equal(Sites.isYtDlpSupportedSite('https://x.com/AmiiraAyman/media'), false);
+  assert.equal(Sites.isKnownVideoSite('https://www.youtube.com/watch?v=szT16dmdmfI'), true);
+  assert.equal(Sites.isKnownVideoSite('https://www.reddit.com/r/videos/comments/123'), true);
+  assert.equal(Sites.isKnownVideoSite('https://www.xvideos.com/video123/test'), true);
+  assert.equal(Sites.isKnownVideoSite('https://www.pornhub.com/view_video.php?viewkey=1'), true);
+  assert.equal(Sites.isKnownVideoSite('https://www.vimeo.com/123456'), true);
+  assert.equal(Sites.isKnownVideoSite('https://x.com/AmiiraAyman/media'), false);
 });
 
 test('page-hook extracts matching YouTube player data and ignores stale SPA ytInitialPlayerResponse', () => {
@@ -887,7 +982,7 @@ test('YouTubeAdapter.scanDom emits video + image per Home/Shorts card, ignores /
     const v1 = videos.find((v) => v.id === 'yt:video:abcDEF12345');
     const t1 = primaryImages.find((im) => im.id === 'yt:thumb:abcDEF12345');
     assert.ok(v1 && t1);
-    assert.equal(v1.engine, 'yt-dlp');
+    assert.equal(v1.engine, 'youtube-vod');
     assert.equal(v1.needsResolve, false);
     assert.equal(v1.isAuxiliary, false);
     assert.equal(v1.isPrimaryVideo, false);
@@ -903,7 +998,7 @@ test('YouTubeAdapter.scanDom emits video + image per Home/Shorts card, ignores /
     assert.equal(v2.url, 'https://www.youtube.com/shorts/xyz98765432');
     assert.equal(v2.caption, 'Short Viral');
 
-    // Merge fallback DOM item with YT_PLAYER_DATA detected presets -> replaces 'best' and keeps audio-mp3
+    // Merge fallback DOM item with YT_PLAYER_DATA detected presets -> replaces fallback presets and keeps audio-m4a
     const [detectedV1] = YTAdapter.buildItemsFromPlayerData({
       videoId: 'abcDEF12345',
       isPrimaryVideo: true,
@@ -916,11 +1011,35 @@ test('YouTubeAdapter.scanDom emits video + image per Home/Shorts card, ignores /
     });
     const merged = U.mergeMediaItems(v1, detectedV1);
     assert.equal(merged.isPrimaryVideo, true);
+    assert.equal(merged.engine, 'youtube-vod');
     assert.deepEqual(
       merged.variants.map((v) => v.key),
-      ['h1080', 'h720', 'h480', 'h360', 'audio-mp3']
+      ['h1080', 'h720', 'h480', 'h360', 'audio-m4a']
     );
-    assert.ok(!merged.variants.some((v) => v.key === 'best'));
+
+    // Merging a live YT_PLAYER_DATA over initial DOM VOD item clears VOD presets and switches engine to mse
+    const [liveDetected] = YTAdapter.buildItemsFromPlayerData({
+      videoId: 'abcDEF12345',
+      isPrimaryVideo: true,
+      isLive: true,
+      title: 'Video Home Teste',
+      author: 'Canal Teste',
+      durationMs: 0,
+    });
+    const mergedLive = U.mergeMediaItems(v1, liveDetected);
+    assert.equal(mergedLive.isLiveStream, true);
+    assert.equal(mergedLive.engine, 'mse');
+    assert.deepEqual(mergedLive.variants, []);
+
+    // Stale YouTube desktop brand logo og:image must be ignored in favor of real ytimg thumbnail
+    assert.equal(U.isIgnoredMediaUrl('https://www.youtube.com/img/desktop/yt_1200.png'), true);
+    const [brandCheck] = YTAdapter.buildItemsFromPlayerData({
+      videoId: 'abcDEF12345',
+      title: 'Logo Check',
+      thumbSrc: 'https://www.youtube.com/img/desktop/yt_1200.png',
+      thumbnails: [{ url: 'https://www.youtube.com/img/desktop/yt_1200.png', width: 1200, height: 630 }],
+    });
+    assert.equal(brandCheck.posterUrl, 'https://i.ytimg.com/vi/abcDEF12345/hqdefault.jpg');
   } finally {
     globalThis.document = prevDoc;
     globalThis.location = prevLoc;
@@ -1104,17 +1223,14 @@ test('XVideosAdapter.scanDom emits video + cover image per search card, skips pr
 
     const v = videos[0];
     assert.equal(v.id, 'xv:video:ubckhddbc35');
-    assert.equal(v.engine, 'yt-dlp');
+    assert.equal(v.engine, 'mse');
     assert.equal(v.url, 'https://www.xvideos.com/video.ubckhddbc35/teste_de_atores_banho');
     assert.equal(v.posterUrl, 'https://thumb-cdn77.xvideos-cdn.com/341c86f2/0/xv_21_t.jpg');
     assert.equal(v.caption, 'Teste de atores - Dany Rio');
     assert.equal(v.author, 'Mattosmovies');
     assert.equal(v.durationMs, 57000);
     assert.equal(v.height, 1080);
-    assert.deepEqual(
-      v.variants.map((vr) => vr.key),
-      ['h1080', 'h720', 'h480', 'h360', 'audio-mp3']
-    );
+    assert.deepEqual(v.variants, []);
 
     const im = images[0];
     assert.equal(im.id, 'xv:thumb:ubckhddbc35');
@@ -1343,7 +1459,7 @@ test('UniversalVideoAdapter + GenericAdapter scan Pornhub search, Pornhub watch,
     assert.equal(phVideos.length, 2);
     assert.equal(phImages.length, 2);
     assert.equal(phVideos[0].id, 'pornhub:video:6b0058ca46bf7');
-    assert.equal(phVideos[0].engine, 'yt-dlp');
+    assert.equal(phVideos[0].engine, 'mse');
     assert.equal(phVideos[0].url, 'https://pt.pornhub.com/view_video.php?viewkey=6b0058ca46bf7');
     assert.equal(phVideos[0].caption, 'Juju Ferrari Teste');
     assert.equal(phVideos[0].author, 'Allan Dellon');
@@ -1407,7 +1523,7 @@ test('UniversalVideoAdapter + GenericAdapter scan Pornhub search, Pornhub watch,
     const unkItems = GenericAdapter.scanDom();
     const unkVideos = unkItems.filter((it) => it.kind === 'video');
     assert.equal(unkVideos.length, 1);
-    assert.equal(unkVideos[0].engine, 'yt-dlp');
+    assert.equal(unkVideos[0].engine, 'mse');
     assert.equal(unkVideos[0].durationMs, 495000);
     assert.equal(unkVideos[0].caption, 'Track Day Cars');
 
@@ -1794,17 +1910,17 @@ test('Meta/Instagram DASH chunks, bytestart/byteend, m78/m367 tracks, and -19 av
   );
 });
 
-test('mergeMediaItems never sets previewUrl to .mp4 on videos and upgrades yt-dlp placeholder to direct GraphQL MP4', () => {
+test('mergeMediaItems never sets previewUrl to .mp4 on videos and upgrades mse placeholder to direct GraphQL MP4', () => {
   const placeholder = {
     id: 'ig:video:DhMdeJDFX4Q',
     kind: 'video',
-    engine: 'yt-dlp',
+    engine: 'mse',
     url: 'https://www.instagram.com/reel/DhMdeJDFX4Q/',
     previewUrl: '',
     posterUrl: '',
     ext: 'mp4',
     site: 'instagram.com',
-    variants: [{ key: 'h1920', preset: 'h1920', engine: 'yt-dlp', url: 'https://www.instagram.com/reel/DhMdeJDFX4Q/', height: 1920 }],
+    variants: [],
   };
   const direct = {
     id: 'ig:video:DhMdeJDFX4Q',
@@ -1951,10 +2067,9 @@ test('page-hook extracts Instagram GraphQL Reels/Profile/Post payloads and filte
   }, () => order++, postRoute);
   assert.equal(leaked.length, 0);
 
-  // Verify vertical preset labeling (1080x1920 -> 1080p MP4 (Melhor), NOT 1920p 2K)
-  const presets = IGAdapter.buildIgYtDlpPresets('https://www.instagram.com/reel/DerlVFhR5XD/', 1080, 1920);
-  assert.equal(presets[0].label, '1080p MP4 (Melhor)');
-  assert.equal(presets[0].height, 1920);
+  // Pure-browser mode returns no synthetic presets for Instagram reels
+  const presets = IGAdapter.buildIgMsePresets();
+  assert.deepEqual(presets, []);
 
   // Check ad filtering directly on extractIgMediaFromPayload via sandbox script
   const adScript = JSON.stringify({
@@ -2445,9 +2560,7 @@ test('page-hook extracts Suno catalog API metadata while ignoring /a/api/mango/r
     window: null,
     document: {
       readyState: 'complete',
-      dispatchEvent(ev) {
-        if (ev.type === '__ibx_page_to_ext__') emitted.push(JSON.parse(ev.detail));
-      },
+      dispatchEvent() {},
       addEventListener() {},
       getElementById: () => null,
       querySelector: () => null,
@@ -2456,8 +2569,8 @@ test('page-hook extracts Suno catalog API metadata while ignoring /a/api/mango/r
     location: { hostname: 'suno.com', href: 'https://suno.com/create?wid=default', pathname: '/create' },
     history: { pushState() {}, replaceState() {} },
     URL,
-    CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
-    addEventListener() {},
+    CustomEvent: FakeCustomEvent,
+    crypto: globalThis.crypto,
     fetch: origFetch,
     XMLHttpRequest: function XMLHttpRequest() {},
     setTimeout() { return 0; },
@@ -2466,6 +2579,7 @@ test('page-hook extracts Suno catalog API metadata while ignoring /a/api/mango/r
   };
   sandbox.XMLHttpRequest.prototype = { open() {}, send() {} };
   sandbox.window = sandbox;
+  const bridge = attachPageHookTestBridge(sandbox);
 
   const code = fs.readFileSync(path.join(rootDir, 'content/page-hook.js'), 'utf8');
   vm.runInNewContext(code, sandbox);
@@ -2476,8 +2590,1797 @@ test('page-hook extracts Suno catalog API metadata while ignoring /a/api/mango/r
   await sandbox.fetch('https://suno.com/a/api/feed/v3');
   await new Promise((r) => setTimeout(r, 20));
 
-  assert.equal(emitted.length, 1);
-  assert.equal(emitted[0].type, 'SUNO_MEDIA_BATCH');
-  assert.equal(emitted[0].payload[0].title, 'Midnight Groove');
-  assert.equal(emitted[0].payload[0].durationMs, 185400);
+  assert.equal(bridge.emitted.length, 1);
+  assert.equal(bridge.emitted[0].type, 'SUNO_MEDIA_BATCH');
+  assert.equal(bridge.emitted[0].payload[0].title, 'Midnight Groove');
+  assert.equal(bridge.emitted[0].payload[0].durationMs, 185400);
+});
+
+test('LL-HLS / CMAF / DASH streaming segments and sub-playlists are ignored without blocking real media', () => {
+  // Mux LL-HLS .m4s parts & init
+  assert.equal(U.isStreamingSegmentUrl('https://chunk-oci-us-ashburn-1-vop1.fastly.mux.com/v1/chunk/4n5lA/8036.0.m4s?skid=default&zone=0'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://chunk-oci-us-ashburn-1-vop1.fastly.mux.com/v1/chunk/OmoHm/18446744073709551615.m4s?skid=default'), true);
+
+  // HighWebMedia / Chaturbate chunks & sub-playlists ignored; master playlist and thumbnails preserved
+  assert.equal(U.isIgnoredMediaUrl('https://edge12.stream.highwebmedia.com/live-hls/amlst:room/llhls_video_12345.m4s'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://edge12.stream.highwebmedia.com/live-hls/amlst:room/llhls_video_12345.mp4'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://edge12.stream.highwebmedia.com/live-hls/amlst:room/llhls_audio_12345.m4a'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://edge12.stream.highwebmedia.com/live-hls/amlst:room/chunklist_w1234.m3u8'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://edge12.stream.highwebmedia.com/live-hls/amlst:room/llhls_main_audio.m3u8'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://edge12.stream.highwebmedia.com/live-hls/amlst:room/playlist.m3u8'), false);
+  assert.equal(U.isIgnoredMediaUrl('https://roomimg.stream.highwebmedia.com/ri/mia_dynasty.jpg'), false);
+
+  // LL-HLS blocking playlist reloads
+  assert.equal(U.isIgnoredMediaUrl('https://manifest.example.com/rendition.m3u8?_HLS_msn=8037&_HLS_part=1'), true);
+  assert.equal(U.isSubPlaylistHlsUrl('https://manifest.example.com/rendition.m3u8?_HLS_msn=8037&_HLS_part=1'), true);
+
+  // Generic CMAF / fMP4 / Shaka init & segment filenames
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/stream/init.mp4'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/stream/init_audio.m4a'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/v-0360p-0750k-libx264-init.mp4'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/v-0360p-0750k-libx264-s1.mp4'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/a-eng-0128k-aac-2c-s2.mp4'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/live/seg-12.mp4'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/live/chunk_8036.m4a'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/live/part_8036_0.mp4'), true);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/live/llhls_audio_123.m4a'), true);
+
+  // Real standalone videos, audios, images, and master playlists remain untouched
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/clip.mp4'), false);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/my_song.m4a'), false);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/media_1234.mp4'), false);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/initial_demo.mp4'), false);
+  assert.equal(U.isIgnoredMediaUrl('https://cdn.example.com/photo.jpg'), false);
+  assert.equal(U.isIgnoredMediaUrl('https://stream.mux.com/v69RSHh.m3u8'), false);
+});
+
+test('getStreamSegmentTemplate, HLS master/sub helpers, and mergeMediaItems preserve master HLS & live flag', () => {
+  assert.equal(
+    U.getStreamSegmentTemplate('https://cdn.example.com/live/8036.0.mp4?sig=abc'),
+    'https://cdn.example.com/live/#.#.mp4'
+  );
+  assert.equal(
+    U.getStreamSegmentTemplate('https://cdn.example.com/live/v-0360p-s12.mp4'),
+    'https://cdn.example.com/live/v-#p-s#.mp4'
+  );
+  assert.equal(U.getStreamSegmentTemplate('https://cdn.example.com/live/video.mp4'), '');
+
+  const master = 'https://cdn.example.com/live/playlist.m3u8';
+  const sub = 'https://cdn.example.com/live/chunklist_w123.m3u8';
+  assert.equal(U.isMasterHlsUrl(master), true);
+  assert.equal(U.isSubPlaylistHlsUrl(master), false);
+  assert.equal(U.isMasterHlsUrl(sub), false);
+  assert.equal(U.isSubPlaylistHlsUrl(sub), true);
+
+  const merged = U.mergeMediaItems(
+    { id: 'v1', kind: 'video', url: sub, hlsUrl: sub, isLiveStream: false },
+    { id: 'v1', kind: 'video', url: master, hlsUrl: master, isLiveStream: true }
+  );
+  assert.equal(merged.hlsUrl, master);
+  assert.equal(merged.isLiveStream, true);
+});
+
+test('GenericAdapter Pass 6 filters repeated XHR .mp4 segments while keeping direct video and master .m3u8', () => {
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+  const prevPerf = globalThis.performance;
+
+  globalThis.location = { href: 'https://live.example.com/watch', hostname: 'live.example.com' };
+  globalThis.document = {
+    title: 'Live Test',
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  globalThis.performance = {
+    getEntriesByType: (type) => {
+      if (type !== 'resource') return [];
+      return [
+        { name: 'https://cdn-hls.example.com/stream/master.m3u8', initiatorType: 'xmlhttprequest' },
+        { name: 'https://cdn-hls.example.com/stream/block_101.mp4', initiatorType: 'xmlhttprequest' },
+        { name: 'https://cdn-hls.example.com/stream/block_102.mp4', initiatorType: 'xmlhttprequest' },
+        { name: 'https://cdn-other.example.com/feed/item_1.mp4', initiatorType: 'fetch' },
+        { name: 'https://cdn-other.example.com/feed/item_2.mp4', initiatorType: 'fetch' },
+        { name: 'https://direct.example.com/trailer.mp4', initiatorType: 'video' },
+      ];
+    },
+  };
+
+  try {
+    let seq = 0;
+    const items = GenericAdapter.scanDom(() => seq++);
+    const urls = items.map((it) => it.url);
+    assert.ok(urls.includes('https://cdn-hls.example.com/stream/master.m3u8'));
+    assert.ok(urls.includes('https://direct.example.com/trailer.mp4'));
+    assert.ok(!urls.some((u) => u.includes('block_101.mp4') || u.includes('block_102.mp4')));
+    assert.ok(!urls.some((u) => u.includes('item_1.mp4') || u.includes('item_2.mp4')));
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.location = prevLoc;
+    globalThis.performance = prevPerf;
+  }
+});
+
+test('parseMediaPlaylist extracts live metadata and createBrowserLiveRecorder records TS streams in disk and blob modes', async () => {
+  const fmp4Pl = `#EXTM3U
+#EXT-X-VERSION:7
+#EXT-X-TARGETDURATION:1
+#EXT-X-MAP:URI="init.mp4"
+#EXTINF:1.0,
+seg1.m4s
+#EXTINF:1.0,
+seg2.m4s
+#EXTINF:1.0,
+seg3.m4s`;
+
+  const parsed = parseMediaPlaylist(fmp4Pl, 'https://live.example.com/pl/video.m3u8');
+  assert.equal(parsed.targetDuration, 1);
+  assert.equal(parsed.hasEndlist, false);
+  assert.deepEqual(parsed.segmentDurations, [1, 1, 1]);
+  assert.equal(parsed.initUri, 'https://live.example.com/pl/init.mp4');
+
+  const liveTsPl = `#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:1
+#EXTINF:1.0,
+seg1.ts
+#EXTINF:1.0,
+seg2.ts
+#EXTINF:1.0,
+seg3.ts`;
+
+  const encoder = new TextEncoder();
+  const makeResp = (body, ok = true, status = 200) => ({
+    ok,
+    status,
+    text: async () => (typeof body === 'string' ? body : ''),
+    arrayBuffer: async () => {
+      const u8 = body instanceof Uint8Array ? body : encoder.encode(String(body));
+      return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    },
+  });
+
+  const makeMockTs = (tagByte) => {
+    const pkt = new Uint8Array(188);
+    pkt[0] = 0x47;
+    pkt[1] = tagByte & 0xff;
+    return pkt;
+  };
+
+  // 1. Direct writable disk mode (with live edge + incremental poll + stop)
+  let pollCount = 0;
+  let diskRecorder;
+  const writtenChunks = [];
+  let closed = false;
+  const updates = [];
+  const mockFetchDisk = async (url) => {
+    if (url.endsWith('master.m3u8')) {
+      return makeResp(`#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nvideo.m3u8\n`);
+    }
+    if (url.endsWith('video.m3u8')) {
+      pollCount++;
+      if (pollCount === 1) {
+        return makeResp(liveTsPl);
+      }
+      return makeResp(`${liveTsPl}\n#EXTINF:1.0,\nseg4.ts\n`);
+    }
+    if (url.endsWith('seg2.ts')) return makeResp(makeMockTs(2));
+    if (url.endsWith('seg3.ts')) return makeResp(makeMockTs(3));
+    if (url.endsWith('seg4.ts')) {
+      setTimeout(() => diskRecorder.stop(), 10);
+      return makeResp(makeMockTs(4));
+    }
+    return makeResp('', false, 404);
+  };
+
+  diskRecorder = createBrowserLiveRecorder({
+    hlsUrl: 'https://live.example.com/pl/master.m3u8',
+    fetchFn: mockFetchDisk,
+    openWritable: async (ext) => ({
+      filename: `rec.${ext}`,
+      writtenPath: `iBaixador/rec.${ext}`,
+      writable: {
+        write: async (buf) => writtenChunks.push(new Uint8Array(buf)),
+        close: async () => { closed = true; },
+        abort: async () => {},
+      },
+    }),
+    onUpdate: (u) => updates.push(u),
+  });
+
+  const diskRes = await diskRecorder.start();
+  assert.equal(diskRes.ok, true);
+  assert.equal(diskRes.directDisk, true);
+  assert.equal(diskRes.ext, 'ts');
+  assert.equal(closed, true);
+  assert.equal(diskRes.blob, null);
+  assert.equal(diskRes.segmentsCount, 3); // seg2, seg3 (live edge), seg4
+  assert.equal(diskRes.bytesWritten, 188 * 3);
+  assert.equal(diskRes.durationSec, 3);
+  assert.equal(writtenChunks.length, 3);
+  assert.ok(updates.length >= 3);
+
+  // 2. Buffered Blob mode (VOD playlist with ENDLIST)
+  const vodPl = `${liveTsPl}\n#EXT-X-ENDLIST\n`;
+  const mockFetchBlob = async (url) => {
+    if (url.endsWith('vod.m3u8')) return makeResp(vodPl);
+    if (url.endsWith('seg1.ts')) return makeResp(makeMockTs(1));
+    if (url.endsWith('seg2.ts')) return makeResp(makeMockTs(2));
+    if (url.endsWith('seg3.ts')) return makeResp(makeMockTs(3));
+    return makeResp('', false, 404);
+  };
+  const blobRecorder = createBrowserLiveRecorder({
+    hlsUrl: 'https://live.example.com/pl/vod.m3u8',
+    fetchFn: mockFetchBlob,
+  });
+  const blobRes = await blobRecorder.start();
+  assert.equal(blobRes.ok, true);
+  assert.equal(blobRes.directDisk, false);
+  assert.equal(blobRes.ext, 'ts');
+  assert.equal(blobRes.segmentsCount, 3);
+  assert.ok(blobRes.blob instanceof Blob);
+  assert.equal(blobRes.blob.size, 188 * 3);
+});
+
+test('isAudioOnlyHlsUrl, cleanHlsPlaylistUrl, and mergeMediaItems prevent audio-only or _HLS_* regressions', () => {
+  assert.equal(U.isAudioOnlyHlsUrl('https://edge.example.com/live/chunklist_w1_ao.m3u8'), true);
+  assert.equal(U.isAudioOnlyHlsUrl('https://edge.example.com/live/chunklist_w1_ao_sfm4s.m3u8'), true);
+  assert.equal(U.isAudioOnlyHlsUrl('https://edge.example.com/live/llhls_w1_audio.m3u8'), true);
+  assert.equal(U.isAudioOnlyHlsUrl('https://edge.example.com/live/index-a1.m3u8'), true);
+  assert.equal(U.isAudioOnlyHlsUrl('https://edge.example.com/live/tracks-a1/mono.m3u8'), true);
+  assert.equal(U.isAudioOnlyHlsUrl('https://edge.example.com/live/mp4a/index.m3u8'), true);
+  assert.equal(U.isAudioOnlyHlsUrl('https://edge.example.com/live/playlist.m3u8'), false);
+  assert.equal(U.isAudioOnlyHlsUrl('https://edge.example.com/live/chunklist_w1_b2500000_t64MTA4MHA=_sfm4s.m3u8'), false);
+  assert.equal(U.isAudioOnlyHlsUrl('https://edge.example.com/live/llhls_w1_video.m3u8'), false);
+
+  const dirty = 'https://edge.example.com/live/playlist.m3u8?token=abc123&_HLS_msn=42&_HLS_part=1&_HLS_skip=YES';
+  assert.equal(
+    U.cleanHlsPlaylistUrl(dirty),
+    'https://edge.example.com/live/playlist.m3u8?token=abc123'
+  );
+  assert.equal(
+    U.cleanHlsPlaylistUrl('https://edge.example.com/video.mp4?_HLS_msn=1'),
+    'https://edge.example.com/video.mp4?_HLS_msn=1'
+  );
+
+  assert.equal(U.isSubPlaylistHlsUrl('https://edge.example.com/live/chunklist_w1_ao_sfm4s.m3u8'), true);
+  assert.equal(U.isSubPlaylistHlsUrl('https://edge.example.com/live/chunklist_w1_b2500000_sfm4s.m3u8'), true);
+  assert.equal(U.isSubPlaylistHlsUrl('https://edge.example.com/live/tracks-v1/index.m3u8'), true);
+  assert.equal(U.isMasterHlsUrl('https://edge.example.com/live/playlist.m3u8?token=xyz'), true);
+  assert.equal(U.isMasterHlsUrl('https://edge.example.com/live/chunklist_w1_ao.m3u8'), false);
+  assert.equal(U.isMasterHlsUrl('https://edge.example.com/live/chunklist_w1_b2500000_sfm4s.m3u8'), false);
+  assert.equal(U.isMasterHlsUrl(dirty), false);
+
+  const mergedFromAudio = U.mergeMediaItems(
+    {
+      id: 'live:1',
+      kind: 'video',
+      url: 'https://site.example.com/room',
+      hlsUrl: 'https://edge.example.com/live/chunklist_w1_ao_sfm4s.m3u8?_HLS_msn=10',
+      isLiveStream: true,
+    },
+    {
+      id: 'live:1',
+      kind: 'video',
+      url: 'https://site.example.com/room',
+      hlsUrl: 'https://edge.example.com/live/playlist.m3u8?token=keep&_HLS_part=2',
+      isLiveStream: true,
+    }
+  );
+  assert.equal(mergedFromAudio.hlsUrl, 'https://edge.example.com/live/playlist.m3u8?token=keep');
+
+  const mergedNoDowngrade = U.mergeMediaItems(
+    {
+      id: 'live:2',
+      kind: 'video',
+      url: 'https://site.example.com/room',
+      hlsUrl: 'https://edge.example.com/live/playlist.m3u8?token=keep',
+      isLiveStream: true,
+    },
+    {
+      id: 'live:2',
+      kind: 'video',
+      url: 'https://site.example.com/room',
+      hlsUrl: 'https://edge.example.com/live/chunklist_w1_ao.m3u8',
+      isLiveStream: true,
+    }
+  );
+  assert.equal(mergedNoDowngrade.hlsUrl, 'https://edge.example.com/live/playlist.m3u8?token=keep');
+});
+
+test('GenericAdapter Pass 6 skips audio-only .m3u8 and cleans _HLS_* params on master playlists', () => {
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+  const prevPerf = globalThis.performance;
+
+  globalThis.location = { href: 'https://live.example.com/watch', hostname: 'live.example.com' };
+  globalThis.document = {
+    title: 'Live Audio Skip',
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  globalThis.performance = {
+    getEntriesByType: (type) => {
+      if (type !== 'resource') return [];
+      return [
+        { name: 'https://cdn-hls.example.com/stream/llhls_w1_audio.m3u8', initiatorType: 'xmlhttprequest' },
+        { name: 'https://cdn-hls.example.com/stream/chunklist_w1_ao_sfm4s.m3u8', initiatorType: 'xmlhttprequest' },
+        { name: 'https://cdn-hls.example.com/stream/playlist.m3u8?sig=1&_HLS_msn=5&_HLS_part=1', initiatorType: 'xmlhttprequest' },
+      ];
+    },
+  };
+
+  try {
+    let seq = 0;
+    const items = GenericAdapter.scanDom(() => seq++);
+    const hlsUrls = items.map((it) => it.hlsUrl).filter(Boolean);
+    assert.deepEqual(hlsUrls, ['https://cdn-hls.example.com/stream/playlist.m3u8?sig=1']);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.location = prevLoc;
+    globalThis.performance = prevPerf;
+  }
+});
+
+test('createBrowserLiveRecorder upgrades chunklist sub-playlist to sibling playlist.m3u8 and falls back on 404', async () => {
+  const encoder = new TextEncoder();
+  const makeResp = (body, ok = true, status = 200) => ({
+    ok,
+    status,
+    text: async () => (typeof body === 'string' ? body : ''),
+    arrayBuffer: async () => {
+      const u8 = body instanceof Uint8Array ? body : encoder.encode(String(body));
+      return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    },
+  });
+
+  const masterPl = `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=2000000
+video_hi.m3u8
+`;
+  const mediaPl = `#EXTM3U
+#EXT-X-TARGETDURATION:1
+#EXTINF:1.0,
+seg1.ts
+#EXT-X-ENDLIST
+`;
+
+  const tsPkt1 = new Uint8Array(188);
+  tsPkt1[0] = 0x47;
+  tsPkt1[1] = 0x01;
+  const tsPkt2 = new Uint8Array(188);
+  tsPkt2[0] = 0x47;
+  tsPkt2[1] = 0x02;
+
+  // Case 1: sibling playlist.m3u8 exists and upgrades sub-playlist
+  const requested1 = [];
+  const rec1 = createBrowserLiveRecorder({
+    hlsUrl: 'https://live.example.com/room/chunklist_w1_b500.m3u8',
+    fetchFn: async (url) => {
+      requested1.push(url);
+      if (url.endsWith('/playlist.m3u8')) return makeResp(masterPl);
+      if (url.endsWith('/video_hi.m3u8')) return makeResp(mediaPl);
+      if (url.endsWith('/seg1.ts')) return makeResp(tsPkt1);
+      return makeResp('', false, 404);
+    },
+  });
+  const res1 = await rec1.start();
+  assert.equal(res1.ok, true);
+  assert.ok(requested1.includes('https://live.example.com/room/playlist.m3u8'));
+  assert.ok(requested1.includes('https://live.example.com/room/video_hi.m3u8'));
+  assert.equal(res1.segmentsCount, 1);
+
+  // Case 2: sibling playlist.m3u8 returns 404 -> falls back cleanly to original sub-playlist
+  const requested2 = [];
+  const rec2 = createBrowserLiveRecorder({
+    hlsUrl: 'https://live.example.com/room/chunklist_w1_b500.m3u8',
+    fetchFn: async (url) => {
+      requested2.push(url);
+      if (url.endsWith('/playlist.m3u8')) return makeResp('', false, 404);
+      if (url.endsWith('/chunklist_w1_b500.m3u8')) return makeResp(mediaPl);
+      if (url.endsWith('/seg1.ts')) return makeResp(tsPkt2);
+      return makeResp('', false, 404);
+    },
+  });
+  const res2 = await rec2.start();
+  assert.equal(res2.ok, true);
+  assert.ok(requested2.includes('https://live.example.com/room/playlist.m3u8'));
+  assert.ok(requested2.includes('https://live.example.com/room/chunklist_w1_b500.m3u8'));
+  assert.equal(res2.segmentsCount, 1);
+});
+
+test('uint8ToBase64 and base64ToArrayBuffer round-trip binary bytes accurately', () => {
+  const input = new Uint8Array([0x00, 0x01, 0x7f, 0x80, 0xfe, 0xff, 0x47, 0x1a]);
+  const b64 = uint8ToBase64(input);
+  const out = new Uint8Array(base64ToArrayBuffer(b64));
+  assert.deepEqual(Array.from(out), Array.from(input));
+  assert.equal(base64ToArrayBuffer('').byteLength, 0);
+});
+
+test('createTabFallbackFetch flips sticky to tab proxy on HTTP 403 and falls back when tabGone', async () => {
+  const directCalls = [];
+  const tabCalls = [];
+  const segBytes = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
+  let tabIsGone = false;
+
+  const fetchFn = createTabFallbackFetch({
+    fetchDirect: async (url) => {
+      directCalls.push(url);
+      if (url.includes('ok-direct.m3u8')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          url,
+          text: async () => '#EXTM3U\n',
+          arrayBuffer: async () => new ArrayBuffer(0),
+        };
+      }
+      return {
+        ok: false,
+        status: 403,
+        statusText: 'Forbidden',
+        url,
+        text: async () => '',
+        arrayBuffer: async () => new ArrayBuffer(0),
+      };
+    },
+    sendTabFetch: async (req) => {
+      tabCalls.push(req);
+      if (tabIsGone) return { ok: false, status: 0, tabGone: true, error: 'tab closed' };
+      if (req.responseType === 'arraybuffer') {
+        return { ok: true, status: 206, url: req.url, base64: uint8ToBase64(segBytes) };
+      }
+      return { ok: true, status: 200, url: req.url, text: '#EXTM3U\n#EXTINF:1,\nseg1.mp4\n' };
+    },
+  });
+
+  // 1. Direct 200 stays direct
+  const r1 = await fetchFn('https://cdn.example.com/ok-direct.m3u8');
+  assert.equal(r1.status, 200);
+  assert.equal(fetchFn.isUsingTabProxy(), false);
+  assert.equal(tabCalls.length, 0);
+
+  // 2. Direct 403 flips sticky to tab proxy and succeeds transparently
+  const r2 = await fetchFn('https://cdn.example.com/live/playlist.m3u8');
+  assert.equal(r2.ok, true);
+  assert.equal(await r2.text(), '#EXTM3U\n#EXTINF:1,\nseg1.mp4\n');
+  assert.equal(fetchFn.isUsingTabProxy(), true);
+  assert.equal(tabCalls[0].responseType, 'text');
+
+  // 3. Subsequent binary request with Range skips direct fetch entirely
+  const directCountBefore = directCalls.length;
+  const r3 = await fetchFn('https://cdn.example.com/live/seg1.mp4', {
+    headers: { Range: 'bytes=10-13' },
+  });
+  assert.equal(directCalls.length, directCountBefore);
+  assert.equal(tabCalls[1].responseType, 'arraybuffer');
+  assert.equal(tabCalls[1].range, 'bytes=10-13');
+  assert.deepEqual(Array.from(new Uint8Array(await r3.arrayBuffer())), Array.from(segBytes));
+
+  // 4. tabGone resets sticky preferTab and falls back to direct fetch
+  tabIsGone = true;
+  const r4 = await fetchFn('https://cdn.example.com/ok-direct.m3u8');
+  assert.equal(r4.status, 200);
+  assert.equal(fetchFn.isUsingTabProxy(), false);
+});
+
+test('createTabProxyHlsLoaderClass recovers from HTTP 403 via tab proxy with valid hls.js stats and Range forwarding', async () => {
+  class MockBaseLoader {
+    constructor(config) {
+      this.config = config;
+      this.stats = {
+        aborted: false,
+        loaded: 0,
+        retry: 0,
+        total: 0,
+        chunkCount: 0,
+        bwEstimate: 0,
+        loading: { start: 0, first: 0, end: 0 },
+        parsing: { start: 0, end: 0 },
+        buffering: { start: 0, first: 0, end: 0 },
+      };
+    }
+  }
+
+  const directUrls = [];
+  const tabReqs = [];
+  const fragBytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+  const proxyState = { useTabProxy: false };
+
+  const LoaderCls = createTabProxyHlsLoaderClass({
+    BaseLoader: MockBaseLoader,
+    tabId: 7,
+    proxyState,
+    ensureHostReferer: async () => {},
+    fetchDirect: async (url) => {
+      directUrls.push(url);
+      return {
+        ok: false,
+        status: 403,
+        statusText: 'Forbidden',
+        url,
+        text: async () => '',
+        arrayBuffer: async () => new ArrayBuffer(0),
+      };
+    },
+    sendTabFetch: async (req) => {
+      tabReqs.push(req);
+      if (req.responseType === 'arraybuffer') {
+        return { ok: true, status: 206, url: req.url, base64: uint8ToBase64(fragBytes) };
+      }
+      return { ok: true, status: 200, url: req.url, text: '#EXTM3U\n#EXT-X-VERSION:7\n' };
+    },
+  });
+
+  // 1. Manifest load hits 403 directly -> seamlessly recovers via tab proxy without calling onError
+  const loader1 = new LoaderCls({});
+  const res1 = await new Promise((resolve, reject) => {
+    loader1.load(
+      { url: 'https://edge.example.com/live/playlist.m3u8', responseType: 'text', headers: {} },
+      { loadPolicy: { maxLoadTimeMs: 5000 } },
+      {
+        onSuccess: (response, stats) => resolve({ response, stats }),
+        onError: (err) => reject(new Error(`Unexpected onError: ${err.code} ${err.text}`)),
+        onTimeout: () => reject(new Error('Unexpected timeout')),
+      }
+    );
+  });
+  assert.equal(proxyState.useTabProxy, true);
+  assert.equal(directUrls.length, 1);
+  assert.equal(tabReqs.length, 1);
+  assert.equal(res1.response.code, 200);
+  assert.equal(res1.response.data, '#EXTM3U\n#EXT-X-VERSION:7\n');
+  assert.equal(res1.stats.loaded, res1.response.data.length);
+  assert.equal(res1.stats.total, res1.response.data.length);
+  assert.ok(res1.stats.loading.first >= res1.stats.loading.start);
+  assert.ok(res1.stats.loading.end >= res1.stats.loading.first);
+  assert.ok(res1.stats.bwEstimate > 0);
+
+  // 2. Fragment load skips direct fetch (sticky) and forwards Range header
+  const loader2 = new LoaderCls({});
+  const res2 = await new Promise((resolve, reject) => {
+    loader2.load(
+      {
+        url: 'https://edge.example.com/live/seg1.mp4',
+        responseType: 'arraybuffer',
+        headers: {},
+        rangeStart: 100,
+        rangeEnd: 108,
+      },
+      { loadPolicy: { maxLoadTimeMs: 5000 } },
+      {
+        onSuccess: (response, stats) => resolve({ response, stats }),
+        onError: (err) => reject(new Error(`Unexpected onError: ${err.code} ${err.text}`)),
+        onTimeout: () => reject(new Error('Unexpected timeout')),
+      }
+    );
+  });
+  assert.equal(directUrls.length, 1);
+  assert.equal(tabReqs[1].range, 'bytes=100-107');
+  assert.equal(tabReqs[1].responseType, 'arraybuffer');
+  assert.deepEqual(Array.from(new Uint8Array(res2.response.data)), Array.from(fragBytes));
+  assert.equal(res2.stats.loaded, fragBytes.byteLength);
+  assert.equal(res2.stats.total, fragBytes.byteLength);
+});
+
+test('classifyMediaPlaylistText detects master, video, and audio playlists even with opaque URLs', () => {
+  const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nr1.m3u8\n';
+  assert.equal(classifyMediaPlaylistText('https://edge.example.com/a.m3u8', master), 'master');
+
+  const videoPl = [
+    '#EXTM3U',
+    '#EXT-X-MAP:URI="init_v.mp4"',
+    '#EXT-X-PART:DURATION=0.5,URI="p1.mp4"',
+    '#EXTINF:1.0,',
+    's1.mp4',
+  ].join('\n');
+  assert.equal(classifyMediaPlaylistText('https://edge.example.com/r1.m3u8', videoPl), 'video');
+
+  const audioPl = [
+    '#EXTM3U',
+    '#EXT-X-MAP:URI="init_a.m4a"',
+    '#EXT-X-PART:DURATION=0.5,URI="p1.m4a"',
+    '#EXTINF:1.0,',
+    's1.m4a',
+  ].join('\n');
+  assert.equal(classifyMediaPlaylistText('https://edge.example.com/r2.m3u8', audioPl), 'audio');
+
+  assert.equal(classifyMediaPlaylistText('https://edge.example.com/tracks-a1/mono.m3u8', '#EXTM3U\n#EXTINF:1,\nseg1\n'), 'audio');
+  assert.equal(classifyMediaPlaylistText('https://edge.example.com/tracks-v1/mono.m3u8', '#EXTM3U\n#EXTINF:1,\nseg1\n'), 'video');
+});
+
+test('resolveLiveStreamFromSubPlaylists synthesizes valid master playlist and TabProxyHlsLoader serves virtualManifests', async () => {
+  const vUrl = 'https://edge.example.com/room/llhls_vid.m3u8';
+  const aUrl = 'https://edge.example.com/room/llhls_aud.m3u8';
+  const vText = '#EXTM3U\n#EXT-X-MAP:URI="iv.mp4"\n#EXTINF:1,\nsv1.mp4\n';
+  const aText = '#EXTM3U\n#EXT-X-MAP:URI="ia.m4a"\n#EXTINF:1,\nsa1.m4a\n';
+
+  const resolved = await resolveLiveStreamFromSubPlaylists(
+    [{ url: aUrl, isAudio: true }, { url: vUrl, isAudio: false }],
+    async (url) => {
+      if (url === vUrl) return { ok: true, status: 200, url, text: async () => vText };
+      if (url === aUrl) return { ok: true, status: 200, url, text: async () => aText };
+      return { ok: false, status: 404, url, text: async () => '' };
+    }
+  );
+  assert.equal(resolved.mode, 'synthetic-master');
+  assert.equal(resolved.videoUrl, vUrl);
+  assert.equal(resolved.audioUrl, aUrl);
+
+  const parsed = parseMasterPlaylist(resolved.masterText, 'https://ibx-live-master.local/master.m3u8');
+  assert.equal(parsed.streams.length, 1);
+  assert.equal(parsed.streams[0].url, vUrl);
+  assert.equal(parsed.audioTracks.length, 1);
+  assert.equal(parsed.audioTracks[0].url, aUrl);
+
+  const synthetic = buildSyntheticMasterPlaylist(vUrl, aUrl);
+  assert.equal(synthetic, resolved.masterText);
+
+  class MockBaseLoader {
+    constructor(config) {
+      this.config = config;
+      this.stats = {
+        aborted: false,
+        loaded: 0,
+        retry: 0,
+        total: 0,
+        chunkCount: 0,
+        bwEstimate: 0,
+        loading: { start: 0, first: 0, end: 0 },
+        parsing: { start: 0, end: 0 },
+        buffering: { start: 0, first: 0, end: 0 },
+      };
+    }
+  }
+
+  const virtualUrl = 'https://ibx-live-master.local/master.m3u8';
+  const virtualManifests = new Map([[virtualUrl, resolved.masterText]]);
+  let networkCalls = 0;
+  const LoaderCls = createTabProxyHlsLoaderClass({
+    BaseLoader: MockBaseLoader,
+    tabId: 1,
+    proxyState: { useTabProxy: false, virtualManifests },
+    fetchDirect: async () => {
+      networkCalls++;
+      throw new Error('should not hit network for virtual manifest');
+    },
+    sendTabFetch: async () => {
+      networkCalls++;
+      throw new Error('should not hit tab proxy for virtual manifest');
+    },
+  });
+
+  const loader = new LoaderCls({});
+  const result = await new Promise((resolve, reject) => {
+    loader.load(
+      { url: virtualUrl, responseType: 'text', headers: {} },
+      { loadPolicy: { maxLoadTimeMs: 5000 } },
+      {
+        onSuccess: (response, stats) => resolve({ response, stats }),
+        onError: (err) => reject(new Error(`Unexpected error: ${err.code} ${err.text}`)),
+      }
+    );
+  });
+  assert.equal(networkCalls, 0);
+  assert.equal(result.response.code, 200);
+  assert.equal(result.response.data, resolved.masterText);
+});
+
+test('createBrowserLiveRecorder recovers via getLiveSubPlaylists on 403 and does not probe playlist.m3u8 for bare llhls.m3u8', async () => {
+  const encoder = new TextEncoder();
+  const makeResp = (body, ok = true, status = 200) => ({
+    ok,
+    status,
+    url: '',
+    text: async () => (typeof body === 'string' ? body : ''),
+    arrayBuffer: async () => {
+      const u8 = body instanceof Uint8Array ? body : encoder.encode(String(body));
+      return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    },
+  });
+
+  const requested = [];
+  const masterTokenUrl = 'https://edge.example.com/v1/edge/streams/room1/llhls.m3u8?token=expired-jwe';
+  const vidSubUrl = 'https://edge.example.com/v1/edge/streams/room1/chunklist_v.m3u8';
+  const audSubUrl = 'https://edge.example.com/v1/edge/streams/room1/chunklist_a.m3u8';
+
+  const rec = createBrowserLiveRecorder({
+    hlsUrl: masterTokenUrl,
+    getLiveSubPlaylists: async () => [
+      { url: vidSubUrl, isAudio: false },
+      { url: audSubUrl, isAudio: true },
+    ],
+    fetchFn: async (url) => {
+      requested.push(url);
+      if (url === masterTokenUrl) return makeResp('', false, 403);
+      if (url.endsWith('/playlist.m3u8')) {
+        throw new Error(`Must not probe tokenless sibling playlist.m3u8 for bare llhls.m3u8 (got ${url})`);
+      }
+      if (url === vidSubUrl) {
+        return makeResp('#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.0,\nseg1.ts\n#EXT-X-ENDLIST\n');
+      }
+      if (url === audSubUrl) {
+        return makeResp('#EXTM3U\n#EXT-X-MAP:URI="init_a.m4a"\n#EXTINF:1.0,\na1.m4a\n#EXT-X-ENDLIST\n');
+      }
+      if (url.endsWith('/seg1.ts')) {
+        const ts = new Uint8Array(188);
+        ts[0] = 0x47;
+        return makeResp(ts);
+      }
+      return makeResp('', false, 404);
+    },
+  });
+
+  const res = await rec.start();
+  assert.equal(res.ok, true);
+  assert.equal(res.segmentsCount, 1);
+  assert.equal(res.hasSeparateAudio, true);
+  assert.ok(!requested.some((u) => u.endsWith('/playlist.m3u8')));
+  assert.ok(requested.includes(vidSubUrl));
+  assert.ok(requested.includes(audSubUrl));
+});
+
+test('YouTube live hlsManifestUrl extraction, googlevideo HLS classification, and direct-fetch reset on failover', async () => {
+  // 1. YouTubeAdapter maps hlsManifestUrl and isLive onto video item
+  let seq = 0;
+  const ytLiveUrl = 'https://manifest.googlevideo.com/api/manifest/hls_variant/expire/999/file/index.m3u8';
+  const items = YTAdapter.buildItemsFromPlayerData(
+    {
+      videoId: 'v8nObp3_0O8',
+      isPrimaryVideo: true,
+      title: 'Live Test',
+      author: 'Canal',
+      durationMs: 0,
+      thumbnails: [{ url: 'https://i.ytimg.com/vi/v8nObp3_0O8/hqdefault.jpg', width: 480, height: 360 }],
+      availableHeights: [1080, 720],
+      maxWidth: 1920,
+      maxHeight: 1080,
+      hlsManifestUrl: ytLiveUrl,
+      isLive: true,
+      source: 'fetch-player',
+    },
+    () => seq++
+  );
+  const video = items.find((i) => i.kind === 'video');
+  assert.equal(video.hlsUrl, '');
+  assert.equal(video.isLiveStream, true);
+
+  // 2. googlevideo hls_playlist & audio itags are classified accurately
+  const ytAudPl = 'https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/140/file/index.m3u8';
+  const ytVidPl = 'https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/95/file/index.m3u8';
+  assert.equal(U.isAudioOnlyHlsUrl(ytAudPl), true);
+  assert.equal(U.isAudioOnlyHlsUrl(ytVidPl), false);
+  assert.equal(U.isSubPlaylistHlsUrl(ytVidPl), true);
+  assert.equal(U.isMasterHlsUrl(ytLiveUrl), true);
+
+  // 3. createBrowserLiveRecorder resets preferTab back to false after 403 master failover
+  const encoder = new TextEncoder();
+  const makeResp = (body, ok = true, status = 200) => ({
+    ok,
+    status,
+    url: '',
+    text: async () => (typeof body === 'string' ? body : ''),
+    arrayBuffer: async () => {
+      const u8 = body instanceof Uint8Array ? body : encoder.encode(String(body));
+      return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    },
+  });
+  let directSegCalls = 0;
+  let tabSegCalls = 0;
+  const masterUrl = 'https://edge.example.com/room/llhls.m3u8?token=one-time';
+  const subUrl = 'https://edge.example.com/room/chunklist_v.m3u8';
+  const mockTs188 = new Uint8Array(188);
+  mockTs188[0] = 0x47;
+  const fetchWithProxy = createTabFallbackFetch({
+    fetchDirect: async (url) => {
+      if (url === masterUrl) return makeResp('', false, 403);
+      if (url.endsWith('/seg1.ts')) {
+        directSegCalls++;
+        return makeResp(mockTs188);
+      }
+      return makeResp('#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.0,\nseg1.ts\n#EXT-X-ENDLIST\n');
+    },
+    sendTabFetch: async (req) => {
+      if (req.url === masterUrl) {
+        return { ok: false, status: 403, url: req.url, error: 'Forbidden' };
+      }
+      if (req.url.endsWith('/seg1.ts')) {
+        tabSegCalls++;
+        return { ok: true, status: 200, url: req.url, base64: uint8ToBase64(mockTs188) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        url: req.url,
+        text: '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1.0,\nseg1.ts\n#EXT-X-ENDLIST\n',
+      };
+    },
+  });
+  const rec = createBrowserLiveRecorder({
+    hlsUrl: masterUrl,
+    fetchFn: fetchWithProxy,
+    getLiveSubPlaylists: async () => [{ url: subUrl, isAudio: false }],
+  });
+  const res2 = await rec.start();
+  assert.equal(res2.ok, true);
+  assert.equal(directSegCalls, 1, 'Expected segment fetch to go direct after failover reset');
+  assert.equal(tabSegCalls, 0, 'Expected zero tab-proxy IPC calls for open segments');
+});
+
+test('tab-fetch and TabProxyHlsLoader block loopback/private URLs by default to prevent SSRF', async () => {
+  assert.equal(isLocalLoopbackUrl('http://127.0.0.1:8080/hls/abc/master.m3u8'), true);
+  assert.equal(isLocalLoopbackUrl('http://localhost:8080/hls/abc/video.m3u8'), true);
+  assert.equal(isLocalLoopbackUrl('http://[::1]:8080/hls/abc/video.m3u8'), true);
+  assert.equal(isLocalLoopbackUrl('https://edge8.live.mmcdn.com/playlist.m3u8'), false);
+
+  let directCalls = 0;
+  let tabCalls = 0;
+  let refererCalls = 0;
+  const loopbackUrl = 'http://127.0.0.1:8080/hls/tok/video.m3u8';
+  const localhostUrl = 'http://localhost:8080/hls/tok/audio.m3u8';
+
+  const wrapped = createTabFallbackFetch({
+    initialPreferTab: true,
+    fetchDirect: async () => {
+      directCalls++;
+      return { ok: true, status: 200, statusText: 'OK', url: loopbackUrl, text: async () => '' };
+    },
+    sendTabFetch: async () => {
+      tabCalls++;
+      return { ok: true, status: 200, url: '', text: '#EXTM3U' };
+    },
+  });
+
+  await assert.rejects(() => wrapped(loopbackUrl, { responseType: 'text' }), /bloqueado|privado|segurança/i);
+  await assert.rejects(() => wrapped(localhostUrl, { responseType: 'text' }), /bloqueado|privado|segurança/i);
+  assert.equal(directCalls, 0, 'createTabFallbackFetch must block loopback URLs before fetchDirect');
+  assert.equal(tabCalls, 0, 'createTabFallbackFetch must never call sendTabFetch for loopback URLs');
+
+  class DummyBaseLoader {
+    constructor(config) {
+      this.config = config;
+      this.stats = { loading: { start: 0, first: 0, end: 0 }, loaded: 0, total: 0, aborted: false };
+    }
+  }
+  const LoaderCls = createTabProxyHlsLoaderClass({
+    BaseLoader: DummyBaseLoader,
+    tabId: 42,
+    proxyState: { useTabProxy: true, virtualManifests: new Map() },
+    ensureHostReferer: async () => {
+      refererCalls++;
+    },
+    sendTabFetch: async () => {
+      tabCalls++;
+      return { ok: true, status: 200, url: '', text: '#EXTM3U' };
+    },
+    fetchDirect: async () => {
+      directCalls++;
+      return { ok: true, status: 200, statusText: 'OK', url: loopbackUrl, text: async () => '' };
+    },
+  });
+
+  const loadOnce = (url) =>
+    new Promise((resolve) => {
+      const loader = new LoaderCls({});
+      loader.load(
+        { url, responseType: 'text' },
+        { loadPolicy: { maxLoadTimeMs: 5000 } },
+        {
+          onSuccess: (res) => resolve({ ok: true, res }),
+          onError: (err) => resolve({ ok: false, err }),
+          onTimeout: () => resolve({ ok: false, timeout: true }),
+        }
+      );
+    });
+
+  const l1 = await loadOnce(loopbackUrl);
+  assert.equal(l1.ok, false);
+  assert.equal(l1.err.code, 0);
+  const l2 = await loadOnce(localhostUrl);
+  assert.equal(l2.ok, false);
+  assert.equal(l2.err.code, 0);
+  assert.equal(directCalls, 0, 'TabProxyHlsLoader must block loopback URLs before fetchDirect');
+  assert.equal(tabCalls, 0, 'TabProxyHlsLoader must never call sendTabFetch for loopback URLs');
+  assert.equal(refererCalls, 0, 'TabProxyHlsLoader must skip ensureHostReferer for loopback URLs');
+});
+
+test('sanitizeSegment respects maxLen and truncates at word boundaries', () => {
+  const raw = 'Clube 459 | 21 Dias de Princípios com Pablo Marçal AO VIVO | 26/12 às 4h59';
+  const trimmed = U.sanitizeSegment(raw, 56);
+  assert.ok(trimmed.length <= 56, `Expected length <= 56, got ${trimmed.length}: ${trimmed}`);
+  assert.equal(trimmed, 'Clube_459_21_Dias_de_Princípios_com_Pablo_Marçal_AO_VIVO');
+  assert.equal(trimmed.endsWith('_à'), false);
+
+  const singleLong = 'a'.repeat(80);
+  assert.equal(U.sanitizeSegment(singleLong, 56), 'a'.repeat(56));
+  assert.equal(U.sanitizeSegment('hello world', 20), 'hello_world');
+});
+
+test('XVideosAdapter watch page extracts direct setVideoUrlHigh/Low/HLS streams', () => {
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+  try {
+    globalThis.location = {
+      hostname: 'www.xvideos.com',
+      href: 'https://www.xvideos.com/video.abc12345/sample',
+      pathname: '/video.abc12345/sample',
+    };
+    const inlineScript = {
+      textContent: `
+        html5player.setVideoUrlHigh('https://cdn.xvideos-cdn.com/high.mp4');
+        html5player.setVideoUrlLow('https://cdn.xvideos-cdn.com/low.mp4');
+        html5player.setVideoHLS('https://hls.xvideos-cdn.com/master.m3u8');
+      `,
+    };
+    globalThis.document = {
+      title: 'Sample Video - XVIDEOS.COM',
+      querySelector(sel) {
+        if (sel === 'meta[property="og:title"]') return { getAttribute: () => 'Sample Video' };
+        if (sel === 'meta[property="og:image"]') return { getAttribute: () => 'https://img.xvideos-cdn.com/thumb.jpg' };
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === 'script:not([src])') return [inlineScript];
+        return [];
+      },
+    };
+    let seq = 0;
+    const items = XVAdapter.scanDom(() => seq++);
+    const video = items.find((i) => i.kind === 'video');
+    assert.ok(video);
+    assert.equal(video.engine, 'mse');
+    assert.equal(video.url, 'https://cdn.xvideos-cdn.com/high.mp4');
+    assert.equal(video.hlsUrl, 'https://hls.xvideos-cdn.com/master.m3u8');
+    assert.equal(video.variants.length, 2);
+    assert.equal(video.variants[0].label, '480p MP4');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.location = prevLoc;
+  }
+});
+
+test('page-hook MSE hook survives revokeObjectURL, captures init segments, and streams chunks on demand', () => {
+  const emitted = [];
+  const docListeners = {};
+  const winListeners = {};
+
+  class FakeSourceBuffer {
+    constructor(mime) {
+      this.mime = mime;
+      this.appended = [];
+    }
+    appendBuffer(buf) {
+      this.appended.push(buf);
+    }
+  }
+  class FakeMediaSource {
+    constructor() {
+      this.sbs = [];
+    }
+    addSourceBuffer(mime) {
+      const sb = new FakeSourceBuffer(mime);
+      this.sbs.push(sb);
+      return sb;
+    }
+  }
+  let urlCounter = 0;
+  function FakeURL(raw) {
+    return new URL(raw);
+  }
+  FakeURL.createObjectURL = () => `blob:https://www.youtube.com/ms-${++urlCounter}`;
+  FakeURL.revokeObjectURL = () => {};
+
+  const fakeVideo = {
+    readyState: 3,
+    paused: false,
+    ended: false,
+    currentSrc: 'blob:https://www.youtube.com/ms-1',
+    src: 'blob:https://www.youtube.com/ms-1',
+    videoWidth: 1280,
+    videoHeight: 720,
+    getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+    play: async () => {},
+  };
+
+  const sandbox = {
+    console,
+    URL: FakeURL,
+    MediaSource: FakeMediaSource,
+    SourceBuffer: FakeSourceBuffer,
+    Uint8Array,
+    ArrayBuffer,
+    DataView,
+    WeakMap,
+    WeakSet,
+    Map,
+    Set,
+    Date,
+    Math,
+    JSON,
+    btoa,
+    atob,
+    crypto: globalThis.crypto,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    CustomEvent: FakeCustomEvent,
+    location: {
+      hostname: 'www.youtube.com',
+      href: 'https://www.youtube.com/watch?v=v8nObp3_0O8',
+      pathname: '/watch',
+      search: '?v=v8nObp3_0O8',
+    },
+    document: {
+      readyState: 'loading',
+      addEventListener(type, fn) {
+        (docListeners[type] ||= []).push(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of docListeners[ev.type] || []) fn(ev);
+      },
+      querySelector(sel) {
+        if (sel === 'video.html5-main-video') return fakeVideo;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === 'video') return [fakeVideo];
+        return [];
+      },
+      getElementById: () => null,
+    },
+    window: null,
+  };
+  sandbox.window = {
+    location: sandbox.location,
+    document: sandbox.document,
+    fetch: async () => ({}),
+  };
+  const bridge = attachPageHookTestBridge(sandbox.window);
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  const code = fs.readFileSync(path.join(rootDir, 'content/page-hook.js'), 'utf8');
+  vm.runInNewContext(code, sandbox);
+
+  // Create MediaSource, generate blob URL, immediately revoke it (like YouTube does!)
+  const ms = new FakeMediaSource();
+  const blobUrl = FakeURL.createObjectURL(ms);
+  assert.equal(blobUrl, fakeVideo.currentSrc);
+  FakeURL.revokeObjectURL(blobUrl);
+
+  const vSb = ms.addSourceBuffer('video/webm; codecs="vp9"');
+  const aSb = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
+
+  // WebM init bytes + first Cluster marker (0x1F 0x43 0xB6 0x75)
+  const webmAppend = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02, 0x1f, 0x43, 0xb6, 0x75, 0xaa]);
+  vSb.appendBuffer(webmAppend);
+
+  // MP4 init bytes (ftyp 8 bytes + moov 8 bytes)
+  const mp4Init = new Uint8Array([
+    0x00, 0x00, 0x00, 0x08, 0x66, 0x74, 0x79, 0x70,
+    0x00, 0x00, 0x00, 0x08, 0x6d, 0x6f, 0x6f, 0x76,
+  ]);
+  aSb.appendBuffer(mp4Init);
+
+  // Trigger START_MSE_CAPTURE
+  bridge.sendCmd({ cmd: 'START_MSE_CAPTURE', recordingId: 'mse_t1' });
+
+  const startRes = bridge.emitted.find((e) => e.type === 'MSE_CAPTURE_START_RES');
+  assert.ok(startRes, 'Expected MSE_CAPTURE_START_RES');
+  assert.equal(startRes.payload.ok, true);
+  assert.equal(startRes.payload.videoContainer, 'webm');
+  assert.equal(startRes.payload.audioContainer, 'mp4');
+  assert.equal(startRes.payload.hasAudio, true);
+  assert.equal(new Uint8Array(base64ToArrayBuffer(startRes.payload.videoInitBase64)).byteLength, 6);
+  assert.equal(new Uint8Array(base64ToArrayBuffer(startRes.payload.audioInitBase64)).byteLength, 16);
+
+  // Emit live video + audio chunks
+  vSb.appendBuffer(new Uint8Array([0x1f, 0x43, 0xb6, 0x75, 0x11, 0x22, 0x33]));
+  aSb.appendBuffer(new Uint8Array([0x00, 0x00, 0x00, 0x08, 0x6d, 0x6f, 0x6f, 0x66]));
+
+  const chunks = bridge.emitted.filter((e) => e.type === 'MSE_CAPTURE_CHUNK');
+  assert.equal(chunks.length, 2);
+  assert.equal(chunks[0].payload.track, 'video');
+  assert.equal(chunks[1].payload.track, 'audio');
+
+  // Stop capture
+  bridge.sendCmd({ cmd: 'STOP_MSE_CAPTURE', recordingId: 'mse_t1' });
+  const doneEv = bridge.emitted.find((e) => e.type === 'MSE_CAPTURE_DONE');
+  assert.ok(doneEv);
+  assert.equal(doneEv.payload.recordingId, 'mse_t1');
+});
+
+test('DoppioCDN/Mouflon URL classification, compliance badge filtering, and fast fallback in createBrowserLiveRecorder', async () => {
+  // 1. Mouflon manifests & DoppioCDN stream chunks are ignored while live JPEG thumbnails are preserved
+  const masterM3u8 = 'https://edge-hls.doppiocdn.media/hls/272571626/master/272571626_auto.m3u8';
+  const subM3u8 = 'https://media-hls.doppiocdn.media/b-hls-04/272571626/272571626_720p.m3u8?playlistType=standard&psch=v2&pkey=abc';
+  const pingM3u8 = 'https://edge-hls.doppiocdn.media/ping.m3u8';
+  const liveChunk = 'https://media-hls.doppiocdn.media/b-hls-04/272571626/272571626_720p_h264_73_xyz_1798328876.mp4';
+  const liveThumb = 'https://img.doppiocdn.media/thumbs/1798328670/272571626';
+
+  assert.equal(U.isMouflonHlsUrl(masterM3u8), true);
+  assert.equal(U.isMouflonHlsUrl(subM3u8), true);
+  assert.equal(U.isMouflonHlsUrl(pingM3u8), false);
+  assert.equal(U.isIgnoredMediaUrl(masterM3u8), true);
+  assert.equal(U.isIgnoredMediaUrl(subM3u8), true);
+  assert.equal(U.isIgnoredMediaUrl(pingM3u8), true);
+  assert.equal(U.isIgnoredMediaUrl(liveChunk), true);
+  assert.equal(U.isIgnoredMediaUrl(liveThumb), false);
+
+  // 2. Footer compliance logos (ASACP / SafeLabeling) are classified as auxiliary
+  assert.equal(U.isAuxiliaryAssetUrl('https://static-proxy.strpst.com/assets/asacp.png'), true);
+  assert.equal(U.isAuxiliaryAssetUrl('https://static-proxy.strpst.com/assets/safe-labeling.png'), true);
+
+  // 3. Site registry recognizes live cam sites as known video platforms
+  assert.equal(globalThis.IBaixadorSites.isKnownVideoSite('https://stripchat.com/nic_nicole'), true);
+  assert.equal(globalThis.IBaixadorSites.isKnownVideoSite('https://chaturbate.com/mia_dynasty/'), true);
+
+  // 4. createBrowserLiveRecorder rejects immediately with requiresTabCapture=true on #EXT-X-MOUFLON
+  const mouflonMaster = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:6',
+    '#EXT-X-MOUFLON:PSCH:v2:1Dzcc6OjP73LKbtI',
+    '#EXT-X-STREAM-INF:BANDWIDTH=2700000',
+    'https://media-hls.doppiocdn.media/b-hls-04/272571626/272571626_720p.m3u8',
+  ].join('\n');
+  const recMouflon = createBrowserLiveRecorder({
+    hlsUrl: 'https://edge.example.com/stream/master.m3u8',
+    fetchFn: async () => ({ ok: true, status: 200, text: async () => mouflonMaster }),
+  });
+  await assert.rejects(
+    () => recMouflon.start(),
+    (err) => Boolean(err && err.requiresTabCapture === true)
+  );
+
+  // 5. createBrowserLiveRecorder rejects immediately with requiresTabCapture=true on repeated decoy segment URIs
+  const decoyPl = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:6',
+    '#EXT-X-TARGETDURATION:2',
+    '#EXTINF:2.0',
+    'https://media.example.com/media.mp4',
+    '#EXTINF:2.0',
+    'https://media.example.com/media.mp4',
+    '#EXTINF:2.0',
+    'https://media.example.com/media.mp4',
+  ].join('\n');
+  const recDecoy = createBrowserLiveRecorder({
+    hlsUrl: 'https://media.example.com/live.m3u8',
+    fetchFn: async () => ({ ok: true, status: 200, text: async () => decoyPl }),
+  });
+  await assert.rejects(
+    () => recDecoy.start(),
+    (err) => Boolean(err && err.requiresTabCapture === true)
+  );
+});
+
+test('page-hook MSE preview streams muxed A/V chunks independently of capture and detects embedded audio codec', () => {
+  const emitted = [];
+  const docListeners = {};
+  const winListeners = {};
+
+  class FakeSourceBuffer {
+    constructor(mime) {
+      this.mime = mime;
+    }
+    appendBuffer() {}
+  }
+  class FakeMediaSource {
+    addSourceBuffer(mime) {
+      return new FakeSourceBuffer(mime);
+    }
+  }
+  function FakeURL(raw) {
+    return new URL(raw);
+  }
+  FakeURL.createObjectURL = () => 'blob:https://stripchat.com/ms-live-1';
+  FakeURL.revokeObjectURL = () => {};
+
+  const fakeVideo = {
+    readyState: 3,
+    paused: false,
+    ended: false,
+    currentSrc: 'blob:https://stripchat.com/ms-live-1',
+    src: 'blob:https://stripchat.com/ms-live-1',
+    videoWidth: 1280,
+    videoHeight: 720,
+    getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+    play: async () => {},
+  };
+
+  const sandbox = {
+    console,
+    URL: FakeURL,
+    MediaSource: FakeMediaSource,
+    SourceBuffer: FakeSourceBuffer,
+    Uint8Array,
+    ArrayBuffer,
+    DataView,
+    WeakMap,
+    WeakSet,
+    Map,
+    Set,
+    Date,
+    Math,
+    JSON,
+    btoa,
+    atob,
+    crypto: globalThis.crypto,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    CustomEvent: FakeCustomEvent,
+    location: {
+      hostname: 'stripchat.com',
+      href: 'https://stripchat.com/nic_nicole',
+      pathname: '/nic_nicole',
+      search: '',
+    },
+    document: {
+      readyState: 'complete',
+      addEventListener(type, fn) {
+        (docListeners[type] ||= []).push(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of docListeners[ev.type] || []) fn(ev);
+      },
+      querySelector: () => null,
+      querySelectorAll(sel) {
+        if (sel === 'video') return [fakeVideo];
+        return [];
+      },
+      getElementById: () => null,
+    },
+    window: null,
+  };
+  sandbox.window = {
+    location: sandbox.location,
+    document: sandbox.document,
+    fetch: async () => ({}),
+  };
+  const bridge = attachPageHookTestBridge(sandbox.window);
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  const code = fs.readFileSync(path.join(rootDir, 'content/page-hook.js'), 'utf8');
+  vm.runInNewContext(code, sandbox);
+
+  const ms = new FakeMediaSource();
+  FakeURL.createObjectURL(ms);
+  const muxedSb = ms.addSourceBuffer('video/mp4; codecs="avc1.4d601f,mp4a.40.2"');
+  const mp4Init = new Uint8Array([
+    0x00, 0x00, 0x00, 0x08, 0x66, 0x74, 0x79, 0x70,
+    0x00, 0x00, 0x00, 0x08, 0x6d, 0x6f, 0x6f, 0x76,
+  ]);
+  muxedSb.appendBuffer(mp4Init);
+
+  // Start BOTH capture and preview simultaneously
+  bridge.sendCmd({ cmd: 'START_MSE_CAPTURE', recordingId: 'rec_sc1' });
+  bridge.sendCmd({ cmd: 'START_MSE_PREVIEW', previewId: 'prev_sc1' });
+
+  const capStart = bridge.emitted.find((e) => e.type === 'MSE_CAPTURE_START_RES');
+  const prevStart = bridge.emitted.find((e) => e.type === 'MSE_PREVIEW_START_RES');
+  assert.equal(capStart?.payload?.ok, true);
+  assert.equal(capStart?.payload?.hasAudio, true, 'Expected embedded mp4a codec to report hasAudio=true');
+  assert.equal(capStart?.payload?.hasSeparateAudio, false);
+  assert.equal(prevStart?.payload?.ok, true);
+  assert.equal(prevStart?.payload?.videoMimeType, 'video/mp4; codecs="avc1.4d601f,mp4a.40.2"');
+
+  // Append a live chunk -> delivered to BOTH capture and preview
+  muxedSb.appendBuffer(new Uint8Array([0x00, 0x00, 0x00, 0x08, 0x6d, 0x6f, 0x6f, 0x66]));
+  assert.equal(bridge.emitted.filter((e) => e.type === 'MSE_CAPTURE_CHUNK').length, 1);
+  assert.equal(bridge.emitted.filter((e) => e.type === 'MSE_PREVIEW_CHUNK').length, 1);
+
+  // Stop preview -> capture MUST continue receiving chunks uninterrupted!
+  bridge.sendCmd({ cmd: 'STOP_MSE_PREVIEW', previewId: 'prev_sc1' });
+  muxedSb.appendBuffer(new Uint8Array([0x00, 0x00, 0x00, 0x08, 0x6d, 0x6f, 0x6f, 0x66]));
+  assert.equal(bridge.emitted.filter((e) => e.type === 'MSE_CAPTURE_CHUNK').length, 2);
+  assert.equal(bridge.emitted.filter((e) => e.type === 'MSE_PREVIEW_CHUNK').length, 1);
+});
+
+test('Universal MSE_STREAM_ACTIVE, GENERIC_PLAYER_DATA, protocol-driven filters, and JSON-LD/inline extractors work on unknown domains', () => {
+  // 1. Protocol-driven Mouflon query params and streaming query/path filters work on arbitrary domains
+  assert.equal(
+    U.isMouflonHlsUrl('https://cdn.brand-new-cam.xyz/hls/room1/720p.m3u8?psch=v2&pkey=abc123'),
+    true
+  );
+  assert.equal(
+    U.isStreamingSegmentUrl('https://cdn.any-site.tld/stream/clip.mp4?part=14'),
+    true
+  );
+  assert.equal(
+    U.isStreamingSegmentUrl('https://cdn.any-site.tld/b-hls-07/stream/720p_h264_42_1798328876.mp4'),
+    true
+  );
+  assert.equal(
+    U.isStreamingSegmentUrl('https://cdn.any-site.tld/videos/my_vacation_2026.mp4'),
+    false
+  );
+
+  // 2. mergeMediaItems honors hlsKnownVod overriding stale isLiveStream=true
+  const vodMerged = U.mergeMediaItems(
+    { id: 'v1', kind: 'video', url: 'https://courses.example/a', hlsUrl: 'https://cdn.example/m.m3u8', isLiveStream: true },
+    { id: 'v1', kind: 'video', url: 'https://courses.example/a', hlsUrl: 'https://cdn.example/m.m3u8', isLiveStream: false, hlsKnownVod: true, durationMs: 120000 }
+  );
+  assert.equal(vodMerged.hlsKnownVod, true);
+  assert.equal(vodMerged.isLiveStream, false);
+  assert.equal(vodMerged.durationMs, 120000);
+
+  // 3. page-hook.js emits MSE_STREAM_ACTIVE (with segmentPrefixes) and GENERIC_PLAYER_DATA on unknown domains
+  const emitted = [];
+  const docListeners = {};
+  const winListeners = {};
+
+  class FakeSourceBuffer {
+    constructor(mt) {
+      this.mimeType = mt;
+    }
+    appendBuffer() {}
+  }
+  class FakeMediaSource {
+    constructor() {
+      this.duration = Infinity;
+      this.readyState = 'open';
+    }
+    addSourceBuffer(mt) {
+      return new FakeSourceBuffer(mt);
+    }
+  }
+  class FakeURL extends URL {
+    static createObjectURL() {
+      return 'blob:https://custom-tv.example/live-ms-1';
+    }
+  }
+  const fakeVideo = {
+    src: 'blob:https://custom-tv.example/live-ms-1',
+    currentSrc: 'blob:https://custom-tv.example/live-ms-1',
+    readyState: 2,
+    paused: false,
+    ended: false,
+    duration: Infinity,
+    videoWidth: 1280,
+    videoHeight: 720,
+    poster: 'https://custom-tv.example/poster.jpg',
+    getBoundingClientRect: () => ({ width: 800, height: 450 }),
+    play: async () => {},
+  };
+
+  const sandbox = {
+    URL: FakeURL,
+    MediaSource: FakeMediaSource,
+    SourceBuffer: FakeSourceBuffer,
+    Uint8Array,
+    DataView,
+    ArrayBuffer,
+    TextDecoder,
+    btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    performance: {
+      getEntriesByType: (t) =>
+        t === 'resource'
+          ? [
+              {
+                initiatorType: 'fetch',
+                name: 'https://edge-any.unknowncdn.net/live/ch1/part_001.mp4',
+              },
+            ]
+          : [],
+    },
+    crypto: globalThis.crypto,
+    CustomEvent: FakeCustomEvent,
+    location: {
+      href: 'https://custom-tv.example/canal-1',
+      hostname: 'custom-tv.example',
+      pathname: '/canal-1',
+    },
+    document: {
+      readyState: 'complete',
+      addEventListener(type, fn) {
+        (docListeners[type] ||= []).push(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of docListeners[ev.type] || []) fn(ev);
+      },
+      querySelector: () => null,
+      querySelectorAll(sel) {
+        if (sel === 'video') return [fakeVideo];
+        return [];
+      },
+      getElementById: () => null,
+    },
+    window: null,
+  };
+  sandbox.window = {
+    location: sandbox.location,
+    document: sandbox.document,
+    fetch: async () => ({}),
+    jwplayer: () => ({
+      getPlaylistItem: () => ({
+        title: 'Canal 1 Ao Vivo',
+        image: 'https://custom-tv.example/poster.jpg',
+        duration: -1,
+        sources: [{ file: 'https://edge-any.unknowncdn.net/live/ch1/master.m3u8', type: 'hls' }],
+      }),
+    }),
+  };
+  const bridge = attachPageHookTestBridge(sandbox.window);
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  const hookCode = fs.readFileSync(path.join(rootDir, 'content/page-hook.js'), 'utf8');
+  vm.runInNewContext(hookCode, sandbox);
+
+  const ms = new FakeMediaSource();
+  FakeURL.createObjectURL(ms);
+  const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.4d601f,mp4a.40.2"');
+  sb.appendBuffer(
+    new Uint8Array([
+      0x00, 0x00, 0x00, 0x08, 0x66, 0x74, 0x79, 0x70,
+      0x00, 0x00, 0x00, 0x08, 0x6d, 0x6f, 0x6f, 0x76,
+    ])
+  );
+
+  const mseActiveEv = bridge.emitted.find((e) => e.type === 'MSE_STREAM_ACTIVE');
+  assert.ok(mseActiveEv, 'Expected MSE_STREAM_ACTIVE event on unknown domain');
+  assert.equal(mseActiveEv.payload.isLive, true);
+  assert.equal(mseActiveEv.payload.width, 1280);
+  assert.equal(mseActiveEv.payload.height, 720);
+  assert.ok(mseActiveEv.payload.segmentHosts.includes('edge-any.unknowncdn.net'));
+  assert.ok(mseActiveEv.payload.segmentPrefixes.includes('https://edge-any.unknowncdn.net/live/ch1/'));
+
+  // Trigger SCAN_PAGE_DATA -> should emit GENERIC_PLAYER_DATA from window.jwplayer
+  bridge.sendCmd({ cmd: 'SCAN_PAGE_DATA' });
+  const playerEv = bridge.emitted.find((e) => e.type === 'GENERIC_PLAYER_DATA');
+  assert.ok(playerEv, 'Expected GENERIC_PLAYER_DATA from jwplayer on unknown domain');
+  assert.equal(playerEv.payload.hlsUrl, 'https://edge-any.unknowncdn.net/live/ch1/master.m3u8');
+  assert.equal(playerEv.payload.isLive, true);
+
+  // 4. universal-video-adapter extracts nested JSON-LD VideoObject + BroadcastEvent + inline player configs on unknown domains
+  const ldJsonEl = {
+    textContent: JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'NewsArticle',
+      headline: 'Reportagem Especial',
+      video: {
+        '@type': 'VideoObject',
+        name: 'Jornal ao Vivo',
+        contentUrl: 'https://media.news-portal.example/streams/jornal_1080p.mp4',
+        thumbnailUrl: 'https://media.news-portal.example/thumbs/jornal.jpg',
+        duration: 'PT2M30S',
+        publication: {
+          '@type': 'BroadcastEvent',
+          isLiveBroadcast: true,
+        },
+      },
+    }),
+  };
+  const inlineScriptEl = {
+    getAttribute: () => '',
+    textContent: `jwplayer("player").setup({ sources: [{ file: "https://media.news-portal.example/streams/jornal_master.m3u8", label: "Auto" }, { file: "https://media.news-portal.example/streams/jornal_720p.mp4", label: "720p" }] });`,
+  };
+  const fakeDoc = {
+    title: 'Jornal ao Vivo - Portal',
+    querySelector: () => null,
+    querySelectorAll(sel) {
+      if (sel === 'script[type="application/ld+json"]') return [ldJsonEl];
+      if (sel === 'script:not([src])') return [inlineScriptEl];
+      return [];
+    },
+  };
+  const uniCtx = {
+    IBaixadorUtils: U,
+    IBaixadorSites: globalThis.IBaixadorSites,
+    URL,
+    document: fakeDoc,
+    location: {
+      href: 'https://news-portal.example/reportagem-especial',
+      hostname: 'news-portal.example',
+    },
+  };
+  uniCtx.globalThis = uniCtx;
+  uniCtx.self = uniCtx;
+  vm.runInNewContext(
+    fs.readFileSync(path.join(rootDir, 'content/adapters/universal-video-adapter.js'), 'utf8'),
+    uniCtx
+  );
+  const scanRes = uniCtx.IBaixadorUniversalVideoAdapter.scanDom();
+  const primaryVid = scanRes.items.find((it) => it.kind === 'video' && it.isPrimaryVideo);
+  assert.ok(primaryVid, 'Expected primary video from nested JSON-LD + inline player config on unknown domain');
+  assert.equal(primaryVid.isLiveStream, true);
+  assert.equal(primaryVid.hlsUrl, 'https://media.news-portal.example/streams/jornal_master.m3u8');
+  assert.equal(primaryVid.durationMs, 150000);
+});
+
+test('URL & domain security helpers block private/loopback/dangerous URLs and enforce domain boundaries', () => {
+  assert.equal(U.matchesDomain('x.com', 'x.com'), true);
+  assert.equal(U.matchesDomain('pbs.twimg.com', 'twimg.com'), true);
+  assert.equal(U.matchesDomain('studio-api-prod.suno.com', 'suno.com'), true);
+  assert.equal(U.matchesDomain('evilsuno.com', 'suno.com'), false);
+  assert.equal(U.matchesDomain('not-twimg.com', 'twimg.com'), false);
+  assert.equal(U.matchesDomain('x.com.attacker.net', 'x.com'), false);
+
+  const blockedHosts = [
+    'localhost',
+    'foo.localhost',
+    'nas.local',
+    'router',
+    '127.0.0.1',
+    '127.1',
+    '0177.0.0.1',
+    '10.10.25.1',
+    '172.16.0.1',
+    '172.31.255.254',
+    '192.168.0.1',
+    '169.254.169.254',
+    '[::1]',
+    '[::ffff:127.0.0.1]',
+    '[fe80::1]',
+    '[fd00::1]',
+  ];
+  for (const h of blockedHosts) {
+    assert.equal(U.isPrivateOrLoopbackHost(h), true, `Expected ${h} to be blocked as private/loopback`);
+  }
+
+  const unsafeUrls = [
+    'http://127.0.0.1:8080/a.m3u8',
+    'http://localhost/admin',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://[::ffff:127.0.0.1]/test.mp4',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'file:///etc/passwd',
+    'https://user:pass@example.com/a.mp4',
+  ];
+  for (const u of unsafeUrls) {
+    assert.equal(U.isSafeHttpUrl(u), false, `Expected ${u} to be rejected by isSafeHttpUrl`);
+  }
+
+  assert.equal(U.isSafeHttpUrl('https://pbs.twimg.com/media/abc.jpg'), true);
+  assert.equal(U.isSafeHttpUrl('https://cdn.example.com/live/master.m3u8'), true);
+  assert.equal(U.isSafeHttpUrl('http://127.0.0.1:8080/test.m3u8', { allowPrivate: true }), true);
+
+  // Additional IPv4/IPv6 bypass edge cases (ports, SIIT, NAT64, 6to4, IPv4-compatible, benchmark/IETF ranges)
+  const extraBlocked = [
+    '127.0.0.1:8080',
+    '[::7f00:1]',
+    '[::127.0.0.1]',
+    '[::ffff:0:127.0.0.1]',
+    '[64:ff9b::7f00:1]',
+    '[2002:7f00:0001::1]',
+    '198.18.0.1',
+    '192.0.0.1',
+  ];
+  for (const h of extraBlocked) {
+    assert.equal(U.isPrivateOrLoopbackHost(h), true, `Expected ${h} to be blocked`);
+  }
+  assert.equal(U.isPrivateOrLoopbackHost('8.8.8.8'), false);
+  assert.equal(U.isPrivateOrLoopbackHost('[2606:4700:4700::1111]'), false);
+  assert.equal(U.isPrivateOrLoopbackHost('cdn.example.com'), false);
+});
+
+test('safeMediaFetch blocks HTTP 30x redirect to loopback/private host', async () => {
+  const { safeMediaFetch } = await import('../shared/tab-fetch.js');
+  let bodyCanceled = false;
+  const fakeFetch = async () => ({
+    ok: true,
+    status: 200,
+    url: 'http://127.0.0.1:9222/json',
+    body: {
+      cancel: async () => {
+        bodyCanceled = true;
+      },
+    },
+  });
+  await assert.rejects(
+    () => safeMediaFetch('https://cdn.example.com/redirect-to-local', {}, { fetchImpl: fakeFetch }),
+    /bloqueado por segurança/i
+  );
+  assert.equal(bodyCanceled, true);
+});
+
+test('universal-video-adapter inline script regexes resist ReDoS on pathological inputs', () => {
+  const pathological = `jwplayer("p").setup({ file: "https://cdn.example.com/${'a'.repeat(45000)}?foo=bar", fallback: "https://cdn.example.com/ok.mp4" });`;
+  const fakeDoc = {
+    title: 'ReDoS Test',
+    querySelector: () => null,
+    querySelectorAll(sel) {
+      if (sel === 'script:not([src])') return [{ getAttribute: () => '', textContent: pathological }];
+      return [];
+    },
+  };
+  const uniCtx = {
+    IBaixadorUtils: U,
+    IBaixadorSites: globalThis.IBaixadorSites,
+    URL,
+    document: fakeDoc,
+    location: { href: 'https://video.example.com/watch/1', hostname: 'video.example.com' },
+  };
+  uniCtx.globalThis = uniCtx;
+  uniCtx.self = uniCtx;
+  vm.runInNewContext(
+    fs.readFileSync(path.join(rootDir, 'content/adapters/universal-video-adapter.js'), 'utf8'),
+    uniCtx
+  );
+  const t0 = Date.now();
+  uniCtx.IBaixadorUniversalVideoAdapter.scanDom();
+  const elapsedMs = Date.now() - t0;
+  assert.ok(elapsedMs < 200, `Expected ReDoS-safe scan in <200ms, took ${elapsedMs}ms`);
+});
+
+test('UniversalVideoAdapter preserves portrait dimensions and mergeMediaItems prefers real over estimated width', () => {
+  let order = 0;
+  const nextOrder = () => order++;
+
+  // 1. Primary portrait live video with real videoWidth=720 & maxHeight=960 must never be stretched to 1707x960
+  const portraitItems = UniAdapter.buildItemsForVideo(
+    {
+      videoId: '12345',
+      canonicalUrl: 'https://stripchat.com/Model1',
+      siteKey: 'stripchat',
+      title: 'Model1 Live',
+      isPrimaryVideo: true,
+      isLiveStream: true,
+      videoWidth: 720,
+      maxHeight: 960,
+      author: 'Model1',
+    },
+    nextOrder
+  );
+  assert.equal(portraitItems.length, 1);
+  assert.equal(portraitItems[0].width, 720);
+  assert.equal(portraitItems[0].height, 960);
+  assert.ok(!portraitItems[0].widthEstimated);
+
+  // 2. Primary video with only height known must not invent a 16:9 width
+  const partialPrimary = UniAdapter.buildItemsForVideo(
+    {
+      videoId: '12346',
+      canonicalUrl: 'https://stripchat.com/Model2',
+      siteKey: 'stripchat',
+      title: 'Model2 Live',
+      isPrimaryVideo: true,
+      isLiveStream: true,
+      videoWidth: 0,
+      maxHeight: 960,
+      author: 'Model2',
+    },
+    nextOrder
+  );
+  assert.equal(partialPrimary.length, 1);
+  assert.equal(partialPrimary[0].width, 0);
+  assert.equal(partialPrimary[0].height, 960);
+  assert.ok(!partialPrimary[0].widthEstimated);
+
+  // 3. Non-primary item with only height may estimate 16:9 width, tagged widthEstimated: true
+  const estimatedItem = UniAdapter.buildItemsForVideo(
+    {
+      videoId: '12347',
+      canonicalUrl: 'https://video.example.com/watch/12347',
+      siteKey: 'example',
+      title: 'Clip 12347',
+      isPrimaryVideo: false,
+      videoWidth: 0,
+      maxHeight: 960,
+      author: 'Model1',
+    },
+    nextOrder
+  );
+  assert.equal(estimatedItem.length, 1);
+  assert.equal(estimatedItem[0].width, 1707);
+  assert.equal(estimatedItem[0].height, 960);
+  assert.equal(estimatedItem[0].widthEstimated, true);
+
+  // 4. mergeMediaItems selects (width, height) atomically and prefers real dimensions over estimated ones
+  const realMse = {
+    id: 'mse:page:https://stripchat.com/Model1',
+    kind: 'video',
+    url: 'https://stripchat.com/Model1',
+    width: 720,
+    height: 960,
+    widthEstimated: false,
+    isPrimaryVideo: true,
+    isLive: true,
+  };
+  const fakeWideDom = {
+    id: 'stripchat:video:12345',
+    kind: 'video',
+    url: 'https://edge.example.com/live/12345.m3u8',
+    width: 1707,
+    height: 960,
+    widthEstimated: true,
+    isPrimaryVideo: true,
+    isLive: true,
+  };
+
+  const mergedA = U.mergeMediaItems(realMse, fakeWideDom);
+  assert.equal(mergedA.width, 720);
+  assert.equal(mergedA.height, 960);
+  assert.equal(mergedA.widthEstimated, false);
+
+  const mergedB = U.mergeMediaItems(fakeWideDom, realMse);
+  assert.equal(mergedB.width, 720);
+  assert.equal(mergedB.height, 960);
+  assert.equal(mergedB.widthEstimated, false);
+});
+
+test('Phase 1 security: sanitizeFilename blocks dangerous extensions, Windows reserved names, RTLO, and preserves dotted numeric titles', () => {
+  assert.equal(U.sanitizeFilename('payload.hta', 'jpg'), 'payload_hta.jpg');
+  assert.equal(U.sanitizeFilename('dropper.exe', 'mp4'), 'dropper_exe.mp4');
+  assert.equal(U.sanitizeFilename('evil.svg', 'png'), 'evil_svg.png');
+  assert.equal(U.sanitizeFilename('script.html', ''), 'script_html.bin');
+  assert.equal(U.sanitizeFilename('script.js', 'svg'), 'script_js.bin');
+  assert.equal(U.sanitizeFilename('release_2.04', 'jpg'), 'release_2.04.jpg');
+  assert.equal(U.sanitizeFilename('CON.png', 'png'), '_CON.png');
+  assert.equal(U.sanitizeFilename('aux.mp4', 'mp4'), '_aux.mp4');
+  assert.equal(U.sanitizeFilename('NUL', 'jpg'), '_NUL.jpg');
+  assert.equal(U.sanitizeSegment('COM1'), '_COM1');
+  assert.equal(U.sanitizeFilename('photo_\u202egnp.exe', 'png'), 'photo_gnp_exe.png');
+  assert.equal(U.sanitizeFilename('clean\x7fname.mp4', 'mp4'), 'cleanname.mp4');
+});
+
+test('Phase 1 security: isPrivateOrLoopbackHost blocks canonical IPv6 variants and wildcard DNS-rebind domains', () => {
+  const blocked = [
+    '0::1',
+    '0:0:0:0:0:0:0:1',
+    '::0001',
+    '::',
+    '0:0::0',
+    'fec0::1',
+    'ff02::1',
+    '100::1',
+    '2001:0000:4136:e378::1',
+    '2001:db8::1',
+    'fc00::1',
+    'fd12:3456::1',
+    'fe80::1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+    '64:ff9b::10.0.0.1',
+    '64:ff9b:1::1',
+    '2002:c0a8:0101::1',
+    '127.0.0.1.nip.io',
+    '169-254-169-254.sslip.io',
+    'localtest.me',
+    'sub.lvh.me',
+    'app.vcap.me',
+  ];
+  for (const h of blocked) {
+    assert.equal(U.isPrivateOrLoopbackHost(h), true, `Expected ${h} to be blocked`);
+  }
+  const allowed = ['2606:4700:4700::1111', '2001:4860:4860::8888', 'cdn.example.com', 'video.twimg.com'];
+  for (const h of allowed) {
+    assert.equal(U.isPrivateOrLoopbackHost(h), false, `Expected ${h} to be allowed`);
+  }
+});
+
+test('Phase 3: getContextKey isolates X status routes and mergeMediaItems preserves rich API metadata', () => {
+  assert.equal(U.getContextKey('https://x.com/alice/status/1899999999999999999'), 'x:status:1899999999999999999');
+  assert.notEqual(
+    U.getContextKey('https://x.com/alice/status/1899999999999999999'),
+    U.getContextKey('https://x.com/alice/media')
+  );
+
+  const merged = U.mergeMediaItems(
+    {
+      id: 'suno:clip:abc',
+      kind: 'audio',
+      url: 'https://cdn1.suno.ai/abc.mp3',
+      postUrl: 'https://suno.com/song/11111111-2222-3333-4444-555555555555',
+      caption: 'Rich API Song Title',
+      sunoClipId: '11111111-2222-3333-4444-555555555555',
+      sunoEncrypted: true,
+    },
+    {
+      id: 'suno:clip:abc',
+      kind: 'audio',
+      url: 'https://cdn1.suno.ai/abc.mp3',
+      postUrl: 'https://suno.com/create',
+      caption: '',
+      sunoClipId: '',
+      sunoEncrypted: false,
+    }
+  );
+  assert.equal(merged.postUrl, 'https://suno.com/song/11111111-2222-3333-4444-555555555555');
+  assert.equal(merged.caption, 'Rich API Song Title');
+  assert.equal(merged.sunoClipId, '11111111-2222-3333-4444-555555555555');
+  assert.equal(merged.sunoEncrypted, true);
 });

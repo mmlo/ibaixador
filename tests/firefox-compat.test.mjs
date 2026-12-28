@@ -28,11 +28,14 @@ function loadCompatAndSites(globals = {}) {
   sandbox.self = sandbox;
 
   const compatCode = fs.readFileSync(path.join(rootDir, 'shared/browser-compat.js'), 'utf8');
+  const utilsCode = fs.readFileSync(path.join(rootDir, 'shared/media-utils.js'), 'utf8');
   const sitesCode = fs.readFileSync(path.join(rootDir, 'shared/site-registry.js'), 'utf8');
   vm.runInNewContext(compatCode, sandbox);
+  vm.runInNewContext(utilsCode, sandbox);
   vm.runInNewContext(sitesCode, sandbox);
   return {
     B: sandbox.IBaixadorBrowser,
+    U: sandbox.IBaixadorUtils,
     Sites: sandbox.IBaixadorSites,
   };
 }
@@ -57,7 +60,13 @@ test('manifest.firefox.json mirrors Chrome MV3 features with Firefox-specific se
   assert.deepEqual(firefoxManifest.host_permissions, chromeManifest.host_permissions);
   assert.deepEqual(firefoxManifest.content_scripts, chromeManifest.content_scripts);
 
-  assert.equal(firefoxManifest.content_scripts[1].js[0], 'shared/browser-compat.js');
+  const isolatedCs = firefoxManifest.content_scripts.find((cs) => cs.world === 'ISOLATED');
+  assert.ok(isolatedCs, 'Expected ISOLATED-world content script');
+  assert.equal(isolatedCs.js[0], 'shared/browser-compat.js');
+  const mainWorldCs = firefoxManifest.content_scripts.find((cs) => cs.world === 'MAIN');
+  assert.ok(mainWorldCs, 'Expected MAIN-world content script');
+  assert.deepEqual(mainWorldCs.matches, ['http://*/*', 'https://*/*']);
+  assert.equal(mainWorldCs.run_at, 'document_start');
   assert.deepEqual(firefoxManifest.background, {
     scripts: ['background/service-worker.js'],
     type: 'module',
@@ -67,6 +76,7 @@ test('manifest.firefox.json mirrors Chrome MV3 features with Firefox-specific se
 
   assert.equal(firefoxManifest.permissions.includes('favicon'), false);
   assert.equal(firefoxManifest.permissions.includes('sidePanel'), false);
+  assert.equal(firefoxManifest.permissions.includes('offscreen'), false);
   assert.equal(firefoxManifest.permissions.includes('clipboardWrite'), true);
 
   const gecko = firefoxManifest.browser_specific_settings?.gecko;
@@ -107,7 +117,6 @@ test('browser-compat detects Firefox, extracts UUID host, opens sidebar, and con
   assert.equal(B.isFirefox(), true);
   assert.equal(B.getExtensionHost(), fxUuid);
   assert.equal(B.getBrowserLabel(), 'Firefox');
-  assert.equal(B.getCookieBrowserId(), 'firefox');
   assert.equal(B.supportsDirectoryPicker(), false);
   assert.equal(B.hasSidebarApi(), true);
 
@@ -119,8 +128,17 @@ test('browser-compat detects Firefox, extracts UUID host, opens sidebar, and con
   assert.equal(await blob.text(), 'Hello');
 
   const site = Sites.resolveSiteInfo('https://example.com/post/1');
+  assert.equal(site.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/example.svg');
   assert.equal(site.fallbackFaviconUrl, 'https://example.com/favicon.ico');
-  assert.equal(site.fallbackFaviconUrl.includes('/_favicon/'), false);
+  assert.equal(site.bundledIconUrl, `moz-extension://${fxUuid}/icons/sites/generic.svg`);
+
+  const xSite = Sites.resolveSiteInfo('https://x.com/user/status/123');
+  assert.equal(xSite.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/x.svg');
+  assert.equal(xSite.bundledIconUrl, `moz-extension://${fxUuid}/icons/sites/x.svg`);
+
+  const lanFx = Sites.resolveSiteInfo('http://192.168.1.10/video.mp4');
+  assert.equal(lanFx.iconUrl, `moz-extension://${fxUuid}/icons/sites/generic.svg`);
+  assert.equal(lanFx.fallbackFaviconUrl, `moz-extension://${fxUuid}/icons/sites/generic.svg`);
 });
 
 test('browser-compat supports Chrome runtime and sidePanel API', async () => {
@@ -147,7 +165,6 @@ test('browser-compat supports Chrome runtime and sidePanel API', async () => {
   assert.equal(B.isFirefox(), false);
   assert.equal(B.getExtensionHost(), chromeId);
   assert.equal(B.getBrowserLabel(), 'Chrome');
-  assert.equal(B.getCookieBrowserId(), 'chrome');
   assert.equal(B.supportsDirectoryPicker(), true);
   assert.equal(B.hasSidebarApi(), true);
 
@@ -155,19 +172,35 @@ test('browser-compat supports Chrome runtime and sidePanel API', async () => {
   assert.deepEqual({ ...sidePanelArgs }, { tabId: 7 });
 
   const site = Sites.resolveSiteInfo('https://example.com/post/1');
+  assert.equal(site.iconUrl, 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/example.svg');
+  assert.equal(site.bundledIconUrl, `chrome-extension://${chromeId}/icons/sites/generic.svg`);
   assert.equal(
     site.fallbackFaviconUrl,
     `chrome-extension://${chromeId}//_favicon/?pageUrl=${encodeURIComponent('https://example.com')}&size=64`
   );
+
+  const lanSite = Sites.resolveSiteInfo('http://192.168.1.10/video.mp4');
+  assert.equal(lanSite.iconUrl, `chrome-extension://${chromeId}/icons/sites/generic.svg`);
+  assert.equal(lanSite.fallbackFaviconUrl, `chrome-extension://${chromeId}/icons/sites/generic.svg`);
 });
 
 test('runtime scripts avoid direct chrome.* API calls outside browser-compat.js', () => {
-  const checkedFiles = [
-    'background/service-worker.js',
-    'content/media-detector.js',
-    'content/x-post-capture.js',
-    'ui/gallery.js',
-  ];
+  const dirs = ['background', 'content', 'shared', 'ui'];
+  const checkedFiles = [];
+  const walk = (dirPath) => {
+    for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      const full = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && entry.name.endsWith('.js')) {
+        const rel = path.relative(rootDir, full).replace(/\\/g, '/');
+        if (rel !== 'shared/browser-compat.js') checkedFiles.push(rel);
+      }
+    }
+  };
+  for (const d of dirs) walk(path.join(rootDir, d));
+  assert.ok(checkedFiles.length >= 25, `Expected >= 25 runtime JS files scanned, got ${checkedFiles.length}`);
+
   for (const rel of checkedFiles) {
     const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
     const matches = src.match(/\bchrome\./g) || [];

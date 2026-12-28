@@ -14,7 +14,10 @@ import hmac
 import json
 import mimetypes
 import os
+import re
+import stat
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -25,7 +28,50 @@ from pathlib import Path
 from typing import Any
 
 AMO_BASE = "https://addons.mozilla.org"
+AMO_ALLOWED_HOSTS = {"addons.mozilla.org", "addons.allizom.org"}
 ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+def is_trusted_amo_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme == "https" and (
+        host in AMO_ALLOWED_HOSTS
+        or host.endswith(".addons.mozilla.org")
+        or host.endswith(".addons.allizom.org")
+    )
+
+
+def assert_amo_url(url: str) -> None:
+    if not is_trusted_amo_url(url):
+        raise RuntimeError(f"Refusing to send AMO JWT to untrusted URL: {url}")
+
+
+class SafeAmoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allow_external_https_without_auth: bool = False):
+        super().__init__()
+        self.allow_external_https_without_auth = allow_external_https_without_auth
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        target = new_req.full_url
+        if is_trusted_amo_url(target):
+            return new_req
+        if self.allow_external_https_without_auth and urllib.parse.urlparse(target).scheme == "https":
+            for hdr_name in list(new_req.headers.keys()):
+                if hdr_name.lower() == "authorization":
+                    new_req.headers.pop(hdr_name, None)
+            for hdr_name in list(new_req.unredirected_hdrs.keys()):
+                if hdr_name.lower() == "authorization":
+                    new_req.unredirected_hdrs.pop(hdr_name, None)
+            return new_req
+        raise RuntimeError(f"Refusing redirect from AMO to untrusted URL: {target}")
+
+
+AMO_API_OPENER = urllib.request.build_opener(SafeAmoRedirectHandler(allow_external_https_without_auth=False))
+AMO_DOWNLOAD_OPENER = urllib.request.build_opener(SafeAmoRedirectHandler(allow_external_https_without_auth=True))
 
 
 def load_credentials(env_path: Path) -> tuple[str, str]:
@@ -33,13 +79,28 @@ def load_credentials(env_path: Path) -> tuple[str, str]:
     secret = os.environ.get("AMO_JWT_SECRET", "").strip()
 
     if (not issuer or not secret) and env_path.is_file():
+        try:
+            mode = stat.S_IMODE(env_path.stat().st_mode)
+            if mode & 0o077:
+                print(
+                    f"WARN: {env_path} permissions ({oct(mode)}) are broader than 0o600; run chmod 600.",
+                    file=sys.stderr,
+                )
+        except OSError:
+            pass
         for raw_line in env_path.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
-            if not line or line.startswith("#") or "=" not in line:
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
                 continue
             k, v = line.split("=", 1)
             k = k.strip()
-            v = v.strip().strip('"').strip("'")
+            v = v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+                v = v[1:-1]
             if k == "AMO_JWT_ISSUER" and not issuer:
                 issuer = v
             elif k == "AMO_JWT_SECRET" and not secret:
@@ -63,7 +124,7 @@ def make_jwt(issuer: str, secret: str) -> str:
                 "iss": issuer,
                 "jti": uuid.uuid4().hex,
                 "iat": now,
-                "exp": now + 300,
+                "exp": now + 120,
             },
             separators=(",", ":"),
         ).encode("utf-8")
@@ -71,6 +132,57 @@ def make_jwt(issuer: str, secret: str) -> str:
     signing_input = f"{header}.{payload}".encode("ascii")
     sig = b64url(hmac.new(secret.encode("utf-8"), signing_input, hashlib.sha256).digest())
     return f"{header}.{payload}.{sig}"
+
+
+IDEMPOTENT_METHODS = {"GET", "HEAD", "PUT", "DELETE"}
+
+
+def _parse_retry_after(headers: Any) -> float | None:
+    if not headers:
+        return None
+    raw = headers.get("Retry-After")
+    if not raw:
+        return None
+    try:
+        return max(0.0, min(30.0, float(raw.strip())))
+    except (ValueError, TypeError):
+        return None
+
+
+def _open_with_retry(
+    opener: urllib.request.OpenerDirector,
+    req: urllib.request.Request,
+    timeout: int,
+    auth_factory: Any = None,
+) -> tuple[int, Any]:
+    method = (req.get_method() or "GET").upper()
+    allow_net_retry = method in IDEMPOTENT_METHODS
+    last_err: Exception | None = None
+    for attempt in range(3):
+        if callable(auth_factory):
+            req.add_header("Authorization", f"JWT {auth_factory()}")
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return resp.status, (json.loads(raw) if raw else {})
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(raw) if raw else {}
+            except Exception:
+                parsed = {"raw": raw[:1000]}
+            if exc.code in (429, 500, 502, 503, 504) and allow_net_retry and attempt < 2:
+                wait_s = _parse_retry_after(exc.headers)
+                time.sleep(wait_s if wait_s is not None else 1.0 * (attempt + 1))
+                continue
+            return exc.code, parsed
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_err = exc
+            if not allow_net_retry:
+                return 0, {"error": f"Network error on non-idempotent {method}: {last_err}"}
+            if attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+    return 0, {"error": f"Network error after retries: {last_err}"}
 
 
 def api_json(
@@ -81,9 +193,9 @@ def api_json(
     body: dict[str, Any] | None = None,
     timeout: int = 30,
 ) -> tuple[int, Any]:
+    assert_amo_url(url)
     data = None
     headers = {
-        "Authorization": f"JWT {make_jwt(issuer, secret)}",
         "Accept": "application/json",
     }
     if body is not None:
@@ -91,17 +203,11 @@ def api_json(
         headers["Content-Type"] = "application/json; charset=utf-8"
 
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return resp.status, (json.loads(raw) if raw else {})
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", errors="replace")
-        try:
-            parsed = json.loads(raw) if raw else {}
-        except Exception:
-            parsed = {"raw": raw[:1000]}
-        return exc.code, parsed
+    return _open_with_retry(AMO_API_OPENER, req, timeout, auth_factory=lambda: make_jwt(issuer, secret))
+
+
+def _sanitize_header_param(val: str) -> str:
+    return re.sub(r'[\r\n"\\]+', "_", str(val or ""))
 
 
 def encode_multipart(
@@ -114,15 +220,18 @@ def encode_multipart(
     chunks: list[bytes] = []
 
     for name, value in fields.items():
+        safe_name = _sanitize_header_param(name)
         chunks.append(f"--{boundary}\r\n".encode("ascii"))
-        chunks.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"))
+        chunks.append(f'Content-Disposition: form-data; name="{safe_name}"\r\n\r\n'.encode("utf-8"))
         chunks.append(f"{value}\r\n".encode("utf-8"))
 
     ctype = content_type or mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
     file_bytes = file_path.read_bytes()
+    safe_field = _sanitize_header_param(file_field)
+    safe_filename = _sanitize_header_param(file_path.name)
     chunks.append(f"--{boundary}\r\n".encode("ascii"))
     chunks.append(
-        f'Content-Disposition: form-data; name="{file_field}"; filename="{file_path.name}"\r\n'.encode("utf-8")
+        f'Content-Disposition: form-data; name="{safe_field}"; filename="{safe_filename}"\r\n'.encode("utf-8")
     )
     chunks.append(f"Content-Type: {ctype}\r\n\r\n".encode("ascii"))
     chunks.append(file_bytes)
@@ -142,25 +251,15 @@ def api_multipart(
     timeout: int = 60,
     method: str = "POST",
 ) -> tuple[int, Any]:
+    assert_amo_url(url)
     data, mp_ct = encode_multipart(fields, file_field, file_path, content_type)
     headers = {
-        "Authorization": f"JWT {make_jwt(issuer, secret)}",
         "Accept": "application/json",
         "Content-Type": mp_ct,
         "Content-Length": str(len(data)),
     }
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return resp.status, (json.loads(raw) if raw else {})
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", errors="replace")
-        try:
-            parsed = json.loads(raw) if raw else {}
-        except Exception:
-            parsed = {"raw": raw[:1000]}
-        return exc.code, parsed
+    return _open_with_retry(AMO_API_OPENER, req, timeout, auth_factory=lambda: make_jwt(issuer, secret))
 
 
 def read_manifest_from_xpi(xpi_path: Path) -> tuple[str, str]:
@@ -168,21 +267,63 @@ def read_manifest_from_xpi(xpi_path: Path) -> tuple[str, str]:
         manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
     guid = str(manifest["browser_specific_settings"]["gecko"]["id"]).strip()
     version = str(manifest["version"]).strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:\.\d+)?", version):
+        raise RuntimeError(f"Invalid manifest version in XPI: {version!r}")
     return guid, version
 
 
+MAX_DOWNLOAD_XPI_BYTES = 50 * 1024 * 1024
+
+
 def download_signed_xpi(download_url: str, out_path: Path, issuer: str, secret: str) -> None:
+    assert_amo_url(download_url)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(
-        download_url,
-        headers={"Authorization": f"JWT {make_jwt(issuer, secret)}"},
-    )
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        out_path.write_bytes(resp.read())
-    with zipfile.ZipFile(out_path, "r") as zf:
-        names = set(zf.namelist())
-        if "META-INF/mozilla.rsa" not in names or "META-INF/mozilla.sf" not in names:
-            raise RuntimeError(f"Downloaded XPI lacks Mozilla signature entries: {out_path}")
+    last_err: Exception | None = None
+    for attempt in range(3):
+        req = urllib.request.Request(
+            download_url,
+            headers={"Authorization": f"JWT {make_jwt(issuer, secret)}"},
+        )
+        fd, tmp_name = tempfile.mkstemp(prefix=".xpi-", suffix=".tmp", dir=str(out_path.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            total = 0
+            with os.fdopen(fd, "wb") as tmp_f, AMO_DOWNLOAD_OPENER.open(req, timeout=60) as resp:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_DOWNLOAD_XPI_BYTES:
+                        raise RuntimeError(f"Downloaded XPI exceeds {MAX_DOWNLOAD_XPI_BYTES} byte limit")
+                    tmp_f.write(chunk)
+            with zipfile.ZipFile(tmp_path, "r") as zf:
+                names = set(zf.namelist())
+                if "META-INF/mozilla.rsa" not in names or "META-INF/mozilla.sf" not in names:
+                    raise RuntimeError(f"Downloaded XPI lacks Mozilla signature entries: {out_path}")
+            os.chmod(tmp_path, 0o644)
+            os.replace(tmp_path, out_path)
+            return
+        except urllib.error.HTTPError as exc:
+            tmp_path.unlink(missing_ok=True)
+            last_err = exc
+            if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
+                wait_s = _parse_retry_after(exc.headers)
+                time.sleep(wait_s if wait_s is not None else 1.0 * (attempt + 1))
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            tmp_path.unlink(missing_ok=True)
+            last_err = exc
+            if attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+                continue
+            raise
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+    if last_err is not None:
+        raise last_err
 
 
 def main() -> int:
@@ -213,6 +354,11 @@ def main() -> int:
         type=int,
         default=180,
         help="Seconds to poll review/signing status after creating the listed version",
+    )
+    parser.add_argument(
+        "--refresh-previews",
+        action="store_true",
+        help="Delete existing AMO screenshots and re-upload previews from metadata",
     )
     args = parser.parse_args()
 
@@ -342,11 +488,13 @@ def main() -> int:
         addon = patched_ic
         print(f"    Icon updated -> {addon.get('icon_url')}")
 
-    # 4. Upload previews/screenshots if none exist yet
+    # 4. Upload previews/screenshots before deleting old ones (avoids leaving listing empty on mid-upload failure)
     existing_previews = addon.get("previews") or []
-    if len(existing_previews) == 0 and meta.get("previews"):
+    previews_url = f"{addon_url}previews/"
+    should_upload_previews = (len(existing_previews) == 0 or args.refresh_previews) and bool(meta.get("previews"))
+    old_preview_ids = [p.get("id") for p in existing_previews if p.get("id")] if args.refresh_previews else []
+    if should_upload_previews:
         print(f"==> Uploading {len(meta['previews'])} screenshots...")
-        previews_url = f"{addon_url}previews/"
         for item in meta["previews"]:
             img_path = ROOT_DIR / item["path"]
             if not img_path.is_file():
@@ -377,6 +525,13 @@ def main() -> int:
                     print(f"ERROR: PATCH caption for preview {preview_id} failed (HTTP {code_cap}): {cap_resp}", file=sys.stderr)
                     return 1
             print(f"    Uploaded #{position}: {img_path.name} (id={preview_id})")
+        if old_preview_ids:
+            print(f"==> Deleting {len(old_preview_ids)} old screenshots...")
+            for old_id in old_preview_ids:
+                del_code, del_body = api_json("DELETE", f"{previews_url}{old_id}/", issuer, secret)
+                if del_code not in (200, 204, 404):
+                    print(f"ERROR: DELETE preview {old_id} failed (HTTP {del_code}): {del_body}", file=sys.stderr)
+                    return 1
     else:
         print(f"==> Skipping screenshot upload ({len(existing_previews)} previews already present)")
 
@@ -400,11 +555,11 @@ def main() -> int:
     upload_url = f"{AMO_BASE}/api/v5/addons/upload/{upload_uuid}/"
     print(f"    Upload UUID: {upload_uuid}; waiting for validation...")
 
-    deadline = time.time() + 180
+    deadline = time.monotonic() + 180
     while True:
         if upload.get("processed"):
             break
-        if time.time() >= deadline:
+        if time.monotonic() >= deadline:
             print(f"ERROR: Validation timed out for upload {upload_uuid}", file=sys.stderr)
             return 1
         time.sleep(3)
@@ -440,16 +595,18 @@ def main() -> int:
     print(f"    Version created: id={ver_id} version={created_ver.get('version')} channel={created_ver.get('channel')} file_status={file_status}")
 
     # 6. Poll for auto-approval or review status
-    poll_deadline = time.time() + max(0, args.poll_seconds)
-    while file_status != "public" and time.time() < poll_deadline:
+    poll_deadline = time.monotonic() + max(0, args.poll_seconds)
+    while file_status != "public" and time.monotonic() < poll_deadline:
         time.sleep(10)
         code_v, ver_now = api_json("GET", ver_url, issuer, secret)
-        if code_v == 200:
-            file_info = ver_now.get("file") or {}
-            file_status = file_info.get("status")
-            print(f"    Polling version {version}: file_status={file_status}")
-            if file_status in ("disabled", "rejected"):
-                break
+        if code_v != 200:
+            print(f"ERROR: Polling version {version} failed (HTTP {code_v}): {ver_now}", file=sys.stderr)
+            return 1
+        file_info = ver_now.get("file") or {}
+        file_status = file_info.get("status")
+        print(f"    Polling version {version}: file_status={file_status}")
+        if file_status in ("disabled", "rejected"):
+            break
 
     if file_status == "public" and file_info.get("url"):
         signed_out = ROOT_DIR / "dist" / "signed" / f"ibaixador-v{version}-listed.xpi"
@@ -471,6 +628,9 @@ def main() -> int:
             "url": final_addon.get("url"),
             "edit_url": final_addon.get("edit_url"),
         }, ensure_ascii=False, indent=2))
+    if file_status in ("disabled", "rejected"):
+        print(f"ERROR: AMO version {version} ended with status {file_status!r}", file=sys.stderr)
+        return 1
     return 0
 
 

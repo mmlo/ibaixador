@@ -19,7 +19,7 @@
   function parseDurationText(text) {
     if (!text || typeof text !== 'string') return 0;
     const trimmed = text.trim().toLowerCase();
-    if (!trimmed) return 0;
+    if (!trimmed || trimmed.length > 128) return 0;
 
     if (/^\d{1,2}(?::\d{2}){1,2}$/.test(trimmed)) {
       const parts = trimmed.split(':').map((n) => parseInt(n, 10));
@@ -32,7 +32,7 @@
 
     let totalSec = 0;
     let matched = false;
-    const re = /(\d+)\s*(horas?|hrs?|h|minutos?|mins?|m|segundos?|segs?|secs?|s)\b/gi;
+    const re = /\b(\d{1,6})\s*(horas?|hrs?|h|minutos?|mins?|m|segundos?|segs?|secs?|s)\b/gi;
     let m;
     while ((m = re.exec(trimmed)) !== null) {
       const val = parseInt(m[1], 10);
@@ -64,61 +64,35 @@
     return 0;
   }
 
-  function buildXvPresets(canonicalUrl, maxHeight) {
-    const hMax = Number(maxHeight) || 0;
-    const variants = [];
+  function buildXvPresets() {
+    return [];
+  }
 
-    if (hMax > 0) {
-      const heights = STANDARD_HEIGHTS.filter((h) => h <= hMax);
-      const list = heights.length ? heights : [hMax];
-      list.forEach((h, idx) => {
-        const w = Math.round((h * 16) / 9);
-        const prefix = h >= 2160 ? `${h}p 4K MP4` : h >= 1440 ? `${h}p 2K MP4` : `${h}p MP4`;
-        variants.push({
-          key: `h${h}`,
-          preset: `h${h}`,
-          url: canonicalUrl,
-          engine: 'yt-dlp',
-          height: h,
-          width: w,
-          audioOnly: false,
-          ext: 'mp4',
-          label: idx === 0 ? `${prefix} (Melhor)` : prefix,
-        });
-      });
-    } else {
-      variants.push(
-        {
-          key: 'best',
-          preset: 'best',
-          url: canonicalUrl,
-          engine: 'yt-dlp',
-          height: 0,
-          width: 0,
-          audioOnly: false,
-          ext: 'mp4',
-          label: 'Melhor qualidade (MP4)',
-        },
-        { key: 'h1080', preset: 'h1080', url: canonicalUrl, engine: 'yt-dlp', height: 1080, width: 1920, audioOnly: false, ext: 'mp4', label: '1080p MP4' },
-        { key: 'h720', preset: 'h720', url: canonicalUrl, engine: 'yt-dlp', height: 720, width: 1280, audioOnly: false, ext: 'mp4', label: '720p MP4' },
-        { key: 'h480', preset: 'h480', url: canonicalUrl, engine: 'yt-dlp', height: 480, width: 854, audioOnly: false, ext: 'mp4', label: '480p MP4' },
-        { key: 'h360', preset: 'h360', url: canonicalUrl, engine: 'yt-dlp', height: 360, width: 640, audioOnly: false, ext: 'mp4', label: '360p MP4' }
-      );
+  function extractInlinePlayerStreams() {
+    const out = { highUrl: '', lowUrl: '', hlsUrl: '' };
+    const scripts = document.querySelectorAll?.('script:not([src])') || [];
+    const unesc = (s) => String(s || '').replace(/\\\//g, '/').trim();
+    for (const sc of scripts) {
+      const txt = sc.textContent || '';
+      if (!txt || txt.length > 250_000) continue;
+      if (!txt.includes('html5player.setVideo')) continue;
+      const mHigh = txt.match(/setVideoUrlHigh\s*\(\s*['"]([^'"]+)['"]\s*\)/);
+      if (mHigh) {
+        const u = unesc(mHigh[1]);
+        if (/^https?:\/\//i.test(u)) out.highUrl = u;
+      }
+      const mLow = txt.match(/setVideoUrlLow\s*\(\s*['"]([^'"]+)['"]\s*\)/);
+      if (mLow) {
+        const u = unesc(mLow[1]);
+        if (/^https?:\/\//i.test(u)) out.lowUrl = u;
+      }
+      const mHls = txt.match(/setVideoHLS\s*\(\s*['"]([^'"]+)['"]\s*\)/);
+      if (mHls) {
+        const u = unesc(mHls[1]);
+        if (/^https?:\/\//i.test(u)) out.hlsUrl = u;
+      }
     }
-
-    variants.push({
-      key: 'audio-mp3',
-      preset: 'audio-mp3',
-      url: canonicalUrl,
-      engine: 'yt-dlp',
-      height: 0,
-      width: 0,
-      audioOnly: true,
-      ext: 'mp3',
-      label: 'Áudio MP3',
-    });
-
-    return variants;
+    return out;
   }
 
   function extractThumbFromImg(img, baseUrl) {
@@ -167,21 +141,60 @@
     const thumbExt = U.getExtensionFromUrlOrMime(thumbUrl) || 'jpg';
     const thumbFilename = U.sanitizeFilename(`${safeTitle}_${videoId}_thumb.${thumbExt}`, thumbExt);
 
+    const directUrl = String(raw.directUrl || '');
+    const hlsUrl = String(raw.hlsUrl || '');
+    const preferHlsPrimary = Boolean(hlsUrl && maxHeight >= 720);
+    const variants = [];
+    if (preferHlsPrimary) {
+      variants.push({
+        url: hlsUrl,
+        label: U.formatDimensions(videoWidth, maxHeight)
+          ? `${U.formatDimensions(videoWidth, maxHeight)} · HLS`
+          : `${maxHeight}p HLS`,
+        width: videoWidth,
+        height: maxHeight,
+        mimeType: 'application/vnd.apple.mpegurl',
+        ext: 'mp4',
+      });
+    }
+    if (directUrl) {
+      variants.push({
+        url: directUrl,
+        label: '480p MP4',
+        width: 854,
+        height: 480,
+        mimeType: 'video/mp4',
+        ext: 'mp4',
+      });
+    }
+    if (raw.lowUrl && raw.lowUrl !== directUrl) {
+      variants.push({
+        url: String(raw.lowUrl),
+        label: '360p MP4',
+        width: 640,
+        height: 360,
+        mimeType: 'video/mp4',
+        ext: 'mp4',
+      });
+    }
+    const primaryUrl = preferHlsPrimary ? hlsUrl : (directUrl || hlsUrl || canonicalUrl);
+    const hasDirect = Boolean(directUrl || hlsUrl);
+
     const videoItem = {
       id: `xv:video:${videoId}`,
       kind: 'video',
-      engine: 'yt-dlp',
+      engine: hlsUrl ? 'mse' : (hasDirect ? '' : 'mse'),
       isPrimaryVideo: Boolean(raw.isPrimaryVideo),
-      url: canonicalUrl,
+      url: primaryUrl,
       previewUrl: thumbUrl,
       posterUrl: thumbUrl,
-      hlsUrl: '',
-      mimeType: 'video/mp4',
-      ext: 'mp4',
+      hlsUrl,
+      mimeType: primaryUrl === hlsUrl && hlsUrl ? 'application/vnd.apple.mpegurl' : 'video/mp4',
+      ext: primaryUrl === hlsUrl ? 'm3u8' : (directUrl ? 'mp4' : 'mp4'),
       width: videoWidth,
       height: maxHeight,
       durationMs,
-      variants: buildXvPresets(canonicalUrl, maxHeight),
+      variants,
       source: raw.source || 'xvideos-card',
       site: 'xvideos.com',
       author,
@@ -275,7 +288,7 @@
       ]);
 
       const ogDurSec = Number(document.querySelector('meta[property="og:duration"]')?.getAttribute('content') || 0);
-      const spanDurMs = parseDurationText(extractDomText(['h2.page-title .duration', '.duration']));
+      const spanDurMs = parseDurationText(extractDomText(['h2.page-title .duration', 'h1.page-title .duration', '.video-metadata .duration']));
       const playerVid = document.querySelector('#html5video video, video');
       const vidDurMs =
         playerVid && Number.isFinite(playerVid.duration) && playerVid.duration > 0
@@ -283,7 +296,7 @@
           : 0;
       const durationMs = ogDurSec > 0 ? Math.round(ogDurSec * 1000) : (spanDurMs || vidDurMs);
 
-      const hdText = extractDomText(['h2.page-title .video-hd-mark', '.video-hd-mark']);
+      const hdText = extractDomText(['h2.page-title .video-hd-mark', 'h1.page-title .video-hd-mark', '.video-metadata .video-hd-mark']);
       const maxHeight = parseHdMark(hdText);
 
       const ogImageRaw = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
@@ -295,6 +308,7 @@
       seenVideoIds.add(activeVideoId);
       if (thumbUrl) seenThumbUrls.add(U.normalizeUrlKey(thumbUrl));
 
+      const streams = extractInlinePlayerStreams();
       items.push(
         ...buildItemsForVideo(
           {
@@ -308,6 +322,9 @@
             thumbUrl,
             thumbWidth: playerThumb.width,
             thumbHeight: playerThumb.height,
+            directUrl: streams.highUrl || streams.lowUrl,
+            lowUrl: streams.highUrl ? streams.lowUrl : '',
+            hlsUrl: streams.hlsUrl,
             source: 'xvideos-watch',
           },
           getOrder

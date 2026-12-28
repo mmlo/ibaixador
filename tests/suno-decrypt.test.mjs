@@ -65,8 +65,11 @@ test('normalizeSunoClipId and protected URL detection', () => {
   assert.equal(normalizeSunoClipId(null), '');
 
   assert.equal(isProtectedSunoAudioUrl(`https://studio-api.prod.suno.com/api/forbidden`), true);
+  assert.equal(isProtectedSunoAudioUrl(`https://evilsuno.com/api/forbidden`), false);
   assert.equal(isProtectedSunoAudioUrl(`https://d2lwuy8qc234o3.cloudfront.net/1/clip/${CLIP_ID}.m4a`), true);
   assert.equal(isProtectedSunoAudioUrl(`https://cdn1.suno.ai/${CLIP_ID}.mp3`), true);
+  assert.equal(isProtectedSunoAudioUrl(`https://cdn-o.suno.com/${CLIP_ID}.m4a`), true);
+  assert.equal(isProtectedSunoAudioUrl(`https://cdn-o.suno.ai/${CLIP_ID}.m4a`), true);
   assert.equal(isProtectedSunoAudioUrl('https://example.com/track.mp3'), false);
   assert.equal(isProtectedSunoAudioUrl('blob:https://suno.com/abc'), false);
 });
@@ -109,4 +112,23 @@ test('bytesToDataUrl serializes with the requested mime type', () => {
   const dataUrl = bytesToDataUrl(bytes, 'audio/mp4');
   assert.ok(dataUrl.startsWith('data:audio/mp4;base64,'));
   assert.deepEqual(Buffer.from(dataUrl.split(',')[1], 'base64'), Buffer.from(bytes));
+});
+
+test('Phase 3: isKnownAudioFormat rejects random 0xFFE0 ciphertext and validates 2-frame MP3', () => {
+  // Random encrypted blob accidentally starting with 0xFF 0xFB (1 in 2048 false positive previously)
+  const fakeCipher = new Uint8Array(1024).fill(0x5a);
+  fakeCipher[0] = 0xff;
+  fakeCipher[1] = 0xfb;
+  fakeCipher[2] = 0x90;
+  fakeCipher[3] = 0x00;
+  assert.equal(isKnownAudioFormat(fakeCipher, 'mp3'), false);
+  assert.equal(isKnownAudioFormat(fakeCipher, 'm4a'), false);
+
+  // Genuine 2-frame MPEG1 Layer III 128kbps 44100Hz (frameLen = 417 bytes)
+  const validMp3 = new Uint8Array(417 * 2);
+  validMp3[0] = 0xff; validMp3[1] = 0xfb; validMp3[2] = 0x90; validMp3[3] = 0x00;
+  validMp3[417] = 0xff; validMp3[418] = 0xfb; validMp3[419] = 0x90; validMp3[420] = 0x00;
+  assert.equal(isKnownAudioFormat(validMp3, 'mp3'), true);
+  // Still rejected when file hint explicitly demands M4A container
+  assert.equal(isKnownAudioFormat(validMp3, 'm4a'), false);
 });

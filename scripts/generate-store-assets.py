@@ -7,16 +7,33 @@ English (en) and Portuguese (pt_BR), using X.com as the showcase example.
 
 import base64
 import os
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from PIL import Image
 
-ROOT = Path("/home/mmlo/dev/chrome/download-video")
+ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "store-assets"
-import tempfile
-SCRATCH_HTML = Path(tempfile.gettempdir()) / "ibaixador_cws_render.html"
-ICON_B64 = base64.b64encode((ROOT / "icons/icon128.png").read_bytes()).decode("ascii")
-CHROME_BIN = "/opt/google/chrome/chrome"
+_ICON_B64_CACHE: str | None = None
+
+
+def get_icon_b64() -> str:
+    global _ICON_B64_CACHE
+    if _ICON_B64_CACHE is None:
+        _ICON_B64_CACHE = base64.b64encode((ROOT / "icons/icon128.png").read_bytes()).decode("ascii")
+    return _ICON_B64_CACHE
+
+
+def find_chrome_bin() -> str:
+    for cand in ("google-chrome", "chromium", "chromium-browser"):
+        found = shutil.which(cand)
+        if found:
+            return found
+    fallback = Path("/opt/google/chrome/chrome")
+    if fallback.is_file():
+        return str(fallback)
+    raise RuntimeError("No Chrome/Chromium binary found in PATH or /opt/google/chrome/chrome")
 
 
 def svg_art(kind: str) -> str:
@@ -409,7 +426,7 @@ def build_screen_1(lang: str) -> str:
     <div class="canvas">
       <div class="header-strip">
         <div class="hero-tag">
-          <img src="data:image/png;base64,{ICON_B64}" />
+          <img src="data:image/png;base64,{get_icon_b64()}" />
           <div>
             <div class="hero-title">{t["headline"]}</div>
             <div class="hero-sub">{t["sub"]}</div>
@@ -441,7 +458,7 @@ def build_screen_1(lang: str) -> str:
       <div class="mv-win">
         <div class="mv-topbar">
           <div class="mv-brand">
-            <img src="data:image/png;base64,{ICON_B64}" />
+            <img src="data:image/png;base64,{get_icon_b64()}" />
             <div>
               <div class="mv-brand-t">iBaixador</div>
               <div class="mv-brand-s">{t["source"]}</div>
@@ -602,7 +619,7 @@ def build_screen_2(lang: str) -> str:
     <div class="canvas">
       <div class="header-strip">
         <div class="hero-tag">
-          <img src="data:image/png;base64,{ICON_B64}" />
+          <img src="data:image/png;base64,{get_icon_b64()}" />
           <div>
             <div class="hero-title">{t["headline"]}</div>
             <div class="hero-sub">{t["sub"]}</div>
@@ -776,7 +793,7 @@ def build_screen_3(lang: str) -> str:
     <div class="canvas">
       <div class="header-strip">
         <div class="hero-tag">
-          <img src="data:image/png;base64,{ICON_B64}" />
+          <img src="data:image/png;base64,{get_icon_b64()}" />
           <div>
             <div class="hero-title">{t["headline"]}</div>
             <div class="hero-sub">{t["sub"]}</div>
@@ -960,7 +977,7 @@ def build_screen_4(lang: str) -> str:
     <div class="canvas">
       <div class="header-strip">
         <div class="hero-tag">
-          <img src="data:image/png;base64,{ICON_B64}" />
+          <img src="data:image/png;base64,{get_icon_b64()}" />
           <div>
             <div class="hero-title">{t["headline"]}</div>
             <div class="hero-sub">{t["sub"]}</div>
@@ -972,7 +989,7 @@ def build_screen_4(lang: str) -> str:
       <div class="fav-win">
         <div class="mv-topbar">
           <div style="display:flex;align-items:center;gap:10px;">
-            <img src="data:image/png;base64,{ICON_B64}" style="width:26px;height:26px;border-radius:6px;" />
+            <img src="data:image/png;base64,{get_icon_b64()}" style="width:26px;height:26px;border-radius:6px;" />
             <span style="font-weight:800;font-size:15px;">iBaixador</span>
           </div>
           <div class="mv-views">
@@ -1262,7 +1279,7 @@ def build_screen_5(lang: str) -> str:
     <div class="canvas">
       <div class="header-strip">
         <div class="hero-tag">
-          <img src="data:image/png;base64,{ICON_B64}" />
+          <img src="data:image/png;base64,{get_icon_b64()}" />
           <div>
             <div class="hero-title">{t["headline"]}</div>
             <div class="hero-sub">{t["sub"]}</div>
@@ -1274,7 +1291,7 @@ def build_screen_5(lang: str) -> str:
       <div class="shell">
         <div class="mv-topbar">
           <div style="display:flex;align-items:center;gap:10px;">
-            <img src="data:image/png;base64,{ICON_B64}" style="width:26px;height:26px;border-radius:6px;" />
+            <img src="data:image/png;base64,{get_icon_b64()}" style="width:26px;height:26px;border-radius:6px;" />
             <span style="font-weight:800;font-size:15px;">iBaixador</span>
           </div>
           <div class="mv-segs">
@@ -1403,7 +1420,7 @@ def build_promo(lang: str) -> str:
     </style></head><body>
     <div class="wrap">
       <div class="top">
-        <img src="data:image/png;base64,{ICON_B64}" />
+        <img src="data:image/png;base64,{get_icon_b64()}" />
         <div>
           <div class="name">iBaixador</div>
           <div class="sub">{sub}</div>
@@ -1417,26 +1434,31 @@ def build_promo(lang: str) -> str:
 
 
 def render_png(html: str, out_path: Path, width: int, height: int) -> None:
-    SCRATCH_HTML.write_text(html, encoding="utf-8")
-    tmp_raw = out_path.with_suffix(".raw.png")
-    cmd = [
-        CHROME_BIN,
-        "--headless=new",
-        "--disable-gpu",
-        "--no-sandbox",
-        "--hide-scrollbars",
-        "--force-device-scale-factor=1",
-        f"--window-size={width},{height}",
-        f"--screenshot={tmp_raw}",
-        f"file://{SCRATCH_HTML}",
-    ]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    with Image.open(tmp_raw) as im:
-        rgb = im.convert("RGB")
-        if rgb.size != (width, height):
-            rgb = rgb.resize((width, height), Image.Resampling.LANCZOS)
-        rgb.save(out_path, "PNG", optimize=True)
-    tmp_raw.unlink(missing_ok=True)
+    chrome_bin = find_chrome_bin()
+    with tempfile.TemporaryDirectory(prefix="ibx_cws_") as tmp_dir:
+        scratch_html = Path(tmp_dir) / "render.html"
+        tmp_raw = Path(tmp_dir) / "raw.png"
+        scratch_html.write_text(html, encoding="utf-8")
+        cmd = [
+            chrome_bin,
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--force-device-scale-factor=1",
+            f"--window-size={width},{height}",
+            f"--screenshot={tmp_raw}",
+            f"file://{scratch_html}",
+        ]
+        if os.environ.get("IBX_CHROME_NO_SANDBOX") == "1":
+            cmd.insert(1, "--no-sandbox")
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=60)
+        if proc.returncode != 0:
+            raise RuntimeError(f"Headless browser render failed ({proc.returncode}): {proc.stderr.strip()}")
+        with Image.open(tmp_raw) as im:
+            rgb = im.convert("RGB")
+            if rgb.size != (width, height):
+                rgb = rgb.resize((width, height), Image.Resampling.LANCZOS)
+            rgb.save(out_path, "PNG", optimize=True)
 
 
 def main() -> None:

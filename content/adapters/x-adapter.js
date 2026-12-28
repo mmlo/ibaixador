@@ -16,8 +16,8 @@
     const link = directLink || (article ? article.querySelector('a[href*="/status/"]') : null);
 
     if (link) {
-      const href = link.getAttribute('href') || '';
-      const m = href.match(/(?:https?:\/\/(?:x|twitter)\.com)?\/([^/]+)\/status\/(\d+)/i);
+      const href = (link.getAttribute('href') || '').trim();
+      const m = href.match(/^(?:https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com)?\/([^/?#]+)\/status\/(\d+)/i);
       if (m) {
         out.author = m[1] !== 'i' ? m[1] : '';
         out.postId = m[2];
@@ -27,7 +27,11 @@
 
     if (!out.author && typeof location !== 'undefined') {
       const pathMatch = location.pathname.match(/^\/([A-Za-z0-9_]{1,30})(?:\/|$)/);
-      const reserved = new Set(['home', 'explore', 'notifications', 'messages', 'i', 'search', 'compose', 'settings', 'bookmarks']);
+      const reserved = new Set([
+        'home', 'explore', 'notifications', 'messages', 'i', 'search', 'compose',
+        'settings', 'bookmarks', 'lists', 'communities', 'jobs', 'grok', 'tos',
+        'privacy', 'login', 'signup', 'intent', 'hashtag', 'logout',
+      ]);
       if (pathMatch && !reserved.has(pathMatch[1].toLowerCase())) {
         out.author = pathMatch[1];
       }
@@ -64,8 +68,9 @@
 
     const site = 'x.com';
     const author = raw.author || '';
-    const postId = raw.postId || '';
-    const postUrl = postId ? `https://x.com/${author || 'i'}/status/${postId}` : raw.expandedUrl || '';
+    const postId = String(raw.postId || '').replace(/\D+/g, '');
+    const safeExpanded = U.isSafeHttpUrl(raw.expandedUrl) ? raw.expandedUrl : '';
+    const postUrl = postId ? `https://x.com/${author || 'i'}/status/${postId}` : safeExpanded;
     const caption = raw.caption || '';
     const xType = raw.xType || 'photo';
 
@@ -311,9 +316,16 @@
       // Auxiliary images (profile avatars, header banners, card thumbs)
       if (U.isXAuxiliaryImageUrl(src)) {
         const isBanner = src.includes('/profile_banners/');
-        const highRes = isBanner
-          ? src.replace(/\/\d+x\d+$/, '/1500x500')
-          : U.upgradeXAvatarUrl(src);
+        let highRes = U.upgradeXAvatarUrl(src);
+        if (isBanner) {
+          const parsedBanner = U.safeParseUrl(src);
+          if (parsedBanner) {
+            parsedBanner.pathname = parsedBanner.pathname.replace(/\/\d+x\d+$/, '/1500x500');
+            highRes = parsedBanner.href;
+          } else {
+            highRes = src.replace(/\/\d+x\d+(?=[?#]|$)/, '/1500x500');
+          }
+        }
         const ext = U.getExtensionFromUrlOrMime(highRes) || 'jpg';
         const dims = U.parseDimensionsFromUrl(highRes);
         items.push({
@@ -419,9 +431,14 @@
       }
     }
 
-    // 3. Performance resource entries (catches SSR-loaded photos and progressive MP4s)
+    // 3. Performance resource entries (catches SSR-loaded photos and progressive MP4s; skipped on /status/<id> so previous tweets don't leak in)
     try {
-      const entries = performance.getEntriesByType('resource');
+      const onStatusRoute = typeof location !== 'undefined' && /\/status\/\d+/i.test(location.pathname || '');
+      const routeCutoff = Number(globalThis.__IBX_ROUTE_RESET_PERF_TIME__) || 0;
+      const rawEntries = onStatusRoute ? [] : (performance.getEntriesByType('resource') || []);
+      const entries = routeCutoff > 0
+        ? rawEntries.filter((e) => !Number.isFinite(e?.startTime) || e.startTime >= routeCutoff - 50)
+        : rawEntries;
       for (const entry of entries) {
         const url = entry.name;
         if (!url || U.isIgnoredMediaUrl(url)) continue;

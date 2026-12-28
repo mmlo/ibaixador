@@ -37,12 +37,15 @@
     const statusLinks = Array.from(article.querySelectorAll('a[href*="/status/"]'));
     for (const link of statusLinks) {
       const href = link.getAttribute('href') || '';
-      const m = href.match(/(?:https?:\/\/(?:x|twitter)\.com)?\/([^/]+)\/status\/(\d+)/i);
+      const m = href.match(/^(?:https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com)?\/([^/]+)\/status\/(\d+)/i);
       if (m) {
-        out.author = m[1] !== 'i' ? m[1] : '';
-        out.postId = m[2];
-        out.postUrl = `https://x.com/${m[1]}/status/${m[2]}`;
-        break;
+        const candidateUrl = `https://x.com/${m[1]}/status/${m[2]}`;
+        if (U.isSafeHttpUrl(candidateUrl)) {
+          out.author = m[1] !== 'i' ? m[1] : '';
+          out.postId = m[2];
+          out.postUrl = candidateUrl;
+          break;
+        }
       }
     }
 
@@ -135,6 +138,7 @@
     });
 
     btn.addEventListener('click', (e) => {
+      if (!e.isTrusted) return;
       e.preventDefault();
       e.stopPropagation();
       handleCaptureClick(article, btn);
@@ -213,7 +217,9 @@
 
   function hideOccludingElements(article, liveRect, hiddenSet, restoredStyles) {
     let hidAny = false;
-    const candidates = document.querySelectorAll('header, nav, [role="banner"], [role="tablist"], main div, main section');
+    const candidates = document.querySelectorAll(
+      'header, nav, [role="banner"], [role="tablist"], [style*="sticky"], [style*="fixed"], [data-testid="primaryColumn"] > div > div'
+    );
     for (const el of candidates) {
       if (hiddenSet.has(el) || article.contains(el) || el.contains(article)) continue;
       const st = getComputedStyle(el);
@@ -240,7 +246,7 @@
             // Walk up to highest non-article-containing sticky/fixed/header/tablist ancestor
             let target = hit;
             let cur = hit;
-            while (cur && cur !== document.body && !cur.contains(article)) {
+            while (cur && cur !== document.body && cur !== document.documentElement && !cur.contains(article)) {
               const st = getComputedStyle(cur);
               const role = cur.getAttribute?.('role') || '';
               if (
@@ -275,6 +281,7 @@
     const restoredStyles = [];
     const hiddenSet = new Set();
     const origScrollY = window.scrollY;
+    const startHref = location.href;
 
     try {
       if (previewHost) hideElementForCapture(previewHost, hiddenSet, restoredStyles);
@@ -282,18 +289,28 @@
         hideElementForCapture(btn, hiddenSet, restoredStyles);
       }
 
-      const bgColor = getComputedStyle(document.body).backgroundColor || '#000000';
+      const rawBg = (getComputedStyle(document.body).backgroundColor || '').trim();
+      const bgColor = !rawBg || rawBg === 'transparent' || rawBg === 'rgba(0, 0, 0, 0)' ? '#000000' : rawBg;
       const initialRect = article.getBoundingClientRect();
-      const docTop = initialRect.top + origScrollY;
       const artWidth = Math.max(1, Math.ceil(initialRect.width));
       const artHeight = Math.max(1, Math.ceil(initialRect.height));
       const dpr = window.devicePixelRatio || 1;
       const pad = 10;
+      const MAX_CANVAS_HEIGHT = 16384;
+      const MAX_CANVAS_AREA = 64_000_000;
+      const rawCanvasW = Math.round((artWidth + pad * 2) * dpr);
+      const rawCanvasH = Math.round((artHeight + pad * 2) * dpr);
+      const areaScale = rawCanvasW * rawCanvasH > MAX_CANVAS_AREA
+        ? Math.sqrt(MAX_CANVAS_AREA / (rawCanvasW * rawCanvasH))
+        : 1;
+      const heightScale = rawCanvasH > MAX_CANVAS_HEIGHT ? (MAX_CANVAS_HEIGHT / rawCanvasH) : 1;
+      const canvasScale = Math.min(1, heightScale, areaScale);
 
       const canvas = document.createElement('canvas');
-      canvas.width = Math.round((artWidth + pad * 2) * dpr);
-      canvas.height = Math.round((artHeight + pad * 2) * dpr);
+      canvas.width = Math.max(1, Math.round(rawCanvasW * canvasScale));
+      canvas.height = Math.max(1, Math.round(rawCanvasH * canvasScale));
       const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Contexto gráfico 2D indisponível para capturar o post.');
       ctx.fillStyle = bgColor;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -302,11 +319,20 @@
       let lastCaptureTime = 0;
 
       while (captured < artHeight - 1 && sliceIndex < 12) {
-        const topMargin = sliceIndex === 0 && artHeight <= window.innerHeight - 140 ? 128 : 12;
-        const targetScroll = Math.max(0, Math.round(docTop + captured - topMargin));
+        if (!article.isConnected) {
+          throw new Error('Post removido da página durante a captura.');
+        }
+        const curRect = article.getBoundingClientRect();
+        const curDocTop = curRect.top + window.scrollY;
+        const viewportH = Math.max(1, document.documentElement?.clientHeight || window.innerHeight || 1);
+        const topMargin = sliceIndex === 0 && artHeight <= viewportH - 140 ? 128 : 12;
+        const targetScroll = Math.max(0, Math.round(curDocTop + captured - topMargin));
         window.scrollTo({ top: targetScroll, behavior: 'instant' });
         await waitFrames();
 
+        if (!article.isConnected) {
+          throw new Error('Post removido da página durante a captura.');
+        }
         let live = article.getBoundingClientRect();
         if (hideOccludingElements(article, live, hiddenSet, restoredStyles)) {
           await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 45)));
@@ -318,8 +344,10 @@
           await new Promise((r) => setTimeout(r, 560 - elapsed));
         }
 
+        const liveViewportW = Math.max(1, document.documentElement?.clientWidth || window.innerWidth || 1);
+        const liveViewportH = Math.max(1, document.documentElement?.clientHeight || window.innerHeight || 1);
         const visTop = Math.max(0, live.top);
-        const visBottom = Math.min(window.innerHeight, live.bottom);
+        const visBottom = Math.min(liveViewportH, live.bottom);
         const bandStart = Math.max(0, Math.round(visTop - live.top));
         const bandEnd = Math.min(artHeight, Math.round(visBottom - live.top));
         const drawStart = Math.max(captured, bandStart);
@@ -335,11 +363,13 @@
         }
 
         const img = await loadImageFromDataUrl(shot.dataUrl);
+        const imgScaleX = img.width > 0 ? img.width / liveViewportW : dpr;
+        const imgScaleY = img.height > 0 ? img.height / liveViewportH : dpr;
         const sliceH = bandEnd - drawStart;
-        const srcX = Math.max(0, Math.round(live.left * dpr));
-        const srcY = Math.max(0, Math.round((live.top + drawStart) * dpr));
-        const srcW = Math.min(img.width - srcX, Math.round(artWidth * dpr));
-        const srcH = Math.min(img.height - srcY, Math.round(sliceH * dpr));
+        const srcX = Math.max(0, Math.round(live.left * imgScaleX));
+        const srcY = Math.max(0, Math.round((live.top + drawStart) * imgScaleY));
+        const srcW = Math.min(img.width - srcX, Math.round(artWidth * imgScaleX));
+        const srcH = Math.min(img.height - srcY, Math.round(sliceH * imgScaleY));
 
         if (srcW > 0 && srcH > 0) {
           ctx.drawImage(
@@ -348,10 +378,10 @@
             srcY,
             srcW,
             srcH,
-            Math.round(pad * dpr),
-            Math.round((pad + drawStart) * dpr),
-            srcW,
-            srcH
+            Math.round(pad * dpr * canvasScale),
+            Math.round((pad + drawStart) * dpr * canvasScale),
+            Math.max(1, Math.round(artWidth * dpr * canvasScale)),
+            Math.max(1, Math.round(sliceH * dpr * canvasScale))
           );
         }
 
@@ -359,8 +389,36 @@
         sliceIndex++;
       }
 
+      let finalCanvas = canvas;
+      let finalCssHeight = artHeight + pad * 2;
+      if (captured > 0 && captured < artHeight - 1) {
+        const croppedH = Math.max(1, Math.min(canvas.height, Math.round((captured + pad * 2) * dpr * canvasScale)));
+        if (croppedH < canvas.height) {
+          const cropped = document.createElement('canvas');
+          cropped.width = canvas.width;
+          cropped.height = croppedH;
+          const cctx = cropped.getContext('2d');
+          cctx.drawImage(canvas, 0, 0, canvas.width, croppedH, 0, 0, canvas.width, croppedH);
+          finalCanvas = cropped;
+          finalCssHeight = captured + pad * 2;
+        }
+      }
+
       const meta = extractArticleMeta(article);
-      const pngDataUrl = canvas.toDataURL('image/png');
+      const pngDataUrl = finalCanvas.toDataURL('image/png');
+      let thumbDataUrl = '';
+      try {
+        const maxThumbDim = 360;
+        const scale = Math.min(1, maxThumbDim / Math.max(1, finalCanvas.width, finalCanvas.height));
+        const tc = document.createElement('canvas');
+        tc.width = Math.max(1, Math.round(finalCanvas.width * scale));
+        tc.height = Math.max(1, Math.round(finalCanvas.height * scale));
+        const tctx = tc.getContext('2d');
+        tctx.drawImage(finalCanvas, 0, 0, tc.width, tc.height);
+        thumbDataUrl = tc.toDataURL('image/jpeg', 0.8);
+      } catch {
+        thumbDataUrl = '';
+      }
       const filename = U.sanitizeFilename(
         `post_${U.sanitizeSegment(meta.author || 'x')}_${meta.postId || Date.now()}.png`,
         'png'
@@ -370,8 +428,9 @@
         id: `x:post-capture:${meta.postId || Date.now()}`,
         kind: 'post-capture',
         pngDataUrl,
+        thumbDataUrl,
         width: artWidth + pad * 2,
-        height: artHeight + pad * 2,
+        height: finalCssHeight,
         author: meta.author,
         authorName: meta.authorName,
         postId: meta.postId,
@@ -387,15 +446,32 @@
 
       return captureRecord;
     } finally {
-      window.scrollTo({ top: origScrollY, behavior: 'instant' });
+      if (location.href === startHref) {
+        window.scrollTo({ top: origScrollY, behavior: 'instant' });
+      }
       restoreHiddenElements(restoredStyles);
       isCapturing = false;
     }
   }
 
   async function dataUrlToBlob(dataUrl) {
-    const res = await fetch(dataUrl);
-    return await res.blob();
+    if (globalThis.IBaixadorBrowser?.dataUrlToBlob) {
+      return globalThis.IBaixadorBrowser.dataUrlToBlob(dataUrl);
+    }
+    const raw = String(dataUrl || '');
+    const commaIdx = raw.indexOf(',');
+    if (!/^data:/i.test(raw) || commaIdx < 5) throw new Error('Dados inválidos.');
+    const headerParts = raw.slice(5, commaIdx).split(';');
+    const body = raw.slice(commaIdx + 1);
+    const mimeType = (headerParts[0] || 'application/octet-stream').trim() || 'application/octet-stream';
+    const isBase64 = headerParts.slice(1).some((p) => p.trim().toLowerCase() === 'base64');
+    if (isBase64) {
+      const binary = atob(body);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new Blob([bytes], { type: mimeType });
+    }
+    return new Blob([new TextEncoder().encode(decodeURIComponent(body))], { type: mimeType });
   }
 
   function closePreviewCard() {
@@ -413,7 +489,7 @@
     previewHost.id = 'ibaixador-capture-preview-host';
     previewHost.style.cssText = 'position:fixed;bottom:24px;right:20px;z-index:2147483645;display:block;';
 
-    const shadow = previewHost.attachShadow({ mode: 'open' });
+    const shadow = previewHost.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
     style.textContent = `
       :host { all: initial; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -499,7 +575,10 @@
     closeBtn.className = 'close';
     closeBtn.type = 'button';
     closeBtn.textContent = '×';
-    closeBtn.addEventListener('click', closePreviewCard);
+    closeBtn.addEventListener('click', (e) => {
+      if (!e.isTrusted) return;
+      closePreviewCard();
+    });
     head.append(title, closeBtn);
 
     const wrap = document.createElement('div');
@@ -521,7 +600,8 @@
     dlBtn.type = 'button';
     dlBtn.textContent = initialStatus ? 'Baixado ✓' : 'Baixar PNG';
     if (initialStatus) dlBtn.classList.add('done');
-    dlBtn.addEventListener('click', async () => {
+    dlBtn.addEventListener('click', async (e) => {
+      if (!e.isTrusted) return;
       dlBtn.disabled = true;
       const res = await triggerCaptureDownload(captureRecord);
       dlBtn.disabled = false;
@@ -538,14 +618,24 @@
     copyBtn.className = 'btn';
     copyBtn.type = 'button';
     copyBtn.textContent = 'Copiar';
-    copyBtn.addEventListener('click', async () => {
+    copyBtn.addEventListener('click', async (e) => {
+      if (!e.isTrusted) return;
       try {
         const blob = await dataUrlToBlob(captureRecord.pngDataUrl);
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
         copyBtn.textContent = 'Copiado ✓';
         statusEl.textContent = 'Imagem copiada para a área de transferência.';
       } catch {
-        statusEl.textContent = 'Falha ao copiar imagem (clique na página primeiro).';
+        const bgCopy = await safeSend({
+          type: 'COPY_IMAGE_DATA_URL',
+          dataUrl: captureRecord.pngDataUrl,
+        });
+        if (bgCopy?.ok) {
+          copyBtn.textContent = 'Copiado ✓';
+          statusEl.textContent = 'Imagem copiada para a área de transferência.';
+        } else {
+          statusEl.textContent = 'Falha ao copiar imagem (clique na página primeiro).';
+        }
       }
     });
 
@@ -553,7 +643,8 @@
     favBtn.className = 'btn';
     favBtn.type = 'button';
     favBtn.textContent = '★ Favoritar';
-    favBtn.addEventListener('click', async () => {
+    favBtn.addEventListener('click', async (e) => {
+      if (!e.isTrusted) return;
       favBtn.disabled = true;
       const siteInfo = Sites ? Sites.resolveSiteInfo(captureRecord.postUrl) : {
         siteKey: 'x',
@@ -570,8 +661,8 @@
           ...siteInfo,
           pageUrl: captureRecord.postUrl,
           mediaUrl: captureRecord.pngDataUrl,
-          previewUrl: captureRecord.pngDataUrl,
-          thumbDataUrl: captureRecord.pngDataUrl,
+          previewUrl: captureRecord.thumbDataUrl || captureRecord.pngDataUrl,
+          thumbDataUrl: captureRecord.thumbDataUrl || '',
           title: captureRecord.caption || `Post de @${captureRecord.author || 'x'}`,
           author: captureRecord.author,
           authorUrl: captureRecord.author ? `https://x.com/${captureRecord.author}` : '',
@@ -631,7 +722,7 @@
     const host = document.createElement('div');
     host.id = 'ibaixador-capture-error-host';
     host.style.cssText = 'position:fixed;bottom:24px;right:20px;z-index:2147483645;display:block;';
-    const shadow = host.attachShadow({ mode: 'open' });
+    const shadow = host.attachShadow({ mode: 'closed' });
     const box = document.createElement('div');
     box.style.cssText = 'max-width:320px;padding:10px 14px;border-radius:10px;background:rgba(15,20,27,0.96);color:#f3f5f8;border:1px solid #ef4444;font:500 13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,0.55);';
     box.textContent = `iBaixador: ${message}`;
@@ -663,10 +754,23 @@
     let targetArticle = null;
     const articles = document.querySelectorAll('main [role="article"], main article');
     if (postId) {
-      for (const a of articles) {
-        if (a.querySelector(`a[href*="/status/${postId}"]`)) {
-          targetArticle = a;
-          break;
+      const cleanPostId = String(postId).replace(/\D+/g, '');
+      if (cleanPostId) {
+        // First pass: match the article's own focal status link (avoids matching a quoted tweet inside another article)
+        for (const a of articles) {
+          if (extractArticleMeta(a).postId === cleanPostId) {
+            targetArticle = a;
+            break;
+          }
+        }
+        // Fallback: any status link inside the article
+        if (!targetArticle) {
+          for (const a of articles) {
+            if (a.querySelector(`a[href*="/status/${cleanPostId}"]`)) {
+              targetArticle = a;
+              break;
+            }
+          }
         }
       }
       if (!targetArticle && strictPostMatch) {
@@ -678,10 +782,52 @@
     return await captureArticleElement(targetArticle);
   }
 
+  let observer = null;
+
+  function ensureObserverRunning() {
+    if (!document.body || observer) return;
+    observer = new MutationObserver((records) => {
+      if (!buttonEnabled || scanTimer) return;
+      let hasElement = false;
+      for (const m of records) {
+        if (m.type !== 'childList') continue;
+        for (const n of m.addedNodes) {
+          if (n && n.nodeType === 1) {
+            hasElement = true;
+            break;
+          }
+        }
+        if (hasElement) break;
+      }
+      if (!hasElement) return;
+      scanTimer = setTimeout(() => {
+        scanTimer = null;
+        if (buttonEnabled) injectCaptureButtons();
+      }, 350);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function stopObserver() {
+    if (scanTimer) {
+      clearTimeout(scanTimer);
+      scanTimer = null;
+    }
+    if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+  }
+
   function setButtonEnabled(enabled) {
     buttonEnabled = Boolean(enabled);
-    if (buttonEnabled) injectCaptureButtons();
-    else removeCaptureButtons();
+    if (buttonEnabled) {
+      injectCaptureButtons();
+      ensureObserverRunning();
+    } else {
+      stopObserver();
+      removeCaptureButtons();
+    }
   }
 
   function init() {
@@ -690,10 +836,16 @@
         ?.then?.((res) => {
           buttonEnabled = res?.xCaptureButtonEnabled !== false;
           autoDownload = Boolean(res?.xCaptureAutoDownload);
-          if (buttonEnabled) injectCaptureButtons();
+          if (buttonEnabled) {
+            injectCaptureButtons();
+            ensureObserverRunning();
+          } else {
+            stopObserver();
+          }
         })
         ?.catch?.(() => {
           injectCaptureButtons();
+          ensureObserverRunning();
         });
       ext?.storage?.onChanged?.addListener?.((changes) => {
         if (changes.xCaptureButtonEnabled) {
@@ -705,17 +857,7 @@
       });
     } catch {
       injectCaptureButtons();
-    }
-
-    if (document.body) {
-      const obs = new MutationObserver(() => {
-        if (scanTimer) return;
-        scanTimer = setTimeout(() => {
-          scanTimer = null;
-          injectCaptureButtons();
-        }, 350);
-      });
-      obs.observe(document.body, { childList: true, subtree: true });
+      ensureObserverRunning();
     }
   }
 

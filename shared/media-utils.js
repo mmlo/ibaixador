@@ -6,6 +6,36 @@
   const AUDIO_EXTS = new Set(['mp3', 'm4a', 'wav', 'ogg', 'opus', 'flac', 'aac', 'weba']);
   const GIF_EXTS = new Set(['gif']);
   const STREAM_EXTS = new Set(['m3u8', 'mpd']);
+  const ALLOWED_DOWNLOAD_EXTS = new Set([
+    'mp4', 'm4v', 'webm', 'mov', 'mkv', 'ts',
+    'm4a', 'mp3', 'aac', 'ogg', 'oga', 'opus', 'wav', 'flac', 'weba',
+    'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp',
+    'json', 'bin',
+  ]);
+  const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:\..*)?$/i;
+  const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+  function truncateUtf8Bytes(str, maxBytes) {
+    if (!str || maxBytes <= 0) return '';
+    let used = 0;
+    let out = '';
+    for (const ch of str) {
+      const cp = ch.codePointAt(0);
+      const bytes = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+      if (used + bytes > maxBytes) break;
+      out += ch;
+      used += bytes;
+    }
+    return out;
+  }
+  const LOOPBACK_REBIND_DOMAINS = [
+    'nip.io',
+    'sslip.io',
+    'localtest.me',
+    'lvh.me',
+    'vcap.me',
+    'traefik.me',
+  ];
 
   function safeParseUrl(urlString, baseUrl) {
     if (!urlString || typeof urlString !== 'string') return null;
@@ -14,6 +44,214 @@
     } catch {
       return null;
     }
+  }
+
+  function normalizeHostnameInput(hostOrUrl) {
+    if (!hostOrUrl || typeof hostOrUrl !== 'string') return '';
+    let raw = hostOrUrl.trim();
+    if (!raw) return '';
+    if (raw.includes('://')) {
+      const u = safeParseUrl(raw);
+      raw = u ? u.hostname : '';
+    }
+    raw = raw.toLowerCase();
+    // Strip optional [ipv6]:port or host:port
+    if (raw.startsWith('[')) {
+      const closeIdx = raw.indexOf(']');
+      if (closeIdx > 0) raw = raw.slice(1, closeIdx);
+      else raw = raw.slice(1);
+    } else {
+      const firstColon = raw.indexOf(':');
+      if (firstColon > 0 && raw.indexOf(':', firstColon + 1) === -1 && /:\d+$/.test(raw)) {
+        raw = raw.slice(0, firstColon);
+      }
+    }
+    raw = raw.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    return raw;
+  }
+
+  function matchesDomain(hostOrUrl, domain) {
+    const h = normalizeHostnameInput(hostOrUrl);
+    const d = normalizeHostnameInput(domain);
+    if (!h || !d) return false;
+    return h === d || h.endsWith(`.${d}`);
+  }
+
+  function isPrivateIpv4Octets(a, b, c = 0) {
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 IETF protocol assignments
+    if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmark
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+    if (a >= 224) return true;
+    return false;
+  }
+
+  function ipv4FromTwoHexWords(hiHex, loHex) {
+    const hi = parseInt(hiHex, 16);
+    const lo = parseInt(loHex, 16);
+    if (!Number.isFinite(hi) || !Number.isFinite(lo)) return '';
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+
+  function parseIpv4Part(part) {
+    if (!part) return NaN;
+    if (/^0x[0-9a-f]+$/i.test(part)) return parseInt(part, 16);
+    if (/^0[0-7]+$/.test(part)) return parseInt(part, 8);
+    if (/^\d+$/.test(part)) return parseInt(part, 10);
+    return NaN;
+  }
+
+  function parseIpv6ToWords(v6Raw) {
+    let v6 = String(v6Raw || '').trim().toLowerCase().split('%')[0];
+    if (!v6) return null;
+    // Handle trailing IPv4 dotted quad (e.g. ::ffff:127.0.0.1)
+    const lastColon = v6.lastIndexOf(':');
+    let tailWords = [];
+    if (lastColon >= 0 && v6.slice(lastColon + 1).includes('.')) {
+      const ipv4Str = v6.slice(lastColon + 1);
+      const octs = ipv4Str.split('.');
+      if (octs.length !== 4 || !octs.every((p) => /^\d+$/.test(p))) return null;
+      const nums = octs.map((p) => parseInt(p, 10));
+      if (nums.some((n) => n < 0 || n > 255)) return null;
+      tailWords = [(nums[0] << 8) | nums[1], (nums[2] << 8) | nums[3]];
+      v6 = v6.slice(0, lastColon);
+      if (v6 === '' || v6 === ':') v6 = '::';
+    }
+
+    const halves = v6.split('::');
+    if (halves.length > 2) return null;
+    const leftParts = halves[0] ? halves[0].split(':').filter((p) => p.length > 0) : [];
+    const rightParts = halves.length === 2 && halves[1] ? halves[1].split(':').filter((p) => p.length > 0) : [];
+    const parseWord = (s) => (/^[0-9a-f]{1,4}$/i.test(s) ? parseInt(s, 16) : NaN);
+    const leftWords = leftParts.map(parseWord);
+    const rightWords = rightParts.map(parseWord);
+    if (leftWords.some(Number.isNaN) || rightWords.some(Number.isNaN)) return null;
+
+    const totalProvided = leftWords.length + rightWords.length + tailWords.length;
+    if (halves.length === 1) {
+      if (totalProvided !== 8) return null;
+      return Uint16Array.from([...leftWords, ...tailWords]);
+    }
+    if (totalProvided > 8) return null;
+    const zeros = new Array(8 - totalProvided).fill(0);
+    return Uint16Array.from([...leftWords, ...zeros, ...rightWords, ...tailWords]);
+  }
+
+  function isPrivateIpv6Words(w) {
+    if (!w || w.length !== 8) return true;
+    const allZero0to5 = w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0;
+    const allZero0to4 = w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0;
+    // :: (unspecified) and ::1 (loopback)
+    if (allZero0to5 && w[6] === 0 && (w[7] === 0 || w[7] === 1)) return true;
+    // IPv4-compatible ::/96
+    if (allZero0to5) {
+      return isPrivateIpv4Octets((w[6] >> 8) & 0xff, w[6] & 0xff, (w[7] >> 8) & 0xff);
+    }
+    // IPv4-mapped ::ffff:0:0/96
+    if (allZero0to4 && w[5] === 0xffff) {
+      return isPrivateIpv4Octets((w[6] >> 8) & 0xff, w[6] & 0xff, (w[7] >> 8) & 0xff);
+    }
+    // IPv4-translated / SIIT ::ffff:0:0:0/96
+    if (w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0xffff && w[5] === 0) {
+      return isPrivateIpv4Octets((w[6] >> 8) & 0xff, w[6] & 0xff, (w[7] >> 8) & 0xff);
+    }
+    // NAT64 well-known (64:ff9b::/96) and local-use (64:ff9b:1::/48)
+    if (w[0] === 0x0064 && w[1] === 0xff9b) {
+      if (w[2] === 0x0001) return true;
+      if (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) {
+        return isPrivateIpv4Octets((w[6] >> 8) & 0xff, w[6] & 0xff, (w[7] >> 8) & 0xff);
+      }
+    }
+    // Discard-Only 100::/64
+    if (w[0] === 0x0100 && w[1] === 0 && w[2] === 0 && w[3] === 0) return true;
+    // 6to4 2002::/16
+    if (w[0] === 0x2002) {
+      return isPrivateIpv4Octets((w[1] >> 8) & 0xff, w[1] & 0xff, (w[2] >> 8) & 0xff);
+    }
+    // Teredo 2001:0000::/32 (can embed private IPv4 XOR 0xffffffff) & Documentation 2001:db8::/32
+    if (w[0] === 0x2001 && (w[1] === 0x0000 || w[1] === 0x0db8)) return true;
+    // Unique local fc00::/7
+    if ((w[0] & 0xfe00) === 0xfc00) return true;
+    // Link-local fe80::/10
+    if ((w[0] & 0xffc0) === 0xfe80) return true;
+    // Deprecated site-local fec0::/10
+    if ((w[0] & 0xffc0) === 0xfec0) return true;
+    // Multicast ff00::/8
+    if ((w[0] & 0xff00) === 0xff00) return true;
+    return false;
+  }
+
+  function isPrivateOrLoopbackHost(hostInput) {
+    const h = normalizeHostnameInput(hostInput);
+    if (!h) return true;
+
+    if (
+      h === 'localhost' ||
+      h.endsWith('.localhost') ||
+      h.endsWith('.local') ||
+      h.endsWith('.internal') ||
+      h === 'home.arpa' ||
+      h.endsWith('.home.arpa') ||
+      h.endsWith('.lan') ||
+      h === 'ip6-localhost' ||
+      h === 'ip6-loopback' ||
+      LOOPBACK_REBIND_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`))
+    ) {
+      return true;
+    }
+
+    // IPv6 literal
+    if (h.includes(':')) {
+      const words = parseIpv6ToWords(h);
+      if (!words) return true;
+      return isPrivateIpv6Words(words);
+    }
+
+    // Single-label intranet hostnames or numeric/hex integer IPv4 encodings
+    if (!h.includes('.')) return true;
+    if (/^(?:0x[0-9a-f]+|\d+)$/i.test(h)) return true;
+
+    // Dotted IPv4 (including shorthand/octal/hex forms such as 127.1 or 0177.0.0.1)
+    const parts = h.split('.');
+    if (parts.length >= 2 && parts.length <= 4 && parts.every((p) => /^(?:0x[0-9a-f]+|\d+)$/i.test(p))) {
+      const nums = parts.map(parseIpv4Part);
+      if (nums.some((n) => !Number.isFinite(n) || n < 0)) return true;
+      if (nums.length === 4) {
+        if (nums.some((n) => n > 255)) return true;
+        return isPrivateIpv4Octets(nums[0], nums[1], nums[2]);
+      }
+      // Shorthand IPv4 (a.b or a.b.c): validate ranges and reconstruct 32-bit address
+      const last = nums[nums.length - 1];
+      let ipv4 = 0;
+      if (nums.length === 2) {
+        if (nums[0] > 255 || last > 0xffffff) return true;
+        ipv4 = ((nums[0] & 0xff) << 24) | (last & 0xffffff);
+      } else {
+        if (nums[0] > 255 || nums[1] > 255 || last > 0xffff) return true;
+        ipv4 = ((nums[0] & 0xff) << 24) | ((nums[1] & 0xff) << 16) | (last & 0xffff);
+      }
+      const a = (ipv4 >>> 24) & 0xff;
+      const b = (ipv4 >>> 16) & 0xff;
+      const c = (ipv4 >>> 8) & 0xff;
+      return isPrivateIpv4Octets(a, b, c);
+    }
+
+    return false;
+  }
+
+  function isSafeHttpUrl(urlStr, { allowPrivate = false } = {}) {
+    if (!urlStr || typeof urlStr !== 'string') return false;
+    const u = safeParseUrl(urlStr.trim());
+    if (!u) return false;
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (u.username || u.password) return false;
+    if (!allowPrivate) {
+      if (isPrivateOrLoopbackHost(u.hostname)) return false;
+    }
+    return true;
   }
 
   function isXHostname(hostname) {
@@ -254,7 +492,10 @@
     const host = u.hostname.toLowerCase();
     if (!isYouTubeHostname(host)) return '';
 
-    const isValidId = (s) => typeof s === 'string' && /^[A-Za-z0-9_-]{11}$/.test(s);
+    const isValidId = (s) =>
+      typeof s === 'string' &&
+      /^[A-Za-z0-9_-]{11}$/.test(s) &&
+      !/^(?:videoseries|live_stream)$/i.test(s);
 
     if (host === 'youtu.be') {
       const seg = u.pathname.split('/').filter(Boolean)[0] || '';
@@ -276,7 +517,7 @@
   function parseHumanDurationMs(text) {
     if (!text || typeof text !== 'string') return 0;
     const raw = text.trim();
-    if (!raw) return 0;
+    if (!raw || raw.length > 256) return 0;
 
     // 1. ISO-8601 duration (e.g. PT15M28S, PT1H2M3S, PT57S)
     if (/^P(?:T|\d)/i.test(raw)) {
@@ -310,7 +551,7 @@
     // 3. Localized human strings ("57 segundos", "12 minutos", "1 h 12 min", "12m 30s")
     let totalSec = 0;
     let matched = false;
-    const re = /(\d+)\s*(horas?|hrs?|h|minutos?|mins?|m|segundos?|segs?|secs?|s)\b/gi;
+    const re = /\b(\d{1,6})\s*(horas?|hrs?|h|minutos?|mins?|m|segundos?|segs?|secs?|s)\b/gi;
     let m;
     while ((m = re.exec(trimmed)) !== null) {
       const val = parseInt(m[1], 10);
@@ -494,7 +735,7 @@
     }
 
     // Other known video platforms (Tube8, TNAFlix, HQPorner, Rule34Video, Streamable, VK, Odysee)
-    if (siteInfo.engineSupport === 'yt-dlp') {
+    if (siteInfo.isVideoPlatform) {
       if (siteKey === 'vk') {
         const m = p.match(/^\/video(-?\d+_\d+)(?:\/|$)/i);
         return m ? { siteKey: 'vk', videoId: m[1], canonicalUrl: `${u.origin}${p}`, confidence: 'known' } : null;
@@ -520,17 +761,20 @@
         return { siteKey, videoId: vid, canonicalUrl: `${u.origin}${p}${u.search}`, confidence: 'generic' };
       }
     }
-    const genPatterns = [
-      /^\/watch\/([A-Za-z0-9_-]{4,})(?:\/|$)/i,
-      /^\/video[./_-]([A-Za-z0-9_-]{4,})(?:\/|$)/i,
-      /^\/videos?\/([A-Za-z0-9_-]*\d[A-Za-z0-9_-]{3,})(?:\/|$)/i,
-      /^\/clip\/([A-Za-z0-9_-]{4,})(?:\/|$)/i,
-      /^\/embed\/([A-Za-z0-9_-]{4,})(?:\/|$)/i,
-    ];
-    for (const re of genPatterns) {
-      const m = p.match(re);
-      if (m) {
-        return { siteKey, videoId: m[1], canonicalUrl: `${u.origin}${p}`, confidence: 'generic' };
+    if (p.length <= 2048) {
+      const genPatterns = [
+        /^\/watch\/([A-Za-z0-9_-]{4,})(?:\/|$)/i,
+        /^\/video[./_-]([A-Za-z0-9_-]{4,})(?:\/|$)/i,
+        /^\/videos?\/([A-Za-z0-9_-]{4,})(?:\/|$)/i,
+        /^\/clip\/([A-Za-z0-9_-]{4,})(?:\/|$)/i,
+        /^\/embed\/([A-Za-z0-9_-]{4,})(?:\/|$)/i,
+      ];
+      for (let i = 0; i < genPatterns.length; i++) {
+        const m = p.match(genPatterns[i]);
+        if (m) {
+          if (i === 2 && !/\d/.test(m[1])) continue;
+          return { siteKey, videoId: m[1], canonicalUrl: `${u.origin}${p}`, confidence: 'generic' };
+        }
       }
     }
 
@@ -607,11 +851,183 @@
     return urlString.replace(/_(normal|bigger|mini|x96|200x200)(\.[a-z0-9]+)$/i, '_400x400$2');
   }
 
+  function isDoppioMediaHost(hostname) {
+    if (!hostname || typeof hostname !== 'string') return false;
+    return /(?:^|\.)doppio(?:cdn|streams)\.[a-z0-9-]+$/i.test(hostname.toLowerCase());
+  }
+
+  function isMouflonHlsUrl(urlString) {
+    if (!urlString || typeof urlString !== 'string') return false;
+    const u = safeParseUrl(urlString);
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return false;
+    const path = u.pathname.toLowerCase();
+    if (!path.endsWith('.m3u8')) return false;
+    if (/(?:^|\/)ping\.m3u8$/i.test(path)) return false;
+    if (u.searchParams.has('psch') && u.searchParams.has('pkey')) return true;
+    return isDoppioMediaHost(u.hostname);
+  }
+
+  function isStreamingSegmentUrl(urlString) {
+    if (!urlString || typeof urlString !== 'string') return false;
+    const u = safeParseUrl(urlString);
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return false;
+
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+
+    // Global fragmented MSE/CMAF/HLS/DASH segment extensions
+    if (/\.(?:m4s|cmfv|cmfa|cmft|m4f|ts)$/i.test(path)) return true;
+
+    // Healthcheck / ping HLS manifests
+    if (/(?:^|\/)ping\.m3u8$/i.test(path)) return true;
+
+    // DoppioCDN / Stripchat streaming fMP4 segments & init chunks (preserve extensionless img.doppiocdn.*/thumbs/...)
+    if (isDoppioMediaHost(host) && /\.(?:m4s|mp4|m4a|m4v|aac|ts|webm)$/i.test(path)) {
+      return true;
+    }
+
+    // LL-HLS blocking playlist reload requests
+    if (
+      path.endsWith('.m3u8') &&
+      (u.searchParams.has('_HLS_msn') || u.searchParams.has('_HLS_part') || u.searchParams.has('_HLS_skip'))
+    ) {
+      return true;
+    }
+
+    // Live HLS / HighWebMedia edge CDN chunks & sub-playlists (preserve thumbnails/images and master playlist.m3u8)
+    if (
+      host === 'stream.highwebmedia.com' ||
+      host.endsWith('.stream.highwebmedia.com') ||
+      path.includes('/live-hls/') ||
+      path.includes('/live-fhls/') ||
+      path.includes('/amlst:')
+    ) {
+      if (/\.(?:m4s|mp4|m4a|m4v|aac|ts|webm)$/i.test(path)) return true;
+      if (path.endsWith('.m3u8') && /(?:^|\/)(?:chunklist[^/]*|llhls[_-][^/]*_(?:video|audio)[^/]*|audio[^/]*)\.m3u8$/i.test(path)) {
+        return true;
+      }
+    }
+
+    // Generic fMP4 / CMAF / LL-HLS / DASH segment & init filename patterns
+    if (/\.(?:mp4|m4a|m4v|webm|aac)$/i.test(path)) {
+      if (/\/(?:llhls|cmaf|fmp4|hls-segments|dash-segments)\//i.test(path)) return true;
+      // Init segment filename (matches init.mp4, init_audio.m4a, v-0360p-0750k-libx264-init.mp4; not initial.mp4)
+      if (/(?:^|\/)(?:[^/]*[-_.])?init(?:[_-]?(?:video|audio|v|a|stream|track)?\d*)?\.(?:mp4|m4a|m4v|webm)$/i.test(path)) {
+        return true;
+      }
+      // Explicit indexed segment/chunk/frag/part filenames
+      if (/(?:^|\/)(?:llhls|cmaf|fmp4|dash|hls)[_-](?:[a-z0-9_-]*[_-])?\d+(?:[._-]\d+)?\.(?:mp4|m4a|m4v|webm|aac)$/i.test(path)) {
+        return true;
+      }
+      if (/(?:^|\/)(?:seg|segment|chunk|frag|fragment)[-_]?\d+(?:[._-]\d+)?\.(?:mp4|m4a|m4v|webm|aac)$/i.test(path)) {
+        return true;
+      }
+      if (/(?:^|\/)part[_-](?:[a-z0-9_-]*[_-])?\d+(?:[._-]\d+)?\.(?:mp4|m4a|m4v|webm|aac)$/i.test(path)) {
+        return true;
+      }
+      // Shaka / dash.js codec-tagged segment (e.g. v-0360p-0750k-libx264-s1.mp4, a-eng-0128k-aac-2c-s2.mp4)
+      if (/(?:^|\/)(?:v|a|video|audio)[-_][^/]+[-_]s\d+\.(?:mp4|m4a|m4v|webm)$/i.test(path)) {
+        return true;
+      }
+      // Generic HLS/DASH/CMAF segment query parameters (numeric part/segment/chunk/frag/msn/byterange)
+      for (const param of ['part', 'segment', 'chunk', 'frag', 'msn', 'byterange']) {
+        const val = u.searchParams.get(param);
+        if (val !== null && /^\d+(?:[@-]\d+)?$/.test(val.trim())) {
+          return true;
+        }
+      }
+      // Generic HLS/DASH/CMAF directory + codec-tagged sequence filename
+      if (
+        /\/(?:hls|b-hls-[^/]+|dash|cmaf|llhls|fmp4)\//i.test(path) &&
+        /(?:h264|h265|hevc|avc1|av01|av1|vp9|aac|mp4a)[_-]\d+/i.test(path)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  function getStreamSegmentTemplate(urlString) {
+    const u = safeParseUrl(urlString);
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return '';
+    const lastSlash = u.pathname.lastIndexOf('/');
+    const dirPath = lastSlash >= 0 ? u.pathname.slice(0, lastSlash) : '';
+    const filename = lastSlash >= 0 ? u.pathname.slice(lastSlash + 1) : u.pathname;
+    if (!filename) return '';
+    const dotIdx = filename.lastIndexOf('.');
+    const stem = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
+    const ext = dotIdx > 0 ? filename.slice(dotIdx) : '';
+    if (!stem || !/\d/.test(stem)) return '';
+    const normalizedStem = stem.replace(/\d+/g, '#');
+    return `${u.origin}${dirPath}/${normalizedStem}${ext}`;
+  }
+
+  function isAudioOnlyHlsUrl(urlString) {
+    const u = safeParseUrl(urlString);
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return false;
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    if (host.endsWith('.googlevideo.com') && /\/itag\/(?:139|140|141|233|234|249|250|251)\//.test(path)) {
+      return true;
+    }
+    if (!path.endsWith('.m3u8')) return false;
+    if (/(?:^|\/)(?:audio[^/]*|hls_audio[^/]*|index-a\d+[^/]*|[^/]*[_-]audio(?:[_.-][^/]*)?|[^/]*[_-]ao(?:[_.-][^/]*)?)\.m3u8$/i.test(path)) {
+      return true;
+    }
+    if (/\/(?:audio|aud|mp4a|aac|tracks-a\d+)\//i.test(path)) {
+      return true;
+    }
+    return false;
+  }
+
+  function cleanHlsPlaylistUrl(urlString) {
+    if (!urlString || typeof urlString !== 'string') return urlString;
+    const u = safeParseUrl(urlString);
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return urlString;
+    if (!u.pathname.toLowerCase().endsWith('.m3u8')) return urlString;
+    let changed = false;
+    for (const key of ['_HLS_msn', '_HLS_part', '_HLS_skip']) {
+      if (u.searchParams.has(key)) {
+        u.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    return changed ? u.href : urlString;
+  }
+
+  function isSubPlaylistHlsUrl(urlString) {
+    const u = safeParseUrl(urlString);
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return false;
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    if (host.endsWith('.googlevideo.com') && path.includes('/api/manifest/hls_playlist/')) {
+      return true;
+    }
+    if (!path.endsWith('.m3u8')) return false;
+    if (isAudioOnlyHlsUrl(urlString)) return true;
+    if (u.searchParams.has('_HLS_msn') || u.searchParams.has('_HLS_part') || u.searchParams.has('_HLS_skip')) {
+      return true;
+    }
+    if (/\/tracks-[va]\d+\//i.test(path)) return true;
+    return /(?:^|\/)(?:chunklist[^/]*|rendition[^/]*|index-a\d+[^/]*|audio[^/]*|hls_audio[^/]*|hls_\d+[^/]*|llhls[_-][^/]*_(?:video|audio)[^/]*|[^/]*_sfm4s[^/]*)\.m3u8$/i.test(path);
+  }
+
+  function isMasterHlsUrl(urlString) {
+    if (!urlString || typeof urlString !== 'string') return false;
+    if (!/\.m3u8(?:[?#]|$)/i.test(urlString)) return false;
+    if (isAudioOnlyHlsUrl(urlString)) return false;
+    return !isSubPlaylistHlsUrl(urlString);
+  }
+
   function isIgnoredMediaUrl(urlString) {
     if (!urlString || typeof urlString !== 'string') return true;
     const trimmed = urlString.trim();
     if (!trimmed) return true;
     if (trimmed.startsWith('chrome-extension://') || trimmed.startsWith('moz-extension://') || trimmed.startsWith('about:')) {
+      return true;
+    }
+    if (/youtube\.com\/(?:img\/desktop\/yt_|yts\/img\/)/i.test(trimmed)) {
       return true;
     }
 
@@ -636,6 +1052,16 @@
 
     // Byte-range DASH/MSE chunk URLs (e.g. Meta/Instagram ?bytestart=...&byteend=...)
     if (u.searchParams.has('bytestart') || u.searchParams.has('byteend')) {
+      return true;
+    }
+
+    // Generic streaming segments/parts/init files & LL-HLS sub-playlists
+    if (isStreamingSegmentUrl(trimmed)) {
+      return true;
+    }
+
+    // Custom Mouflon HLS manifests (e.g. DoppioCDN) use non-standard segment tags; captured via MSE instead
+    if (isMouflonHlsUrl(trimmed)) {
       return true;
     }
 
@@ -725,7 +1151,7 @@
     if (/\/mozaique[_a-z0-9-]*\.(?:jpe?g|webp|png)(?:[?#]|$)/i.test(path)) return true;
 
     // X.com UI icons, emojis, static app bundles, hashflags
-    if (host.endsWith('twimg.com')) {
+    if (matchesDomain(host, 'twimg.com')) {
       if (path.startsWith('/emoji/') || path.startsWith('/responsive-web/') || path.startsWith('/x-web/')) return true;
       if (path.startsWith('/hashflag/') || path.startsWith('/sticky/') || path.startsWith('/fonts/')) return true;
     }
@@ -752,14 +1178,14 @@
       return true;
     }
 
-    if (host.includes('suno.com') && path.includes('/api/forbidden')) {
+    if (matchesDomain(host, 'suno.com') && path.includes('/api/forbidden')) {
       return true;
     }
     if (host === 'd2lwuy8qc234o3.cloudfront.net' && path.startsWith('/1/clip/')) {
       return true;
     }
     // Suno keeps a looping silence track attached to its player
-    if (host.endsWith('suno.com') && /\/sil-\d+\.mp3$/i.test(path)) return true;
+    if (matchesDomain(host, 'suno.com') && /\/sil-\d+\.mp3$/i.test(path)) return true;
 
     // Common trackers, beacons, favicons
     if (path.endsWith('/favicon.ico') || path === '/favicon.ico') return true;
@@ -769,7 +1195,7 @@
     return false;
   }
 
-  const AUXILIARY_URL_TOKEN_RE = /(?:^|[/._-])(avatar|avatars|snoovatar|userpic|profile[_-]?pic|profile[_-]?img|pfp|favicon|logo|logos|icon|icons|badge|badges|award|awards|emoji|emojis|emote|emotes|flair|flairs|sprite|sprites|achievement|trophy|trophies|medal)(?:[/._-]|$)/i;
+  const AUXILIARY_URL_TOKEN_RE = /(?:^|[/._-])(avatar|avatars|snoovatar|userpic|profile[_-]?pic|profile[_-]?img|pfp|favicon|logo|logos|icon|icons|badge|badges|award|awards|emoji|emojis|emote|emotes|flair|flairs|sprite|sprites|achievement|trophy|trophies|medal|asacp|safe[_-]?labeling|rta[_-]?label|dmca[_-]?badge)(?:[/._-]|$)/i;
   const AUXILIARY_DIM_SUFFIX_RE = /(?:_|-)(\d{2})x\1\.(?:png|jpe?g|webp|gif)$/i;
   const AUXILIARY_ICON_NUM_SUFFIX_RE = /(?:_|-)([1-6]\d|72|80|96)\.(?:png|webp|gif)$/i;
 
@@ -821,13 +1247,32 @@
 
     const walkShadow = (scope, depth) => {
       if (depth >= maxDepth || seen.size >= maxNodes) return;
+      let visited = 0;
+      const docRef = scope.ownerDocument || (scope.nodeType === 9 ? scope : (typeof document !== 'undefined' ? document : null));
+      if (docRef && typeof docRef.createTreeWalker === 'function' && typeof NodeFilter !== 'undefined') {
+        try {
+          const walker = docRef.createTreeWalker(scope, NodeFilter.SHOW_ELEMENT);
+          let cur = walker.nextNode();
+          while (cur) {
+            if (++visited > maxNodes) break;
+            const sr = cur.shadowRoot;
+            if (sr && typeof sr.querySelectorAll === 'function') {
+              addMatches(sr);
+              walkShadow(sr, depth + 1);
+            }
+            cur = walker.nextNode();
+          }
+          return;
+        } catch {
+          // fallback below
+        }
+      }
       let all = [];
       try {
         all = scope.querySelectorAll('*') || [];
       } catch {
         return;
       }
-      let visited = 0;
       for (const el of all) {
         if (++visited > maxNodes) break;
         const sr = el && el.shadowRoot;
@@ -847,7 +1292,7 @@
     const u = safeParseUrl(urlString);
     if (!u) return false;
     const host = u.hostname.toLowerCase();
-    if (!host.endsWith('twimg.com')) return false;
+    if (!matchesDomain(host, 'twimg.com')) return false;
     const p = u.pathname.toLowerCase();
     return (
       p.startsWith('/profile_images/') ||
@@ -892,11 +1337,17 @@
       }
       const u = safeParseUrl(urlString);
       if (u) {
+        const KNOWN_QUERY_MEDIA_EXTS = new Set([
+          'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp', 'svg', 'ico',
+          'mp4', 'm4v', 'mov', 'webm', 'mkv', 'm3u8', 'mpd', 'ts',
+          'mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac', 'weba',
+        ]);
         const fmt = u.searchParams.get('format') || u.searchParams.get('fm') || u.searchParams.get('ext');
         if (fmt) {
           const clean = fmt.toLowerCase().replace(/[^a-z0-9]/g, '');
-          if (clean === 'jpeg') return 'jpg';
-          if (clean) return clean;
+          if (KNOWN_QUERY_MEDIA_EXTS.has(clean)) {
+            return clean === 'jpeg' ? 'jpg' : clean;
+          }
         }
         const m = u.pathname.match(/\.([a-z0-9]{2,5})$/i);
         if (m) {
@@ -925,10 +1376,14 @@
     if (h.isLoopingMutedVideo) return 'gif';
     if (host === 'video.twimg.com' && path.startsWith('/tweet_video/')) return 'gif';
     if (host === 'pbs.twimg.com' && path.startsWith('/tweet_video_thumb/')) return 'gif';
-    if (host.includes('giphy.com') || host.includes('tenor.com') || host.includes('redgifs.com')) {
+    if (
+      matchesDomain(host, 'giphy.com') ||
+      matchesDomain(host, 'tenor.com') ||
+      matchesDomain(host, 'redgifs.com')
+    ) {
       if (ext === 'mp4' || ext === 'webm' || ext === 'gif' || path.includes('gif')) return 'gif';
     }
-    if (host.includes('imgur.com') && path.endsWith('.gifv')) return 'gif';
+    if (matchesDomain(host, 'imgur.com') && path.endsWith('.gifv')) return 'gif';
 
     if (GIF_EXTS.has(ext)) return 'gif';
     if (AUDIO_EXTS.has(ext)) return 'audio';
@@ -971,17 +1426,53 @@
 
   function parseSrcsetBest(srcset, baseUrl) {
     if (!srcset || typeof srcset !== 'string') return null;
+    const rawEntries = [];
+    let pos = 0;
+    const len = srcset.length;
+    while (pos < len) {
+      while (pos < len && (srcset[pos] === ',' || /\s/.test(srcset[pos]))) pos++;
+      if (pos >= len) break;
+      const urlStart = pos;
+      while (pos < len && !/\s/.test(srcset[pos])) pos++;
+      let rawUrl = srcset.slice(urlStart, pos);
+      if (rawUrl.endsWith(',')) {
+        rawUrl = rawUrl.replace(/,+$/, '');
+        if (rawUrl) {
+          for (const part of rawUrl.split(/,(?=https?:\/\/|\/\/)/i)) {
+            if (part) rawEntries.push({ rawUrl: part, desc: '' });
+          }
+        }
+        continue;
+      }
+      while (pos < len && /\s/.test(srcset[pos])) pos++;
+      let desc = '';
+      let parenDepth = 0;
+      const descStart = pos;
+      while (pos < len) {
+        const ch = srcset[pos];
+        if (ch === '(') parenDepth++;
+        else if (ch === ')' && parenDepth > 0) parenDepth--;
+        else if (ch === ',' && parenDepth === 0) break;
+        pos++;
+      }
+      desc = srcset.slice(descStart, pos).trim().split(/\s+/)[0] || '';
+      if (pos < len && srcset[pos] === ',') pos++;
+      if (rawUrl) {
+        if (!desc && /,(?=https?:\/\/|\/\/)/i.test(rawUrl)) {
+          for (const part of rawUrl.split(/,(?=https?:\/\/|\/\/)/i)) {
+            if (part) rawEntries.push({ rawUrl: part, desc: '' });
+          }
+        } else {
+          rawEntries.push({ rawUrl, desc });
+        }
+      }
+    }
+
     const candidates = [];
-    const parts = srcset.split(',');
-    for (const part of parts) {
-      const trimmed = part.trim();
-      if (!trimmed) continue;
-      const tokens = trimmed.split(/\s+/);
-      const rawUrl = tokens[0];
+    for (const { rawUrl, desc } of rawEntries) {
       if (!rawUrl) continue;
       const resolved = safeParseUrl(rawUrl, baseUrl);
       if (!resolved) continue;
-      const desc = tokens[1] || '';
       let score = 0;
       let width = 0;
       if (desc.endsWith('w')) {
@@ -1005,6 +1496,7 @@
     return {
       url: candidates[0].url,
       width: candidates[0].width,
+      score: candidates[0].score,
       variants: candidates.map((c) => ({
         url: c.url,
         label: c.label,
@@ -1025,43 +1517,128 @@
     return clone.href;
   }
 
-  function sanitizeSegment(str) {
+  function stripEdgeChars(str, charSet) {
+    let start = 0;
+    let end = str.length;
+    while (start < end && charSet.includes(str[start])) start++;
+    while (end > start && charSet.includes(str[end - 1])) end--;
+    return str.slice(start, end);
+  }
+
+  function sanitizeSegment(str, maxLen = 64) {
     if (!str || typeof str !== 'string') return '';
-    return str
-      .replace(/\.\./g, '')
-      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
-      .replace(/\s+/g, '_')
-      .replace(/_+/g, '_')
-      .replace(/^[._]+|[._]+$/g, '')
-      .slice(0, 64);
+    const limit = Math.max(8, Number.isFinite(Number(maxLen)) ? Math.floor(Number(maxLen)) : 64);
+    const bounded = str.length > 2048 ? str.slice(0, 2048) : str;
+    let cleaned = stripEdgeChars(
+      bounded
+        .replace(CONTROL_AND_BIDI_RE, '')
+        .replace(/\.\./g, '')
+        .replace(/[<>:"/\\|?*]/g, '_')
+        .replace(/\s+/g, '_')
+        .replace(/_+/g, '_'),
+      '._'
+    );
+    const cps = Array.from(cleaned);
+    if (cps.length > limit) {
+      let head = cps.slice(0, limit).join('');
+      if (cps[limit] !== '_') {
+        const cut = head.lastIndexOf('_');
+        if (cut >= Math.max(8, Math.floor(limit / 2))) {
+          head = head.slice(0, cut);
+        }
+      }
+      cleaned = stripEdgeChars(head, '._');
+    }
+    cleaned = stripEdgeChars(truncateUtf8Bytes(cleaned, 128), '._');
+    if (WINDOWS_RESERVED_NAME_RE.test(cleaned)) {
+      cleaned = `_${cleaned}`;
+    }
+    return cleaned;
+  }
+
+  function normalizeAllowedExt(rawExt, defaultExt = 'bin') {
+    const clean = String(rawExt || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (clean && ALLOWED_DOWNLOAD_EXTS.has(clean)) return clean;
+    const def = String(defaultExt || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+    return ALLOWED_DOWNLOAD_EXTS.has(def) ? def : 'bin';
   }
 
   function sanitizeFilename(name, fallbackExt) {
-    const extClean = (fallbackExt || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+    const extClean = normalizeAllowedExt(fallbackExt, 'bin');
     if (!name || typeof name !== 'string') {
       return `media_${Date.now()}.${extClean}`;
     }
-    let cleaned = name
+    const bounded = name.length > 2048 ? `${name.slice(0, 1980)}${name.slice(-64)}` : name;
+    let cleaned = bounded
+      .replace(CONTROL_AND_BIDI_RE, '')
       .replace(/\.\./g, '')
-      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+      .replace(/[<>:"/\\|?*]/g, '_')
       .replace(/\s+/g, '_')
-      .replace(/_+/g, '_')
-      .replace(/^[._]+/, '');
+      .replace(/_+/g, '_');
 
-    // Strip trailing dots/underscores before checking extension
-    cleaned = cleaned.replace(/[._]+$/, '');
+    // Strip leading/trailing dots and underscores linearly before checking extension
+    cleaned = stripEdgeChars(cleaned, '._');
     const dotIdx = cleaned.lastIndexOf('.');
-    let base = dotIdx > 0 ? cleaned.slice(0, dotIdx) : cleaned;
-    let ext = dotIdx > 0 ? cleaned.slice(dotIdx + 1).toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+    let base = cleaned;
+    let ext = extClean;
 
-    if (!ext || ext.length > 5) {
-      ext = extClean;
+    if (dotIdx > 0) {
+      const candidateExt = cleaned.slice(dotIdx + 1).toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (candidateExt && candidateExt.length <= 5 && ALLOWED_DOWNLOAD_EXTS.has(candidateExt)) {
+        base = cleaned.slice(0, dotIdx);
+        ext = candidateExt;
+      } else if (candidateExt && candidateExt.length <= 6 && !/^\d+$/.test(candidateExt)) {
+        // Non-allowlisted / potentially dangerous extension (e.g. .hta, .exe, .svg, .html): neutralize dot
+        base = `${cleaned.slice(0, dotIdx)}_${candidateExt}`;
+        ext = extClean;
+      } else {
+        // Dotted title like "release_2.04" -> keep full base and append safe fallback ext
+        base = cleaned;
+        ext = extClean;
+      }
     }
+
+    base = stripEdgeChars(base, '._');
     if (!base) base = 'media';
     const maxBase = Math.max(8, 100 - ext.length - 1);
-    if (base.length > maxBase) base = base.slice(0, maxBase);
+    const cps = Array.from(base);
+    if (cps.length > maxBase) {
+      base = stripEdgeChars(cps.slice(0, maxBase).join(''), '._ \t\r\n-') || 'media';
+    }
+    base = stripEdgeChars(truncateUtf8Bytes(base, 200), '._ \t\r\n-') || 'media';
+    if (WINDOWS_RESERVED_NAME_RE.test(base)) {
+      base = `_${base}`;
+    }
     return `${base}.${ext}`;
   }
+
+  const SAFE_RASTER_IMAGE_DATA_URL_RE =
+    /^data:image\/(?:png|jpe?g|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)(?:;(?:base64|charset=[a-z0-9_-]+))*?,/i;
+  const SAFE_MEDIA_DATA_URL_RE =
+    /^data:(?:image\/(?:png|jpe?g|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)|audio\/(?:mpeg|mp3|mp4|x-m4a|m4a|aac|aacp|ogg|opus|wav|x-wav|wave|flac|x-flac|webm)|video\/(?:mp4|webm|quicktime|ogg|x-m4v))(?:;(?:base64|charset=[a-z0-9_-]+))*?,/i;
+  const ASCII_CTRL_RE = /[\u0000-\u001f\u007f]/;
+
+  function isSafeRasterImageDataUrl(str, maxBytes = 15 * 1024 * 1024) {
+    if (typeof str !== 'string') return false;
+    const s = str.trim();
+    if (!s) return false;
+    const maxLen = Math.floor((Number(maxBytes) || 15 * 1024 * 1024) * 1.38) + 256;
+    if (s.length > maxLen) return false;
+    if (!SAFE_RASTER_IMAGE_DATA_URL_RE.test(s)) return false;
+    return !ASCII_CTRL_RE.test(s);
+  }
+
+  function isSafeMediaDataUrl(str, maxBytes = 64 * 1024 * 1024) {
+    if (typeof str !== 'string') return false;
+    const s = str.trim();
+    if (!s) return false;
+    const maxLen = Math.floor((Number(maxBytes) || 64 * 1024 * 1024) * 1.38) + 256;
+    if (s.length > maxLen) return false;
+    if (!SAFE_MEDIA_DATA_URL_RE.test(s)) return false;
+    return !ASCII_CTRL_RE.test(s);
+  }
+
+  const COMPOUND_CCTLD_SLDS = new Set(['com', 'co', 'org', 'net', 'gov', 'edu', 'mil', 'ac', 'jus', 'ne', 'or']);
 
   function fallbackSiteKey(sourceStr) {
     if (!sourceStr || typeof sourceStr !== 'string') return 'site';
@@ -1069,7 +1646,13 @@
     const host = (u ? u.hostname : sourceStr).toLowerCase().replace(/^www\./, '');
     if (isXHostname(host)) return 'x';
     const parts = host.split('.').filter(Boolean);
-    const seg = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+    const idx =
+      parts.length >= 3 &&
+      parts[parts.length - 1].length === 2 &&
+      COMPOUND_CCTLD_SLDS.has(parts[parts.length - 2])
+        ? parts.length - 3
+        : parts.length - 2;
+    const seg = parts.length >= 2 ? parts[Math.max(0, idx)] : parts[0];
     return sanitizeSegment(seg || 'site').toLowerCase() || 'site';
   }
 
@@ -1080,7 +1663,7 @@
     const organizeByAuthor = Boolean(opts.organizeByAuthor);
     const useCustomRoot = Boolean(opts.useCustomRoot);
 
-    const ext =
+    const rawExt =
       item.ext ||
       getExtensionFromUrlOrMime(item.url, item.mimeType) ||
       (item.kind === 'post-capture'
@@ -1092,6 +1675,7 @@
             : item.kind === 'gif'
               ? 'gif'
               : 'jpg');
+    const ext = normalizeAllowedExt(rawExt, 'bin');
 
     const filename = sanitizeFilename(
       item.filename || `${item.author || 'media'}_${item.postId || item.id || Date.now()}.${ext}`,
@@ -1185,18 +1769,22 @@
     if (!existing) return { ...incoming };
     if (!incoming) return { ...existing };
 
+    const isVirtualEngine = (e) => e === 'mse' || e === 'youtube-vod';
     const isResolvedItem = (it) =>
       !it.needsResolve &&
-      (it.engine === 'yt-dlp' ||
+      (isVirtualEngine(it.engine) ||
         (Boolean(it.url) && !it.url.includes('amplify_video_thumb') && !it.url.includes('ext_tw_video_thumb') && !it.url.startsWith('blob:')));
 
     const existingResolved = isResolvedItem(existing);
     const incomingResolved = isResolvedItem(incoming);
 
     const isDirectVideoItem = (it) =>
-      !it.needsResolve && it.engine !== 'yt-dlp' && it.kind === 'video' && isVideoUrlLike(it.url, it.mimeType);
+      !it.needsResolve && !isVirtualEngine(it.engine) && it.kind === 'video' && isVideoUrlLike(it.url, it.mimeType);
     const hasProbedVariants = (it) => Array.isArray(it.variants) && it.variants.some((v) => v.probed);
-    const isUnprobedYtDlp = (it) => it.engine === 'yt-dlp' && !hasProbedVariants(it);
+    const isUnprobedMse = (it) => isVirtualEngine(it.engine) && !hasProbedVariants(it);
+
+    const mergedHlsKnownVod = Boolean(existing.hlsKnownVod || incoming.hlsKnownVod);
+    const mergedIsLive = mergedHlsKnownVod ? false : Boolean(existing.isLiveStream || incoming.isLiveStream);
 
     let winner = existing;
     let other = incoming;
@@ -1217,19 +1805,19 @@
       bestUrl = existing.url;
       needsResolve = false;
       resolvedEngine = existing.engine || '';
-    } else if (isDirectVideoItem(existing) && isUnprobedYtDlp(incoming)) {
+    } else if (isDirectVideoItem(existing) && isUnprobedMse(incoming)) {
       winner = existing;
       other = incoming;
       bestUrl = existing.url;
       needsResolve = false;
       resolvedEngine = '';
-    } else if (isUnprobedYtDlp(existing) && isDirectVideoItem(incoming)) {
+    } else if (isUnprobedMse(existing) && isDirectVideoItem(incoming)) {
       winner = incoming;
       other = existing;
       bestUrl = incoming.url;
       needsResolve = false;
       resolvedEngine = '';
-    } else if (existing.engine === 'yt-dlp' && incoming.engine === 'yt-dlp') {
+    } else if (isVirtualEngine(existing.engine) && isVirtualEngine(incoming.engine)) {
       const hasProbed = (vList) => (vList || []).some((v) => v.probed);
       const hasDetected = (vList) => (vList || []).some((v) => v.detected);
       const rankVariants = (vList) => (hasProbed(vList) ? 3 : hasDetected(vList) ? 2 : 1);
@@ -1244,7 +1832,11 @@
       }
       bestUrl = winner.url || other.url;
       needsResolve = false;
-      resolvedEngine = 'yt-dlp';
+      resolvedEngine = mergedIsLive
+        ? 'mse'
+        : (existing.engine === 'youtube-vod' || incoming.engine === 'youtube-vod')
+          ? 'youtube-vod'
+          : 'mse';
     } else {
       bestUrl = chooseBetterUrl(existing.url, incoming.url);
       winner = bestUrl === existing.url ? existing : incoming;
@@ -1253,13 +1845,24 @@
       resolvedEngine = winner.engine || '';
     }
 
+    if (mergedIsLive && isVirtualEngine(resolvedEngine)) {
+      resolvedEngine = 'mse';
+    }
+
     const bestExt = winner.ext || getExtensionFromUrlOrMime(bestUrl, winner.mimeType) || other.ext || '';
     const bestMime = winner.mimeType || other.mimeType || '';
+    const isGenericBrandLogo = (u) => /youtube\.com\/(?:img\/desktop\/yt_|yts\/img\/)/i.test(String(u || ''));
     const isNonAvPreview = (prevUrl) =>
-      Boolean(prevUrl) && !prevUrl.includes('.m3u8') && !isVideoUrlLike(prevUrl) && !isAudioUrlLike(prevUrl);
+      Boolean(prevUrl) &&
+      !isGenericBrandLogo(prevUrl) &&
+      !prevUrl.includes('.m3u8') &&
+      !isVideoUrlLike(prevUrl) &&
+      !isAudioUrlLike(prevUrl);
+    const validIncomingPoster = incoming.posterUrl && !isGenericBrandLogo(incoming.posterUrl) ? incoming.posterUrl : '';
+    const validExistingPoster = existing.posterUrl && !isGenericBrandLogo(existing.posterUrl) ? existing.posterUrl : '';
+    const bestPoster = validIncomingPoster || validExistingPoster || '';
     const bestPreview =
-      incoming.posterUrl ||
-      existing.posterUrl ||
+      bestPoster ||
       (isNonAvPreview(winner.previewUrl) ? winner.previewUrl : '') ||
       (isNonAvPreview(other.previewUrl) ? other.previewUrl : '') ||
       ((winner.kind === 'video' || winner.kind === 'audio') ? '' : bestUrl);
@@ -1277,11 +1880,13 @@
         ? other.filename
         : (winner.filename || other.filename || '');
 
-    // Priority for variants: probed (/probe) > detected (YT_PLAYER_DATA) > fallback DOM presets
+    // Priority for variants: live -> [] ; else probed (/probe) > detected (YT_PLAYER_DATA) > fallback DOM presets
     const hasProbed = (vList) => (vList || []).some((v) => v.probed);
     const hasDetected = (vList) => (vList || []).some((v) => v.detected);
     let variants;
-    if (hasProbed(incoming.variants)) {
+    if (mergedIsLive && isVirtualEngine(resolvedEngine)) {
+      variants = [];
+    } else if (hasProbed(incoming.variants)) {
       variants = mergeVariants(incoming.variants, []);
     } else if (hasProbed(existing.variants)) {
       variants = mergeVariants(existing.variants, []);
@@ -1293,14 +1898,72 @@
       variants = mergeVariants(existing.variants, incoming.variants);
     }
 
-    const width = Math.max(existing.width || 0, incoming.width || 0);
-    const height = Math.max(existing.height || 0, incoming.height || 0);
+    const ew = Number(existing.width) || 0;
+    const eh = Number(existing.height) || 0;
+    const iw = Number(incoming.width) || 0;
+    const ih = Number(incoming.height) || 0;
+    const eReal = ew > 0 && eh > 0 && !existing.widthEstimated;
+    const iReal = iw > 0 && ih > 0 && !incoming.widthEstimated;
+    let width = 0;
+    let height = 0;
+    let widthEstimated = false;
+    if (iReal && !eReal) {
+      width = iw;
+      height = ih;
+    } else if (eReal && !iReal) {
+      width = ew;
+      height = eh;
+    } else if (iReal && eReal) {
+      if (iw * ih >= ew * eh) {
+        width = iw;
+        height = ih;
+      } else {
+        width = ew;
+        height = eh;
+      }
+    } else if (iw * ih > 0 || ew * eh > 0) {
+      if (iw * ih >= ew * eh) {
+        width = iw;
+        height = ih;
+        widthEstimated = Boolean(incoming.widthEstimated);
+      } else {
+        width = ew;
+        height = eh;
+        widthEstimated = Boolean(existing.widthEstimated);
+      }
+    } else {
+      width = Math.max(ew, iw);
+      height = Math.max(eh, ih);
+      widthEstimated = Boolean(width > 0 && (existing.widthEstimated || incoming.widthEstimated));
+    }
     const durationMs = Math.max(existing.durationMs || 0, incoming.durationMs || 0);
 
     // Prefer gif over video if one source identified animated_gif
     const kind = existing.kind === 'gif' || incoming.kind === 'gif'
       ? 'gif'
       : existingResolved ? existing.kind : (incoming.kind || existing.kind);
+
+    const hlsCandidates = [existing.hlsUrl, incoming.hlsUrl]
+      .filter(Boolean)
+      .map((u) => cleanHlsPlaylistUrl(u));
+    const nonAudioHls = hlsCandidates.filter((u) => !isAudioOnlyHlsUrl(u));
+    const mergedHlsUrl =
+      nonAudioHls.find((u) => isMasterHlsUrl(u)) ||
+      nonAudioHls[0] ||
+      hlsCandidates[0] ||
+      '';
+
+    const isRichPostUrl = (u) => /\/(?:status\/\d+|p\/[^/]+|reel\/[^/]+|tv\/[^/]+|stories\/[^/]+|song\/[0-9a-f-]+|watch\?v=)/i.test(String(u || ''));
+    const bestPostUrl =
+      (isRichPostUrl(incoming.postUrl) ? incoming.postUrl : '') ||
+      (isRichPostUrl(existing.postUrl) ? existing.postUrl : '') ||
+      incoming.postUrl ||
+      existing.postUrl ||
+      '';
+    const bestCaption =
+      (incoming.caption && incoming.caption.trim()) ||
+      (existing.caption && existing.caption.trim()) ||
+      '';
 
     return {
       ...existing,
@@ -1309,15 +1972,18 @@
       kind,
       engine: resolvedEngine,
       isPrimaryVideo: Boolean(existing.isPrimaryVideo || incoming.isPrimaryVideo),
+      isLiveStream: mergedIsLive,
+      hlsKnownVod: mergedHlsKnownVod,
       site,
       url: bestUrl,
       previewUrl: (kind === 'video' || kind === 'audio') ? bestPreview : (bestPreview || bestUrl),
-      posterUrl: incoming.posterUrl || existing.posterUrl || '',
-      hlsUrl: existing.hlsUrl || incoming.hlsUrl || '',
+      posterUrl: bestPoster,
+      hlsUrl: mergedHlsUrl,
       ext: bestExt,
       mimeType: bestMime,
       width,
       height,
+      widthEstimated: Boolean(widthEstimated),
       durationMs,
       variants,
       needsResolve,
@@ -1325,8 +1991,10 @@
       author: incoming.author || existing.author || '',
       authorName: incoming.authorName || existing.authorName || '',
       postId: incoming.postId || existing.postId || '',
-      postUrl: incoming.postUrl || existing.postUrl || '',
-      caption: incoming.caption || existing.caption || '',
+      postUrl: bestPostUrl,
+      caption: bestCaption,
+      sunoClipId: incoming.sunoClipId || existing.sunoClipId || '',
+      sunoEncrypted: Boolean(existing.sunoEncrypted || incoming.sunoEncrypted),
       filename,
       orderIndex: existing.orderIndex !== undefined ? existing.orderIndex : incoming.orderIndex,
       discoveredAt: Math.min(existing.discoveredAt || Date.now(), incoming.discoveredAt || Date.now()),
@@ -1338,6 +2006,10 @@
     if (!u) return String(urlString || '');
     const host = u.hostname.toLowerCase();
     if (isXHostname(host)) {
+      const statusMatch = u.pathname.match(/\/status\/(\d+)/i);
+      if (statusMatch) {
+        return `x:status:${statusMatch[1]}`;
+      }
       const parts = u.pathname.split('/').filter(Boolean);
       const first = (parts[0] || '').toLowerCase();
       const reserved = new Set(['home', 'explore', 'notifications', 'messages', 'i', 'search', 'compose', 'settings', 'bookmarks', 'lists', 'communities', 'tos', 'privacy']);
@@ -1491,6 +2163,11 @@
 
   root.IBaixadorUtils = {
     safeParseUrl,
+    matchesDomain,
+    isPrivateOrLoopbackHost,
+    isSafeHttpUrl,
+    isSafeRasterImageDataUrl,
+    isSafeMediaDataUrl,
     isXHostname,
     isYouTubeHostname,
     isXVideosHostname,
@@ -1513,6 +2190,13 @@
     extractXMediaKey,
     upgradeXImageUrl,
     upgradeXAvatarUrl,
+    isStreamingSegmentUrl,
+    isMouflonHlsUrl,
+    getStreamSegmentTemplate,
+    isAudioOnlyHlsUrl,
+    cleanHlsPlaylistUrl,
+    isSubPlaylistHlsUrl,
+    isMasterHlsUrl,
     isIgnoredMediaUrl,
     isXAuxiliaryImageUrl,
     isAuxiliaryAssetUrl,
@@ -1524,6 +2208,7 @@
     normalizeUrlKey,
     sanitizeSegment,
     sanitizeFilename,
+    ALLOWED_DOWNLOAD_EXTS,
     buildDownloadSegments,
     buildDownloadPath,
     mergeVariants,

@@ -13,5 +13,326 @@
   },
   "cmdOpenGallery": {
     "message": "Abrir galeria de mídias em nova aba"
+  },
+  "uiRescan": {
+    "message": "Reescanear"
+  },
+  "uiRescanTitle": {
+    "message": "Reescanear mídias da página"
+  },
+  "uiSidePanel": {
+    "message": "Painel lateral"
+  },
+  "uiSidePanelTitle": {
+    "message": "Abrir no painel lateral"
+  },
+  "uiFullTab": {
+    "message": "Tela cheia"
+  },
+  "uiFullTabTitle": {
+    "message": "Abrir galeria em tela cheia"
+  },
+  "uiSettings": {
+    "message": "Configurações"
+  },
+  "uiSearchPlaceholder": {
+    "message": "Filtrar por autor, texto ou arquivo..."
+  },
+  "uiSearchAria": {
+    "message": "Filtrar mídias"
+  },
+  "uiCloseEsc": {
+    "message": "Fechar (Esc)"
+  },
+  "uiCloseViewer": {
+    "message": "Fechar visualizador"
+  },
+  "uiExportJson": {
+    "message": "Exportar JSON"
+  },
+  "uiImportJson": {
+    "message": "Importar JSON"
+  },
+  "uiEmptyTitle": {
+    "message": "Nenhuma mídia encontrada"
+  },
+  "uiEmptyDesc": {
+    "message": "Role a página para carregar mais conteúdo e clique em Reescanear."
+  },
+  "uiRescanPage": {
+    "message": "Reescanear página"
+  },
+  "uiPageTitle": {
+    "message": "iBaixador — Galeria, Gravações & Favoritos"
+  },
+  "uiLoadingPage": {
+    "message": "Carregando página..."
+  },
+  "uiTabCurrentPage": {
+    "message": "Página atual"
+  },
+  "uiTabRecordings": {
+    "message": "Gravações"
+  },
+  "uiTabFavorites": {
+    "message": "Favoritos"
+  },
+  "uiSettingsSaveTitle": {
+    "message": "Salvamento e Pastas"
+  },
+  "uiPickFolder": {
+    "message": "Escolher pasta no PC"
+  },
+  "uiUseDownloads": {
+    "message": "Usar Downloads"
+  },
+  "uiBaseSubfolder": {
+    "message": "Pasta base em Downloads"
+  },
+  "uiBaseSubfolderPlaceholder": {
+    "message": "Vazio = raiz (ex.: x/arquivo.mp4)"
+  },
+  "uiOrganizeBySite": {
+    "message": "Separar por site (x/, youtube/, reddit/)"
+  },
+  "uiOrganizeByAuthor": {
+    "message": "Subpasta por autor dentro do site"
+  },
+  "uiSaveAs": {
+    "message": "Perguntar onde salvar cada arquivo"
+  },
+  "uiClearDlMarks": {
+    "message": "Zerar marcações \"Baixado ✓\""
+  },
+  "uiClearDlMarksTitle": {
+    "message": "Remove apenas a marcação verde 'Baixado ✓' dos itens (não apaga nenhum arquivo do computador)"
+  },
+  "uiSettingsFavsTitle": {
+    "message": "Favoritos"
+  },
+  "uiFavAutoDl": {
+    "message": "Download automático ao favoritar"
+  },
+  "uiFavAutoDlDemand": {
+    "message": "Apenas link + thumb offline (sob demanda)"
+  },
+  "uiFavAutoDlImages": {
+    "message": "Auto-baixar imagens, GIFs e capturas"
+  },
+  "uiFavAutoDlAlways": {
+    "message": "Sempre baixar todas as mídias"
+  },
+  "uiSettingsFiltersTitle": {
+    "message": "Filtros, X.com e Interface"
+  },
+  "uiMinImgSize": {
+    "message": "Ignorar imagens menores que"
+  },
+  "uiMinImgNone": {
+    "message": "Sem limite (mostrar todas)"
+  },
+  "uiMinImg150Rec": {
+    "message": "150 px (Recomendado)"
+  },
+  "uiMinImg300Large": {
+    "message": "300 px (apenas grandes)"
+  },
+  "uiXCaptureBtnOpt": {
+    "message": "Botão \"Capturar post\" nos posts do X.com"
+  },
+  "uiXCaptureAutoDlOpt": {
+    "message": "Baixar PNG automaticamente ao capturar post"
+  },
+  "uiSupportTitle": {
+    "message": "Desenvolvedor & Suporte"
+  },
+  "uiSupportChannel": {
+    "message": "Canal oficial (Desenvolvedor):"
+  },
+  "uiSupportGroup": {
+    "message": "Dúvidas e suporte (Grupo):"
+  },
+  "uiCatAll": {
+    "message": "Todos"
+  },
+  "uiCatVideos": {
+    "message": "Vídeos"
+  },
+  "uiCatAudio": {
+    "message": "Áudio"
+  },
+  "uiCatGifs": {
+    "message": "GIFs"
+  },
+  "uiCatImages": {
+    "message": "Imagens"
+  },
+  "uiCatCaptures": {
+    "message": "Capturas"
+  },
+  "uiFavPage": {
+    "message": "★ Favoritar página"
+  },
+  "uiFavPageTitle": {
+    "message": "Salvar página atual nos Favoritos"
+  },
+  "uiCapturePostX": {
+    "message": "Capturar post (X)"
+  },
+  "uiCapturePostXTitle": {
+    "message": "Capturar o post visível do X.com como PNG"
+  },
+  "uiSortAria": {
+    "message": "Ordenar mídias"
+  },
+  "uiSortOrder": {
+    "message": "Ordem da página"
+  },
+  "uiSortResolution": {
+    "message": "Maior resolução"
+  },
+  "uiSortDuration": {
+    "message": "Maior duração"
+  },
+  "uiHideDownloaded": {
+    "message": "Ocultar baixados"
+  },
+  "uiAvatarsIcons": {
+    "message": "Avatares e ícones"
+  },
+  "uiSelectMode": {
+    "message": "Selecionar"
+  },
+  "uiClearDownloaded": {
+    "message": "Limpar baixados"
+  },
+  "uiClearDownloadedTitle": {
+    "message": "Remover da galeria os itens já baixados"
+  },
+  "uiClearCaptures": {
+    "message": "Limpar capturas"
+  },
+  "uiClearCapturesTitle": {
+    "message": "Remover da galeria as capturas de post"
+  },
+  "uiSelectTab": {
+    "message": "Selecionar aba"
+  },
+  "uiClear": {
+    "message": "Limpar"
+  },
+  "uiFavSelected": {
+    "message": "★ Favoritar selecionados"
+  },
+  "uiCancel": {
+    "message": "Cancelar"
+  },
+  "uiRecAll": {
+    "message": "Todas"
+  },
+  "uiRecLives": {
+    "message": "Lives"
+  },
+  "uiRecClips": {
+    "message": "Trechos"
+  },
+  "uiClearLibrary": {
+    "message": "Limpar biblioteca"
+  },
+  "uiRecSearchPlaceholder": {
+    "message": "Filtrar gravações por título, canal, site ou arquivo..."
+  },
+  "uiRecSearchAria": {
+    "message": "Buscar nas gravações"
+  },
+  "uiRecEmptyTitle": {
+    "message": "Nenhuma gravação salva ainda"
+  },
+  "uiRecEmptyDesc": {
+    "message": "Use \"● Gravar live\" em transmissões ao vivo ou \"● Gravar trecho\" / \"✂ Recortar\" em vídeos para assistir suas gravações aqui a qualquer momento."
+  },
+  "uiFavSearchPlaceholder": {
+    "message": "Buscar por título, @autor, #tag, anotação ou site..."
+  },
+  "uiFavSearchAria": {
+    "message": "Buscar nos favoritos"
+  },
+  "uiAllCollections": {
+    "message": "Todas as coleções"
+  },
+  "uiAllStatuses": {
+    "message": "Todos os status"
+  },
+  "uiStatusDownloaded": {
+    "message": "Baixados no disco"
+  },
+  "uiStatusLinkOnly": {
+    "message": "Apenas link + thumb"
+  },
+  "uiFavEmptyTitle": {
+    "message": "Nenhum favorito salvo ainda"
+  },
+  "uiFavEmptyDesc": {
+    "message": "Clique no ícone ★ em qualquer mídia da página ou em \"★ Favoritar página\" para guardar link, miniatura offline e tags."
+  },
+  "uiPrevMedia": {
+    "message": "Mídia anterior"
+  },
+  "uiNextMedia": {
+    "message": "Próxima mídia"
+  },
+  "uiOpenOriginal": {
+    "message": "Abrir página original"
+  },
+  "uiCapturePost": {
+    "message": "Capturar post"
+  },
+  "uiRemove": {
+    "message": "Remover"
+  },
+  "uiFavorite": {
+    "message": "★ Favoritar"
+  },
+  "uiCopyUrl": {
+    "message": "Copiar URL"
+  },
+  "uiRecord": {
+    "message": "● Gravar"
+  },
+  "uiDownloadShortcut": {
+    "message": "Baixar (D)"
+  },
+  "uiEditFavTitle": {
+    "message": "Editar favorito"
+  },
+  "uiClose": {
+    "message": "Fechar"
+  },
+  "uiLabelTitleDesc": {
+    "message": "Título / descrição"
+  },
+  "uiLabelCollection": {
+    "message": "Coleção"
+  },
+  "uiLabelTags": {
+    "message": "Tags (separadas por vírgula)"
+  },
+  "uiLabelNote": {
+    "message": "Anotação pessoal"
+  },
+  "uiNotePlaceholder": {
+    "message": "Por que salvou este item..."
+  },
+  "uiSaveChanges": {
+    "message": "Salvar alterações"
+  },
+  "uiConfirmRemoveTitle": {
+    "message": "Confirmar remoção"
+  },
+  "uiConfirmClearDl": {
+    "message": "Também desmarcar do histórico de baixados"
+  },
+  "uiConfirmRemoveBtn": {
+    "message": "Confirmar remoção"
   }
 }
