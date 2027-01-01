@@ -143,6 +143,9 @@
   "uiXCaptureAutoDlOpt": {
     "message": "Baixar PNG automaticamente ao capturar post"
   },
+  "uiXCaptureWatermarkOpt": {
+    "message": "Marca d'água discreta (iBaixador) na captura"
+  },
   "uiSupportTitle": {
     "message": "Desenvolvedor & Suporte"
   },

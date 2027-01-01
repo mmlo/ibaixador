@@ -143,6 +143,9 @@
   "uiXCaptureAutoDlOpt": {
     "message": "Auto-download PNG after capturing post"
   },
+  "uiXCaptureWatermarkOpt": {
+    "message": "Subtle iBaixador watermark on post captures"
+  },
   "uiSupportTitle": {
     "message": "Developer & Support"
   },

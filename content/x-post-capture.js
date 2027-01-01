@@ -11,6 +11,7 @@
 
   let buttonEnabled = true;
   let autoDownload = false;
+  let watermarkEnabled = true;
   let scanTimer = null;
   let previewHost = null;
   let isCapturing = false;
@@ -57,31 +58,162 @@
     return out;
   }
 
-  function findActionRow(article) {
-    // Prefer engagement buttons directly belonging to this article's action bar
-    const candidates = Array.from(
-      article.querySelectorAll(
-        '[data-engagement-action="share"], [data-engagement-action="bookmark"], button[aria-label*="Compartilhar"], button[aria-label*="Share"], button[aria-label*="Salvar post"], button[aria-label*="Bookmark"]'
+  const ENGAGEMENT_ANCHOR_SELECTOR = [
+    '[data-engagement-action="share"]',
+    '[data-engagement-action="bookmark"]',
+    '[data-testid="share"]',
+    '[data-testid="bookmark"]',
+    '[data-testid="removeBookmark"]',
+    'button[aria-label*="Compartilhar" i]',
+    '[role="button"][aria-label*="Compartilhar" i]',
+    'button[aria-label*="Share" i]',
+    '[role="button"][aria-label*="Share" i]',
+    'button[aria-label*="Salvar" i]',
+    '[role="button"][aria-label*="Salvar" i]',
+    'button[aria-label*="Itens salvos" i]',
+    '[role="button"][aria-label*="Itens salvos" i]',
+    'button[aria-label*="Bookmark" i]',
+    '[role="button"][aria-label*="Bookmark" i]',
+  ].join(', ');
+
+  const ENGAGEMENT_ANY_SELECTOR = [
+    ENGAGEMENT_ANCHOR_SELECTOR,
+    '[data-engagement-action="reply"]',
+    '[data-engagement-action="retweet"]',
+    '[data-engagement-action="repost"]',
+    '[data-engagement-action="like"]',
+    '[data-engagement-action="unlike"]',
+    '[data-testid="reply"]',
+    '[data-testid="retweet"]',
+    '[data-testid="unretweet"]',
+    '[data-testid="like"]',
+    '[data-testid="unlike"]',
+  ].join(', ');
+
+  function queryPostArticles() {
+    const nodes = Array.from(
+      document.querySelectorAll('main [role="article"], main article, main [data-testid="tweet"]')
+    );
+    const seen = new Set();
+    const out = [];
+    for (const node of nodes) {
+      if (!node || seen.has(node)) continue;
+      const isArticleEl =
+        String(node.tagName || '').toUpperCase() === 'ARTICLE' ||
+        node.getAttribute?.('role') === 'article';
+      if (!isArticleEl) {
+        const ancestorArticle = node.parentElement?.closest?.('[role="article"], article');
+        if (ancestorArticle) continue;
+      }
+      seen.add(node);
+      out.push(node);
+    }
+    return out;
+  }
+
+  function isOwnedByArticle(el, article) {
+    if (!el || !article || !article.contains(el)) return false;
+    const owner = el.closest?.('[role="article"], article');
+    return !owner || owner === article;
+  }
+
+  function hasOwnCaptureButton(article) {
+    const btns = article.querySelectorAll('[data-ibx-capture-btn="1"]');
+    for (const btn of btns) {
+      if (isOwnedByArticle(btn, article)) return true;
+    }
+    return false;
+  }
+
+  function isInlineComposerElement(el) {
+    return Boolean(
+      el?.closest?.(
+        '[data-testid="toolBar"], [data-testid="tweetTextarea_0_label"], [data-testid="inline_reply_offscreen"], form'
       )
     );
+  }
+
+  function isValidActionRow(row, article) {
+    if (!row || row === article || !article.contains(row)) return false;
+    if (isInlineComposerElement(row)) return false;
+    if (
+      row.querySelector?.(
+        '[data-testid="tweetText"], [data-testid="tweetTextarea_0"], [data-testid="tweetButtonInline"]'
+      )
+    ) {
+      return false;
+    }
+    const btns = row.querySelectorAll('button, [role="button"]');
+    let count = 0;
+    for (const b of btns) {
+      if (b.hasAttribute?.('data-ibx-capture-btn')) continue;
+      if (!isOwnedByArticle(b, article)) continue;
+      count++;
+    }
+    if (count < 3) return false;
+    if (typeof getComputedStyle === 'function') {
+      const st = getComputedStyle(row);
+      if (
+        st &&
+        (st.display === 'none' ||
+          st.visibility === 'hidden' ||
+          st.flexDirection === 'column' ||
+          st.flexDirection === 'column-reverse')
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function findActionRow(article) {
+    if (!article) return null;
+
+    // Tier 1: locale-independent [role="group"] engagement bar belonging to this article
+    const groups = Array.from(article.querySelectorAll('[role="group"]'));
+    for (let i = groups.length - 1; i >= 0; i--) {
+      const group = groups[i];
+      if (!isOwnedByArticle(group, article) || !isValidActionRow(group, article)) continue;
+      const engBtns = Array.from(group.querySelectorAll(ENGAGEMENT_ANY_SELECTOR)).filter(
+        (el) => isOwnedByArticle(el, article) && !isInlineComposerElement(el)
+      );
+      if (engBtns.length === 0) continue;
+      const anchors = Array.from(group.querySelectorAll(ENGAGEMENT_ANCHOR_SELECTOR)).filter(
+        (el) => isOwnedByArticle(el, article) && !isInlineComposerElement(el)
+      );
+      return { row: group, anchor: anchors[anchors.length - 1] || engBtns[engBtns.length - 1] };
+    }
+
+    // Tier 2: anchor walk-up fallback for layouts without [role="group"]
+    let candidates = Array.from(article.querySelectorAll(ENGAGEMENT_ANCHOR_SELECTOR)).filter(
+      (el) => isOwnedByArticle(el, article) && !isInlineComposerElement(el)
+    );
+    if (candidates.length === 0) {
+      candidates = Array.from(article.querySelectorAll(ENGAGEMENT_ANY_SELECTOR)).filter(
+        (el) => isOwnedByArticle(el, article) && !isInlineComposerElement(el)
+      );
+    }
     if (candidates.length === 0) return null;
 
-    // Pick the last candidate whose closest article is this article (avoids quoted inner cards)
+    // Pick the last candidate belonging directly to this article (avoids quoted inner cards)
     for (let i = candidates.length - 1; i >= 0; i--) {
       const btn = candidates[i];
-      const ownerArticle = btn.closest('[role="article"], article');
-      if (ownerArticle && ownerArticle !== article) continue;
+      const grp = btn.closest?.('[role="group"]');
+      if (grp && isOwnedByArticle(grp, article) && isValidActionRow(grp, article)) {
+        return { row: grp, anchor: btn };
+      }
 
       // Walk up to find the horizontal action bar container containing multiple action buttons
       let row = btn.parentElement;
-      for (let d = 0; d < 4 && row && row !== article; d++) {
-        const siblingBtns = row.querySelectorAll('button, [role="button"]').length;
-        if (siblingBtns >= 3) {
+      for (let d = 0; d < 8 && row && row !== article; d++) {
+        if (isValidActionRow(row, article)) {
           return { row, anchor: btn };
         }
         row = row.parentElement;
       }
-      return { row: btn.parentElement, anchor: btn };
+      if (btn.parentElement && btn.parentElement !== article && !isInlineComposerElement(btn.parentElement)) {
+        return { row: btn.parentElement, anchor: btn };
+      }
     }
     return null;
   }
@@ -96,6 +228,7 @@
       'display:inline-flex',
       'align-items:center',
       'justify-content:center',
+      'align-self:center',
       'width:32px',
       'height:32px',
       'border-radius:9999px',
@@ -149,12 +282,14 @@
 
   function injectCaptureButtons() {
     if (!buttonEnabled || !document.body) return;
-    const articles = document.querySelectorAll('main [role="article"], main article');
+    const articles = queryPostArticles();
     for (const article of articles) {
-      if (article.getAttribute('data-ibx-capture-attached') === '1') continue;
-      if (article.querySelector('[data-ibx-capture-btn="1"]')) {
+      if (hasOwnCaptureButton(article)) {
         article.setAttribute('data-ibx-capture-attached', '1');
         continue;
+      }
+      if (article.getAttribute('data-ibx-capture-attached') === '1') {
+        article.removeAttribute('data-ibx-capture-attached');
       }
       const found = findActionRow(article);
       if (!found || !found.row) continue;
@@ -273,6 +408,137 @@
     return hidAny;
   }
 
+  function resolveCaptureScale(imgDim, fullDim, clientDim, dpr) {
+    const fallback = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+    if (!(imgDim > 0)) return fallback;
+    const innerScale = fullDim > 0 ? imgDim / fullDim : 0;
+    const clientScale = clientDim > 0 ? imgDim / clientDim : 0;
+    if (innerScale > 0 && clientScale > 0 && fullDim !== clientDim) {
+      const innerDiff = Math.abs(innerScale - fallback);
+      const clientDiff = Math.abs(clientScale - fallback);
+      if (clientDiff < fallback * 0.005 && innerDiff > clientDiff * 2) {
+        return clientScale;
+      }
+      return innerScale;
+    }
+    return innerScale || clientScale || fallback;
+  }
+
+  function computeSafeHorizontalBleed(article, rect, bgColor) {
+    let left = 0;
+    let right = 0;
+    try {
+      if (typeof getComputedStyle !== 'function') return { left, right };
+      const artStyle = getComputedStyle(article);
+      const padLeft = parseFloat(artStyle?.paddingLeft) || 0;
+      const padRight = parseFloat(artStyle?.paddingRight) || 0;
+      if (padLeft >= 4 && padRight >= 4) return { left: 0, right: 0 };
+
+      let cur = article.parentElement;
+      for (let depth = 0; depth < 3 && cur && cur !== document.body && cur !== document.documentElement; depth++) {
+        const pStyle = getComputedStyle(cur);
+        const pBg = (pStyle?.backgroundColor || '').trim();
+        const sameBg = !pBg || pBg === 'transparent' || pBg === 'rgba(0, 0, 0, 0)' || pBg === bgColor;
+        if (!sameBg) break;
+
+        const pRect = cur.getBoundingClientRect();
+        const pBorderL = parseFloat(pStyle?.borderLeftWidth) || 0;
+        const pBorderR = parseFloat(pStyle?.borderRightWidth) || 0;
+        const availLeft = rect.left - (pRect.left + pBorderL);
+        const availRight = (pRect.right - pBorderR) - rect.right;
+
+        if (left === 0 && padLeft < 4 && availLeft >= 4) {
+          left = Math.min(3, Math.floor(availLeft - 1));
+        }
+        if (right === 0 && padRight < 4 && availRight >= 4) {
+          right = Math.min(3, Math.floor(availRight - 1));
+        }
+        if (pStyle?.overflowX === 'hidden' || pStyle?.overflowX === 'clip') break;
+        if ((padLeft >= 4 || left > 0) && (padRight >= 4 || right > 0)) break;
+        cur = cur.parentElement;
+      }
+    } catch {
+      return { left: 0, right: 0 };
+    }
+    return { left, right };
+  }
+
+  function isLightBackgroundColor(colorStr) {
+    const raw = String(colorStr || '').trim();
+    const rgbMatch = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (rgbMatch) {
+      const r = Number(rgbMatch[1]);
+      const g = Number(rgbMatch[2]);
+      const b = Number(rgbMatch[3]);
+      return 0.299 * r + 0.587 * g + 0.114 * b >= 140;
+    }
+    const hexMatch = raw.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hexMatch) {
+      const hex = hexMatch[1].length === 3
+        ? hexMatch[1].split('').map((c) => c + c).join('')
+        : hexMatch[1];
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      return 0.299 * r + 0.587 * g + 0.114 * b >= 140;
+    }
+    return false;
+  }
+
+  function drawPostWatermark(canvas, cssWidth, cssHeight, footerH, pad, bgColor, scale) {
+    if (!canvas || !(footerH > 0) || !(scale > 0)) return;
+    const ctx = canvas.getContext?.('2d');
+    if (!ctx || typeof ctx.fillText !== 'function') return;
+
+    const ink = isLightBackgroundColor(bgColor)
+      ? 'rgba(15, 20, 25, 0.42)'
+      : 'rgba(231, 233, 234, 0.42)';
+
+    ctx.save?.();
+    ctx.scale?.(scale, scale);
+
+    const label = 'iBaixador';
+    const rightX = cssWidth - pad - 2;
+    const centerY = cssHeight - pad - footerH / 2 + 2;
+
+    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = ink;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, rightX, centerY);
+
+    const textW = typeof ctx.measureText === 'function'
+      ? (Number(ctx.measureText(label)?.width) || 52)
+      : 52;
+
+    if (
+      typeof ctx.beginPath === 'function' &&
+      typeof ctx.moveTo === 'function' &&
+      typeof ctx.lineTo === 'function' &&
+      typeof ctx.stroke === 'function'
+    ) {
+      const iconX = rightX - textW - 14;
+      const iconY = centerY - 5;
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.35;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(iconX + 5, iconY + 1.2);
+      ctx.lineTo(iconX + 5, iconY + 6.6);
+      ctx.moveTo(iconX + 2.7, iconY + 4.4);
+      ctx.lineTo(iconX + 5, iconY + 6.8);
+      ctx.lineTo(iconX + 7.3, iconY + 4.4);
+      ctx.moveTo(iconX + 1.6, iconY + 7.4);
+      ctx.lineTo(iconX + 1.6, iconY + 8.8);
+      ctx.lineTo(iconX + 8.4, iconY + 8.8);
+      ctx.lineTo(iconX + 8.4, iconY + 7.4);
+      ctx.stroke();
+    }
+
+    ctx.restore?.();
+  }
+
   async function captureArticleElement(article) {
     if (!article) throw new Error('Post não encontrado na página.');
     if (isCapturing) throw new Error('Uma captura já está em andamento.');
@@ -294,12 +560,16 @@
       const initialRect = article.getBoundingClientRect();
       const artWidth = Math.max(1, Math.ceil(initialRect.width));
       const artHeight = Math.max(1, Math.ceil(initialRect.height));
+      const bleed = computeSafeHorizontalBleed(article, initialRect, bgColor);
+      const captureWidth = artWidth + bleed.left + bleed.right;
       const dpr = window.devicePixelRatio || 1;
       const pad = 10;
+      const WATERMARK_FOOTER_H = 22;
+      const footerH = watermarkEnabled ? WATERMARK_FOOTER_H : 0;
       const MAX_CANVAS_HEIGHT = 16384;
       const MAX_CANVAS_AREA = 64_000_000;
-      const rawCanvasW = Math.round((artWidth + pad * 2) * dpr);
-      const rawCanvasH = Math.round((artHeight + pad * 2) * dpr);
+      const rawCanvasW = Math.round((captureWidth + pad * 2) * dpr);
+      const rawCanvasH = Math.round((artHeight + pad * 2 + footerH) * dpr);
       const areaScale = rawCanvasW * rawCanvasH > MAX_CANVAS_AREA
         ? Math.sqrt(MAX_CANVAS_AREA / (rawCanvasW * rawCanvasH))
         : 1;
@@ -346,6 +616,8 @@
 
         const liveViewportW = Math.max(1, document.documentElement?.clientWidth || window.innerWidth || 1);
         const liveViewportH = Math.max(1, document.documentElement?.clientHeight || window.innerHeight || 1);
+        const fullViewportW = Math.max(1, window.innerWidth || liveViewportW);
+        const fullViewportH = Math.max(1, window.innerHeight || liveViewportH);
         const visTop = Math.max(0, live.top);
         const visBottom = Math.min(liveViewportH, live.bottom);
         const bandStart = Math.max(0, Math.round(visTop - live.top));
@@ -363,26 +635,38 @@
         }
 
         const img = await loadImageFromDataUrl(shot.dataUrl);
-        const imgScaleX = img.width > 0 ? img.width / liveViewportW : dpr;
-        const imgScaleY = img.height > 0 ? img.height / liveViewportH : dpr;
+        const vv = window.visualViewport;
+        const isPinchZoomed = Boolean(
+          vv && Number.isFinite(vv.scale) && Math.abs(vv.scale - 1) > 0.01 && vv.width > 0 && vv.height > 0
+        );
+        const vvOffsetX = isPinchZoomed ? (vv.offsetLeft || 0) : 0;
+        const vvOffsetY = isPinchZoomed ? (vv.offsetTop || 0) : 0;
+        const imgScaleX = isPinchZoomed
+          ? (img.width > 0 ? img.width / vv.width : dpr * vv.scale)
+          : resolveCaptureScale(img.width, fullViewportW, liveViewportW, dpr);
+        const imgScaleY = isPinchZoomed
+          ? (img.height > 0 ? img.height / vv.height : dpr * vv.scale)
+          : resolveCaptureScale(img.height, fullViewportH, liveViewportH, dpr);
+        const visBoundW = isPinchZoomed ? vv.width : liveViewportW;
+
         const sliceH = bandEnd - drawStart;
-        const srcX = Math.max(0, Math.round(live.left * imgScaleX));
-        const srcY = Math.max(0, Math.round((live.top + drawStart) * imgScaleY));
-        const srcW = Math.min(img.width - srcX, Math.round(artWidth * imgScaleX));
+        const cropLeftCss = live.left - bleed.left - vvOffsetX;
+        const cropRightCss = live.left + artWidth + bleed.right - vvOffsetX;
+        const visLeftCss = Math.max(0, cropLeftCss);
+        const visRightCss = Math.min(visBoundW, cropRightCss);
+        const srcX = Math.max(0, Math.floor(visLeftCss * imgScaleX));
+        const srcRight = Math.min(img.width, Math.ceil(visRightCss * imgScaleX));
+        const srcW = visRightCss > visLeftCss + 1 ? Math.max(0, srcRight - srcX) : 0;
+        const srcY = Math.max(0, Math.round((live.top + drawStart - vvOffsetY) * imgScaleY));
         const srcH = Math.min(img.height - srcY, Math.round(sliceH * imgScaleY));
 
         if (srcW > 0 && srcH > 0) {
-          ctx.drawImage(
-            img,
-            srcX,
-            srcY,
-            srcW,
-            srcH,
-            Math.round(pad * dpr * canvasScale),
-            Math.round((pad + drawStart) * dpr * canvasScale),
-            Math.max(1, Math.round(artWidth * dpr * canvasScale)),
-            Math.max(1, Math.round(sliceH * dpr * canvasScale))
-          );
+          const destOffsetXCss = visLeftCss - cropLeftCss;
+          const destX = Math.round((pad + destOffsetXCss) * dpr * canvasScale);
+          const destY = Math.round((pad + drawStart) * dpr * canvasScale);
+          const destW = Math.max(1, Math.round((srcW / imgScaleX) * dpr * canvasScale));
+          const destH = Math.max(1, Math.round(sliceH * dpr * canvasScale));
+          ctx.drawImage(img, srcX, srcY, srcW, srcH, destX, destY, destW, destH);
         }
 
         captured = bandEnd;
@@ -390,18 +674,25 @@
       }
 
       let finalCanvas = canvas;
-      let finalCssHeight = artHeight + pad * 2;
+      let finalCssHeight = artHeight + pad * 2 + footerH;
       if (captured > 0 && captured < artHeight - 1) {
-        const croppedH = Math.max(1, Math.min(canvas.height, Math.round((captured + pad * 2) * dpr * canvasScale)));
+        const croppedH = Math.max(1, Math.min(canvas.height, Math.round((captured + pad * 2 + footerH) * dpr * canvasScale)));
         if (croppedH < canvas.height) {
           const cropped = document.createElement('canvas');
           cropped.width = canvas.width;
           cropped.height = croppedH;
           const cctx = cropped.getContext('2d');
-          cctx.drawImage(canvas, 0, 0, canvas.width, croppedH, 0, 0, canvas.width, croppedH);
+          cctx.fillStyle = bgColor;
+          cctx.fillRect(0, 0, cropped.width, croppedH);
+          const copyH = Math.max(1, Math.min(croppedH, Math.round((captured + pad) * dpr * canvasScale)));
+          cctx.drawImage(canvas, 0, 0, canvas.width, copyH, 0, 0, canvas.width, copyH);
           finalCanvas = cropped;
-          finalCssHeight = captured + pad * 2;
+          finalCssHeight = captured + pad * 2 + footerH;
         }
+      }
+
+      if (footerH > 0) {
+        drawPostWatermark(finalCanvas, captureWidth + pad * 2, finalCssHeight, footerH, pad, bgColor, dpr * canvasScale);
       }
 
       const meta = extractArticleMeta(article);
@@ -429,7 +720,7 @@
         kind: 'post-capture',
         pngDataUrl,
         thumbDataUrl,
-        width: artWidth + pad * 2,
+        width: captureWidth + pad * 2,
         height: finalCssHeight,
         author: meta.author,
         authorName: meta.authorName,
@@ -752,7 +1043,7 @@
 
   async function capturePostById(postId, strictPostMatch = false) {
     let targetArticle = null;
-    const articles = document.querySelectorAll('main [role="article"], main article');
+    const articles = queryPostArticles();
     if (postId) {
       const cleanPostId = String(postId).replace(/\D+/g, '');
       if (cleanPostId) {
@@ -776,6 +1067,17 @@
       if (!targetArticle && strictPostMatch) {
         throw new Error('Este post não está visível no DOM atual do X. Role até ele na aba do X ou clique no ícone de câmera direto no post.');
       }
+    } else {
+      const pathMatch = String(location.pathname || '').match(/^\/[^/]+\/status\/(\d+)/i);
+      const urlPostId = pathMatch ? pathMatch[1] : '';
+      if (urlPostId) {
+        for (const a of articles) {
+          if (extractArticleMeta(a).postId === urlPostId) {
+            targetArticle = a;
+            break;
+          }
+        }
+      }
     }
     if (!targetArticle) targetArticle = articles[0] || null;
     if (!targetArticle) throw new Error('Nenhum post visível encontrado para capturar.');
@@ -784,28 +1086,61 @@
 
   let observer = null;
 
+  function scheduleScan(delayMs = 350) {
+    if (!buttonEnabled || scanTimer) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      if (buttonEnabled) injectCaptureButtons();
+    }, delayMs);
+  }
+
+  function onVisibilityChange() {
+    if (!document.hidden && buttonEnabled) {
+      scheduleScan(120);
+    }
+  }
+
+  function onRouteChange() {
+    if (!document.hidden && buttonEnabled) {
+      scheduleScan(250);
+    }
+  }
+
   function ensureObserverRunning() {
     if (!document.body || observer) return;
     observer = new MutationObserver((records) => {
       if (document.hidden || !buttonEnabled || scanTimer) return;
-      let hasElement = false;
+      let shouldScan = false;
       for (const m of records) {
         if (m.type !== 'childList') continue;
         for (const n of m.addedNodes) {
-          if (n && n.nodeType === 1) {
-            hasElement = true;
+          if (n && n.nodeType === 1 && n.getAttribute?.('data-ibx-capture-btn') !== '1') {
+            shouldScan = true;
             break;
           }
         }
-        if (hasElement) break;
+        if (shouldScan) break;
+        if (m.removedNodes) {
+          for (const n of m.removedNodes) {
+            if (
+              n &&
+              n.nodeType === 1 &&
+              (n.getAttribute?.('data-ibx-capture-btn') === '1' ||
+                Boolean(n.querySelector?.('[data-ibx-capture-btn="1"]')))
+            ) {
+              shouldScan = true;
+              break;
+            }
+          }
+        }
+        if (shouldScan) break;
       }
-      if (!hasElement) return;
-      scanTimer = setTimeout(() => {
-        scanTimer = null;
-        if (buttonEnabled) injectCaptureButtons();
-      }, 350);
+      if (!shouldScan) return;
+      scheduleScan(350);
     });
     observer.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('popstate', onRouteChange);
   }
 
   function stopObserver() {
@@ -817,6 +1152,8 @@
       observer.disconnect();
       observer = null;
     }
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('popstate', onRouteChange);
   }
 
   function setButtonEnabled(enabled) {
@@ -830,12 +1167,17 @@
     }
   }
 
+  function setWatermarkEnabled(enabled) {
+    watermarkEnabled = Boolean(enabled);
+  }
+
   function init() {
     try {
-      ext?.storage?.local?.get?.({ xCaptureButtonEnabled: true, xCaptureAutoDownload: false })
+      ext?.storage?.local?.get?.({ xCaptureButtonEnabled: true, xCaptureAutoDownload: false, xCaptureWatermark: true })
         ?.then?.((res) => {
           buttonEnabled = res?.xCaptureButtonEnabled !== false;
           autoDownload = Boolean(res?.xCaptureAutoDownload);
+          watermarkEnabled = res?.xCaptureWatermark !== false;
           if (buttonEnabled) {
             injectCaptureButtons();
             ensureObserverRunning();
@@ -854,6 +1196,9 @@
         if (changes.xCaptureAutoDownload) {
           autoDownload = Boolean(changes.xCaptureAutoDownload.newValue);
         }
+        if (changes.xCaptureWatermark) {
+          watermarkEnabled = changes.xCaptureWatermark.newValue !== false;
+        }
       });
     } catch {
       injectCaptureButtons();
@@ -871,5 +1216,9 @@
     captureArticleElement,
     capturePostById,
     setButtonEnabled,
+    setWatermarkEnabled,
+    findActionRow,
+    injectCaptureButtons,
+    resolveCaptureScale,
   };
 })();

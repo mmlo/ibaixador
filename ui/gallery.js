@@ -130,6 +130,7 @@ const state = {
     favoriteAutoDownload: 'demand',
     xCaptureButtonEnabled: true,
     xCaptureAutoDownload: false,
+    xCaptureWatermark: true,
   },
 };
 
@@ -178,6 +179,7 @@ const optFavAutoDl = document.getElementById('opt-fav-auto-dl');
 const optMinImageSize = document.getElementById('opt-min-image-size');
 const optXCaptureBtn = document.getElementById('opt-x-capture-btn');
 const optXCaptureAutoDl = document.getElementById('opt-x-capture-autodl');
+const optXCaptureWatermark = document.getElementById('opt-x-capture-watermark');
 
 const tabButtons = Array.from(document.querySelectorAll('#gallery-view .seg-tab'));
 const countAllEl = document.getElementById('count-all');
@@ -2292,6 +2294,7 @@ async function loadSettings() {
     favoriteAutoDownload: 'demand',
     xCaptureButtonEnabled: true,
     xCaptureAutoDownload: false,
+    xCaptureWatermark: true,
   });
   state.settings = stored;
   optBaseSubfolder.value = stored.baseSubfolder ?? 'iBaixador';
@@ -2302,6 +2305,7 @@ async function loadSettings() {
   optFavAutoDl.value = stored.favoriteAutoDownload || 'demand';
   optXCaptureBtn.checked = stored.xCaptureButtonEnabled !== false;
   optXCaptureAutoDl.checked = Boolean(stored.xCaptureAutoDownload);
+  if (optXCaptureWatermark) optXCaptureWatermark.checked = stored.xCaptureWatermark !== false;
 
   state.customDirHandle = await getSavedDirHandle().catch(() => null);
   renderDirStatus();
@@ -2708,6 +2712,11 @@ optXCaptureBtn.addEventListener('change', () => {
 optXCaptureAutoDl.addEventListener('change', () => {
   state.settings.xCaptureAutoDownload = optXCaptureAutoDl.checked;
   ext.storage.local.set({ xCaptureAutoDownload: optXCaptureAutoDl.checked });
+});
+
+optXCaptureWatermark?.addEventListener('change', () => {
+  state.settings.xCaptureWatermark = optXCaptureWatermark.checked;
+  ext.storage.local.set({ xCaptureWatermark: optXCaptureWatermark.checked });
 });
 
 // Favorites Filter Listeners
@@ -3258,6 +3267,7 @@ ext.storage?.onChanged?.addListener?.((changes, area) => {
     'favoriteAutoDownload',
     'xCaptureButtonEnabled',
     'xCaptureAutoDownload',
+    'xCaptureWatermark',
   ];
   for (const key of syncKeys) {
     if (!Object.prototype.hasOwnProperty.call(changes, key)) continue;
@@ -3282,6 +3292,8 @@ ext.storage?.onChanged?.addListener?.((changes, area) => {
       optXCaptureBtn.checked = changes[key].newValue !== false;
     } else if (key === 'xCaptureAutoDownload' && optXCaptureAutoDl) {
       optXCaptureAutoDl.checked = Boolean(changes[key].newValue);
+    } else if (key === 'xCaptureWatermark' && optXCaptureWatermark) {
+      optXCaptureWatermark.checked = changes[key].newValue !== false;
     }
   }
   if (dirChanged) renderDirStatus();
